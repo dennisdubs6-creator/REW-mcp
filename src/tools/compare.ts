@@ -12,6 +12,9 @@ import { bandStats } from '../analysis/band-stats.js';
 import { LR_DEVIATION_DB, LR_RANGE_DIFFERENCE_DB } from '../analysis/rules.js';
 import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
 import { guardrailFields, limitation } from '../interpretation/guardrails.js';
+import { CHART_INPUT_DESCRIPTION, measurementCurve, measurementLabel, publishChart } from '../charts/measurement-chart.js';
+import type { ChartReference } from '../charts/chart-store.js';
+import type { StoredMeasurement } from '../types/index.js';
 
 // Input schema
 export const CompareInputSchema = z.object({
@@ -21,7 +24,9 @@ export const CompareInputSchema = z.object({
   frequency_range_hz: z.tuple([
     z.number().min(1).max(30000),
     z.number().min(1).max(30000)
-  ]).optional()
+  ]).optional(),
+  chart: z.boolean().optional()
+    .describe(`${CHART_INPUT_DESCRIPTION} Draws the reference against the comparison measurement (the pair the bands compare), with each band's average level as a short bar.`)
 });
 
 export type CompareInput = z.infer<typeof CompareInputSchema>;
@@ -48,6 +53,37 @@ export interface CompareResult extends GuardrailFields {
   analysis_confidence: ConfidenceLevel;
   /** The `detail` of each `confidence_limitations` entry (kept for existing clients). */
   analysis_limitations: string[];
+  /** With `chart: true`: the SVG chart of reference against comparison, read with resources/read. */
+  chart?: ChartReference;
+}
+
+const COMPARISON_TITLES: Record<ComparisonType, string> = {
+  before_after: 'Before vs after',
+  placement_comparison: 'Placement comparison',
+  lr_symmetry: 'Left vs right',
+  with_without_sub: 'With vs without sub'
+};
+
+/** Reference against comparison, each band's reported average drawn as a bar across the band. */
+function comparisonChart(
+  reference: StoredMeasurement,
+  comparison: StoredMeasurement,
+  comparisonType: ComparisonType,
+  bands: FrequencyBandAnalysis[],
+  frequencyRangeHz?: [number, number]
+): ChartReference {
+  const refLabel = `Reference: ${measurementLabel(reference)}`;
+  const compLabel = `Comparison: ${measurementLabel(comparison)}`;
+  return publishChart({
+    title: `${COMPARISON_TITLES[comparisonType]}: ${reference.id} vs ${comparison.id}`,
+    subtitle: 'Bars: each band\'s average level as reported in frequency_band_analysis',
+    curves: [measurementCurve(reference, 'primary', refLabel), measurementCurve(comparison, 'secondary', compLabel)],
+    ...(frequencyRangeHz && { frequency_range_hz: frequencyRangeHz }),
+    segments: bands.flatMap(b => [
+      { curve: 0, low_hz: b.frequency_range_hz[0], high_hz: b.frequency_range_hz[1], level_db: b.reference_avg_db, label: `${b.band_name} reference average ${b.reference_avg_db.toFixed(1)} dB` },
+      { curve: 1, low_hz: b.frequency_range_hz[0], high_hz: b.frequency_range_hz[1], level_db: b.comparison_avg_db, label: `${b.band_name} comparison average ${b.comparison_avg_db.toFixed(1)} dB (${b.assessment})` }
+    ])
+  });
 }
 
 // In-memory store for recent comparisons so rew_interpret_with_glm_context can resolve comparison_id
@@ -291,6 +327,9 @@ export async function executeCompare(input: CompareInput): Promise<ToolResponse<
       },
       analysis_confidence: refMeasurement.data_quality.confidence,
       analysis_limitations: guardrails.confidence_limitations.map(l => l.detail),
+      ...(validated.chart === true && {
+        chart: comparisonChart(refMeasurement, compMeasurement, validated.comparison_type, bandAnalysis, validated.frequency_range_hz)
+      }),
       ...guardrails
     };
     

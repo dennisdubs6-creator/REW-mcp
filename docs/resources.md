@@ -6,10 +6,10 @@ This document describes the MCP resources exposed by `rew-mcp`.
 
 The server exposes two kinds of resources:
 
-- Dynamic resources returned by `resources/list` for active sessions. Stored measurements are not listed there; read them through the `measurement://{measurement_id}` template.
+- Dynamic resources returned by `resources/list`: active sessions, then the charts currently kept (newest first). Stored measurements are not listed there; read them through the `measurement://{measurement_id}` template.
 - Resource templates returned by `resources/templates/list` for all supported URI schemes.
 
-All resources are read-only and return JSON payloads.
+All resources are read-only. They return JSON, except `chart://{chart_id}`, which returns an SVG document (`image/svg+xml`).
 
 ## Dynamic Resources
 
@@ -38,6 +38,7 @@ The server advertises these templates:
 | `measurement://{measurement_id}` | Stored measurement data and metadata |
 | `recommendations://{session_id}` | Not implemented: always returns null/empty placeholders |
 | `history://{session_id}` | Measurement history and summaries for a session |
+| `chart://{chart_id}` | SVG chart drawn by an analysis tool called with `chart: true` |
 
 ## Resource Payloads
 
@@ -103,6 +104,57 @@ Do not rely on it to recall advice; call `rew_optimize_room` with `action: "get_
 
 Returns the session's measurements (`measurement_id` is the REW UUID, plus `channel` and `timestamp`). A measurement's `summary` (40-200 Hz range, peak SPL, frequency range) is filled in only after it has been fetched into the server with `rew_api_get_measurement`; otherwise it is empty.
 
+### `chart://{chart_id}`
+
+An SVG chart of a frequency response, drawn when a tool is called with
+`chart: true`. Without that input no chart is made and the result has no
+`chart` field.
+
+| Tool | Input | Chart |
+|------|-------|-------|
+| `rew_analyze_room` | `chart: true` | The measured response, each `detected_issues.issues` peak and null marked at its `frequency_hz` on the curve, with a stem of `magnitude_db` to its baseline |
+| `rew_compare_to_target` | `chart: true` | The measurement shifted by `alignment_offset_db` against the target over `evaluation_range_hz`; each `worst_deviations` entry marked at its `deviation_db` from the target |
+| `rew_compare_measurements` | `chart: true` | Reference against comparison (the pair the bands compare), each band's `reference_avg_db` and `comparison_avg_db` as a bar across the band |
+| `rew_optimize_room` | `action: "validate_adjustment"`, `chart: true` | Before against after, `before_feature` and `after_feature` marked on their curves, `target_frequency_hz` as a dashed line. `chart` with any other action is a validation error |
+
+The result then carries:
+
+```json
+{
+  "chart": {
+    "uri": "chart://5b0e1c9a-3f0e-4a57-9a0c-2a7d6c1e4f10",
+    "mime_type": "image/svg+xml",
+    "title": "Frequency response: [l_baseline] (L, baseline)",
+    "size_bytes": 21480,
+    "retention": "Kept in memory until the server restarts or 20 newer charts have been made, whichever is first."
+  }
+}
+```
+
+and the tool response has a second content block,
+`{ "type": "resource_link", "uri": "chart://…", "name": "<title>", "mimeType": "image/svg+xml" }`,
+after the JSON text.
+
+- **Drawn from the reported numbers.** Markers and bars are placed at the
+  frequencies and levels in the same result.
+- **Repeatability.** A measurement that carries measured repeatability
+  (`rew_average_measurements` with `measurement_type: "repeats"`) is drawn with
+  a ±1 standard deviation band from its third-octave bands.
+- **Layout.** 800 px wide, about 440 px high (one 18 px legend row more per
+  entry when there are two curves or a band). Log frequency axis with 1-2-5
+  ticks in Hz, level axis in dB, a title naming the measurement(s).
+- **Light and dark.** The SVG draws its own opaque background: a light palette
+  by default and a dark one under `prefers-color-scheme: dark`. Curves are blue
+  and orange; a target is a dashed grey line.
+- **Self-contained.** No scripts, external fonts, stylesheets or links.
+  Measurement names and notes are XML-escaped.
+- **Size.** Dense curves are decimated to what the chart width can show
+  (per pixel column, the first, lowest, highest and last point, so peaks and
+  nulls survive). A typical chart is 15-25 KB.
+- **Lifetime.** Charts are kept in memory only, at most 20; making another
+  drops the oldest. Reading a chart that was dropped, or after a server
+  restart, is a not-found error; call the tool again with `chart: true`.
+
 ## Reading a Resource
 
 Example request:
@@ -122,9 +174,9 @@ Example request:
 
 - Invalid URI format returns an error.
 - Unknown schemes return an error.
-- Missing sessions or measurements return a not-found error from the resource handler.
+- Missing sessions, measurements or charts return a not-found error from the resource handler.
 
 ## Notes
 
 - Resources are read-only; use tools such as `rew_ingest_measurement`, `rew_api_get_measurement`, or `rew_api_measurement_session` to create data.
-- `resources/list` lists sessions only; a stored measurement is read by its ID through `measurement://{measurement_id}`.
+- `resources/list` lists sessions and the charts currently kept; a stored measurement is read by its ID through `measurement://{measurement_id}`.

@@ -51,6 +51,9 @@ import {
   subNotAnalysedLimitation,
   withinRepeatabilityLimitation
 } from '../interpretation/guardrails.js';
+import { CHART_INPUT_DESCRIPTION, featureMarker, measurementCurve, measurementLabel, publishChart } from '../charts/measurement-chart.js';
+import type { ChartReference } from '../charts/chart-store.js';
+import type { ChartMarker } from '../charts/response-chart.js';
 
 // ============================================================================
 // Input Schema
@@ -81,7 +84,10 @@ export const OptimizeRoomInputSchema = z.object({
     .describe('Subwoofer measurement (sub alone) for integration analysis; measurement_id is then the mains alone. Needs phase data in both.'),
   // For get_recommendation: the causes of each peak and null are graded
   // against the room (Schroeder transition frequency, room-mode candidates)
-  room_dimensions: RoomDimensionsInputSchema.optional()
+  room_dimensions: RoomDimensionsInputSchema.optional(),
+  // For validate_adjustment only
+  chart: z.boolean().optional()
+    .describe(`validate_adjustment only. ${CHART_INPUT_DESCRIPTION} Draws the pre-adjustment against the post-adjustment measurement, with the validated feature marked on each.`)
 }).strict();
 
 export type OptimizeRoomInput = z.infer<typeof OptimizeRoomInputSchema>;
@@ -105,7 +111,10 @@ export interface GetRecommendationResult extends GuardrailFields {
   next_steps: string;
 }
 
-export type ValidateAdjustmentResult = (ValidationResult | ValidationNotMeasurable) & GuardrailFields;
+export type ValidateAdjustmentResult = (ValidationResult | ValidationNotMeasurable) & GuardrailFields & {
+  /** With `chart: true`: the SVG chart of before against after, read with resources/read. */
+  chart?: ChartReference;
+};
 
 export interface CheckProgressResult extends SuccessCriteriaResult, GuardrailFields {
   /** The shared peak/null issue list for the measurement. */
@@ -136,6 +145,15 @@ export async function executeOptimizeRoom(
 ): Promise<ToolResponse<OptimizeRoomResult>> {
   try {
     const validated = OptimizeRoomInputSchema.parse(input);
+
+    if (validated.chart === true && validated.action !== 'validate_adjustment') {
+      return {
+        status: 'error',
+        error_type: 'validation_error',
+        message: `chart is offered for action validate_adjustment only, not ${validated.action}`,
+        suggestion: 'Leave chart out, or chart the measurement with rew_analyze_room or rew_compare_measurements (chart: true)'
+      };
+    }
 
     switch (validated.action) {
       case 'get_recommendation':
@@ -469,6 +487,9 @@ async function validateAdjustmentAction(
     status: 'success',
     data: {
       ...validationResult,
+      ...(input.chart === true && {
+        chart: validationChart(preMeasurement, postMeasurement, validationResult, input.target_frequency_hz)
+      }),
       ...guardrailFields({
         frequencyResponses: [preMeasurement, postMeasurement],
         listeningPosition: postMeasurement,
@@ -476,6 +497,33 @@ async function validateAdjustmentAction(
       })
     }
   };
+}
+
+/**
+ * Before against after, with the validated feature marked on each curve at
+ * its reported frequency and height or depth, and the frequency validated as
+ * a dashed line.
+ */
+function validationChart(
+  pre: StoredMeasurement,
+  post: StoredMeasurement,
+  result: ValidationResult | ValidationNotMeasurable,
+  targetFrequencyHz: number
+): ChartReference {
+  const before = measurementCurve(pre, 'primary', `Before: ${measurementLabel(pre)}`);
+  const after = measurementCurve(post, 'secondary', `After: ${measurementLabel(post)}`);
+  const markers: ChartMarker[] = [];
+  if (result.improvement_type !== 'not_measurable') {
+    if (result.before_feature) markers.push(featureMarker(0, before, result.before_feature, 'Before: '));
+    if (result.after_feature) markers.push(featureMarker(1, after, result.after_feature, 'After: '));
+  }
+  return publishChart({
+    title: `Before vs after: ${pre.id} vs ${post.id}`,
+    subtitle: `${result.metric_name}: ${result.improvement_type.replace(/_/g, ' ')}; dashed line at ${targetFrequencyHz} Hz, the frequency validated`,
+    curves: [before, after],
+    markers,
+    frequency_lines_hz: [targetFrequencyHz]
+  });
 }
 
 // ============================================================================

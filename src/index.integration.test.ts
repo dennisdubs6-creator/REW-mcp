@@ -688,15 +688,16 @@ describe('MCP Prompts and Resources Integration', () => {
       expect(resources).toHaveLength(0);
     });
 
-    it('ListResourceTemplatesRequest returns all 4 templates', async () => {
+    it('ListResourceTemplatesRequest returns all 5 templates', async () => {
       const { resourceTemplates } = await mcpClient.listResourceTemplates();
 
-      expect(resourceTemplates).toHaveLength(4);
+      expect(resourceTemplates).toHaveLength(5);
       const templates = resourceTemplates.map(t => t.uriTemplate);
       expect(templates).toContain('session://{session_id}');
       expect(templates).toContain('measurement://{measurement_id}');
       expect(templates).toContain('recommendations://{session_id}');
       expect(templates).toContain('history://{session_id}');
+      expect(templates).toContain('chart://{chart_id}');
     });
 
     it('ReadResourceRequest returns session data', async () => {

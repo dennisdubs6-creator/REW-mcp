@@ -35,6 +35,14 @@ import { executeApiImport, ApiImportInputSchema } from './api-import.js';
 import { executeApiEQ, ApiEQInputSchema } from './api-eq.js';
 import { executeApiGroups, ApiGroupsInputSchema } from './api-groups.js';
 import { executeApiRTA, ApiRTAInputSchema } from './api-rta.js';
+import { CHART_MIME_TYPE, type ChartReference } from '../charts/chart-store.js';
+
+/** A `resource_link` content block for the chart a tool result names, if it names one. */
+function chartLink(data: unknown): { type: 'resource_link'; uri: string; name: string; mimeType: string } | undefined {
+  const chart = (data as { chart?: Partial<ChartReference> } | null)?.chart;
+  if (!chart || typeof chart.uri !== 'string' || !chart.uri.startsWith('chart://')) return undefined;
+  return { type: 'resource_link', uri: chart.uri, name: chart.title ?? 'Response chart', mimeType: CHART_MIME_TYPE };
+}
 
 /**
  * Register all tools with the MCP server
@@ -334,11 +342,16 @@ export function registerTools(server: Server): void {
       }
       
       // Format response per MCP specification
+      const chart = result.status === 'success' ? chartLink(result.data) : undefined;
       return {
-        content: [{
-          type: 'text',
-          text: JSON.stringify(result.status === 'success' ? result.data : result)
-        }],
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify(result.status === 'success' ? result.data : result)
+          },
+          // A chart asked for with chart: true is also linked, for clients that show resource links
+          ...(chart ? [chart] : [])
+        ],
         isError: result.status === 'error'
       };
       
