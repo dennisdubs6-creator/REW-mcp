@@ -7,6 +7,7 @@
 
 import type { PrioritizedIssue } from '../interpretation/types.js';
 import type { RoomDimensions } from '../types/index.js';
+import { SPEED_OF_SOUND_FT_S } from '../analysis/rules.js';
 import type {
   PlacementRecommendation,
   SubRecommendationDetail,
@@ -118,7 +119,6 @@ export function generatePlacementRecommendation(issue: PrioritizedIssue): Placem
   if (category === 'sbir') {
     // SBIR: Use quarter-wavelength physics
     const freq = frequency || 125; // Default if not extracted
-    const SPEED_OF_SOUND_FT_S = 1125;
     const distance = SPEED_OF_SOUND_FT_S / (4 * freq);
 
     action = `Move monitors away from boundary (estimated ${distance.toFixed(1)} ft distance causing ${freq} Hz null)`;

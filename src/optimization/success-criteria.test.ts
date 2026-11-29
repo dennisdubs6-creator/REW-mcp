@@ -98,7 +98,7 @@ describe('evaluateSuccessCriteria - smoothness zone thresholds', () => {
     const result = evaluateSuccessCriteria(measurement);
 
     expect(result.smoothness.zone).toBe('needs_work');
-    expect(result.smoothness.message).toContain('5.1 dB variance');
+    expect(result.smoothness.message).toContain('5.1 dB range');
     expect(result.smoothness.message).toContain('target is +-3 dB');
   });
 });
@@ -199,22 +199,22 @@ describe('evaluateSuccessCriteria - sub integration zone thresholds', () => {
     expect(result.sub_integration.message).toContain('Smooth crossover');
   });
 
-  it('should classify variance <=6 dB as acceptable or better', () => {
+  it('should classify a crossover range <=6 dB as acceptable or better', () => {
     // Sub integration uses 40-100 Hz range which may have less variance than full 40-200 Hz
     // With our sine wave pattern, actual variance in narrower band is less
     const measurement = createMockMeasurement(10.0); // Higher input to get >4 dB in 40-100 Hz
     const result = evaluateSuccessCriteria(measurement);
 
     // Verify calculation uses narrower band
-    expect(result.sub_integration.variance_db).toBeGreaterThan(0);
+    expect(result.sub_integration.range_db).toBeGreaterThan(0);
   });
 
-  it('should classify high variance as needs_work', () => {
+  it('should classify a high crossover range as needs_work', () => {
     const measurement = createMockMeasurement(15.0); // High variance input
     const result = evaluateSuccessCriteria(measurement);
 
     // With high input variance, 40-100 Hz should also show high variance
-    expect(result.sub_integration.variance_db).toBeGreaterThan(0);
+    expect(result.sub_integration.range_db).toBeGreaterThan(0);
   });
 });
 
@@ -386,8 +386,8 @@ describe('evaluateSuccessCriteria - options handling', () => {
     const measurement = createMockMeasurement(4);
     const result = evaluateSuccessCriteria(measurement);
 
-    // Should use main measurement crossover region variance
-    expect(result.sub_integration.variance_db).toBeGreaterThanOrEqual(0);
+    // Should use main measurement crossover region range
+    expect(result.sub_integration.range_db).toBeGreaterThanOrEqual(0);
   });
 
   it('should accept all optional measurements', () => {

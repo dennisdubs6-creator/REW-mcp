@@ -12,8 +12,7 @@ import type {
   Severity
 } from '../types/index.js';
 import type { InterpretedResult, Recommendation, Fixability } from './types.js';
-
-const SPEED_OF_SOUND_FT_S = 1125; // ft/s
+import { SPEED_OF_SOUND_FT_S, worstSeverity } from '../analysis/rules.js';
 
 export interface SBIRClassification {
   is_sbir: boolean;
@@ -38,7 +37,7 @@ export interface PeaksNullsData {
  * - Q factor: > 5 (narrow null from single reflection)
  * - Distance range: 1-4 ft (typical speaker-to-boundary distance)
  *
- * Uses quarter-wavelength formula: distance_ft = 1125 / (4 * frequency_hz)
+ * Uses quarter-wavelength formula: distance_ft = SPEED_OF_SOUND_FT_S / (4 * frequency_hz)
  */
 export function classifySBIR(null_: DetectedNull): SBIRClassification {
   // Check frequency range
@@ -239,26 +238,9 @@ function generateRecommendations(data: PeaksNullsData): Recommendation[] {
 }
 
 /**
- * Calculate overall severity from peaks and nulls
+ * Overall severity: the worst severity of any detected peak or null. Each
+ * feature's severity comes from the shared severity bands; nothing is re-derived.
  */
 function calculateSeverity(data: PeaksNullsData): Severity {
-  const { peaks, nulls, sbir_nulls } = data;
-
-  const significantPeaks = peaks.filter(p => p.severity === 'significant').length;
-  const significantNulls = nulls.filter(n => n.severity === 'significant').length;
-
-  // SBIR nulls are particularly problematic
-  if (sbir_nulls.length >= 2) {
-    return 'significant';
-  }
-
-  if (significantPeaks + significantNulls >= 5) {
-    return 'significant';
-  } else if (significantPeaks + significantNulls >= 3) {
-    return 'moderate';
-  } else if (significantPeaks + significantNulls >= 1) {
-    return 'minor';
-  }
-
-  return 'negligible';
+  return worstSeverity([...data.peaks, ...data.nulls].map(f => f.severity));
 }

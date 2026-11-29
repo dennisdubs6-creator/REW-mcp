@@ -11,6 +11,65 @@ This document defines the deterministic analysis algorithms used by the MCP serv
 
 ---
 
+## 0. Shared Rules
+
+Every analysis tool reads these values from one module, `src/analysis/rules.ts`. No tool re-derives a threshold or a severity of its own, so the same measurement gives the same issue list, at the same severities, from `rew_analyze_room`, `rew_analyze_room_modes`, `rew_optimize_room` (`get_recommendation` and `check_progress`) and the GLM interpretation. Those tools return the list as `detected_issues` (`frequency_range_hz`, `thresholds`, `issues[]` with `kind`, `frequency_hz`, `magnitude_db`, `q_factor`, `severity`).
+
+### Detection thresholds
+
+| Feature | Threshold (vs. local average) |
+|---------|-------------------------------|
+| Peak | ≥ +3 dB |
+| Null | ≤ −3 dB |
+
+The thresholds equal the floor of the `minor` severity band, so every reported feature is at least `minor`. `rew_analyze_room_modes` accepts `peak_threshold_db` / `null_threshold_db` overrides; the defaults are these values.
+
+### Severity bands
+
+Applied to the absolute deviation of a peak or null from its local average (lower bounds inclusive):
+
+| Severity | Deviation |
+|----------|-----------|
+| `significant` | ≥ 10 dB |
+| `moderate` | ≥ 6 dB |
+| `minor` | ≥ 3 dB |
+| `negligible` | < 3 dB |
+
+A section's or tool's overall severity is the worst severity of its findings. GLM residual-peak assessment maps onto the same bands (`minor` or less → acceptable, `moderate` → borderline, `significant` → concerning); a "deep null" beyond GLM scope is a `significant` one.
+
+### Frequency ranges (Hz, inclusive)
+
+| Range | Hz | Used by |
+|-------|----|---------|
+| Full | 20–20,000 | Issue list in `rew_analyze_room` and `rew_optimize_room` |
+| Modal | 20–300 | `rew_analyze_room_modes` default `frequency_range_hz` |
+| GLM | 20–500 | GLM comparison and interpretation; `glm_addressable` |
+| Smoothness | 40–200 | Progress smoothness zone, validation fallback |
+| Crossover | 40–100 | Progress sub-integration zone |
+| L/R balance | 40–200 | Max left/right deviation (recommendation and progress) |
+| Sub-bass | 20–40 | GLM over-flat check (< 2 dB range) |
+| Quick stats | 20–200, 200–2,000, 2,000–20,000 | `quick_stats` band averages and ranges |
+
+The modal and GLM tools report the same issue list restricted to their range.
+
+### Band range
+
+"Range" is max − min SPL inside a band. Older field names called it "variance" (`quick_stats.variance_20_200hz_db` keeps that key); it is not a statistical variance. Progress zones: smoothness good ≤ 3 dB, acceptable ≤ 5 dB; crossover good ≤ 4 dB, acceptable ≤ 6 dB.
+
+### Left/right deviation
+
+One implementation: the right channel is interpolated (log-frequency) at each left-channel frequency. Max deviation (40–200 Hz) drives the progress L/R zone (good ≤ 1 dB, acceptable ≤ 2 dB) and the recommendation's L/R issue (> 2 dB; `significant` from 3 dB). Band level offset (|mean L − mean R|) drives the L/R symmetry rating (< 1 excellent, < 2 good, < 3 fair, otherwise poor).
+
+### Unchanged threshold (before/after)
+
+A change counts as unchanged when below 1 dB for features under 6 dB, 2 dB for 6–10 dB, 3 dB from 10 dB.
+
+### Speed of sound
+
+c = 343 m/s (≈ 1125.3 ft/s), used for room modes, reflection path lengths and quarter-wavelength boundary distances.
+
+---
+
 ## 1. Peak Detection
 
 ### Definition
@@ -21,7 +80,7 @@ A **peak** is a local maximum in the frequency response that exceeds a threshold
 
 ```python
 def detect_peaks(frequencies: list, spl: list, 
-                 threshold_db: float = 5.0,
+                 threshold_db: float = 3.0,
                  window_octaves: float = 0.5) -> list:
     """
     Detect peaks in frequency response.
@@ -106,7 +165,7 @@ A **null** is a local minimum in the frequency response that falls below a thres
 
 ```python
 def detect_nulls(frequencies: list, spl: list,
-                 threshold_db: float = -6.0,
+                 threshold_db: float = -3.0,
                  window_octaves: float = 0.5) -> list:
     """
     Detect nulls (dips) in frequency response.
@@ -190,38 +249,81 @@ def calculate_axial_modes(length_m: float, width_m: float, height_m: float,
     return sorted(modes, key=lambda m: m.frequency_hz)
 ```
 
+### Mode Types Used for Correlation
+
+The theoretical mode list reports axial, tangential and oblique modes. A
+detected feature is correlated only against:
+
+| Mode type | Used for correlation | Why |
+|-----------|----------------------|-----|
+| Axial (one dimension), all orders | Yes | Strongest modes |
+| Tangential (two dimensions), indices (1,1), (1,2), (2,1) | Yes | Low-order tangential modes are the next strongest |
+| Higher tangential and all oblique | No | Weaker, and so dense that a match with one carries no information |
+
 ### Mode Correlation
 
+A feature frequency is compared with the nearest candidate mode:
+
+- **Tolerance:** ±3% of the mode frequency. Real rooms are not rigid
+  rectangular boxes, so measured modes sit a few percent from the computed ones.
+  No candidate within ±3% → `no_mode_nearby`.
+- **Chance probability:** the fraction of the octave around the feature
+  (±½ octave) that lies at least as close to some candidate mode as the
+  feature does. The error used is floored at 1%, about the frequency
+  uncertainty of a detected feature at 48 points per octave. This is the
+  probability that a frequency chosen at random would match this well.
+- **Reported match:** only when the chance probability is ≤ 10%. The peak then
+  carries `mode_correlation` and a room-mode classification.
+- **Not informative:** within tolerance but the chance probability is above
+  10%. The peak carries no `mode_correlation`; its
+  `mode_correlation_assessment` has status `not_informative` and says so. In a
+  typical domestic room this applies to almost everything above the lowest two
+  or three axial modes (from about 50–60 Hz), well below the Schroeder frequency.
+- **Confidence** comes from the chance probability: ≤ 4% high, ≤ 7% medium,
+  ≤ 10% low.
+
+Measured on synthetic rooms (a 1:1.4:1.9 room, 5 × 4 × 2.5 m, 7.3 × 5.2 ×
+2.9 m and a 3 m cube), an arbitrary frequency in 25–290 Hz is reported as a
+match about 3% of the time (the earlier ±5% all-mode-type rule matched 95–100%
+of frequencies in 80–300 Hz). `src/ticket-09-room-mode-matches.test.ts` asserts
+the rate stays at or below 10%.
+
 ```python
-def correlate_peaks_with_modes(peaks: list, theoretical_modes: list,
-                                tolerance_percent: float = 5.0) -> list:
-    """
-    Match detected peaks with theoretical room modes.
-    
-    Returns peaks annotated with mode information.
-    """
-    annotated = []
-    
-    for peak in peaks:
-        best_match = None
-        best_diff = float('inf')
-        
-        for mode in theoretical_modes:
-            diff_percent = abs(peak.frequency_hz - mode.frequency_hz) / mode.frequency_hz * 100
-            
-            if diff_percent <= tolerance_percent and diff_percent < best_diff:
-                best_match = mode
-                best_diff = diff_percent
-        
-        annotated.append(AnnotatedPeak(
-            peak=peak,
-            matched_mode=best_match,
-            confidence='high' if best_match and best_diff < 2.0 else 
-                       'medium' if best_match else 'low'
-        ))
-    
-    return annotated
+def assess_mode_match(f_hz, candidates):
+    nearest = min(candidates, key=lambda m: abs(f_hz - m.f) / m.f)
+    error = abs(f_hz - nearest.f) / nearest.f
+    if error > 0.03:
+        return 'no_mode_nearby'
+    half_width = max(error, 0.01)
+    band = (f_hz / sqrt(2), f_hz * sqrt(2))
+    chance = covered_fraction(band, [(m.f * (1 - half_width), m.f * (1 + half_width)) for m in candidates])
+    if chance > 0.10:
+        return 'not_informative', chance
+    confidence = 'high' if chance <= 0.04 else 'medium' if chance <= 0.07 else 'low'
+    return 'matched', chance, confidence
 ```
+
+### Mode Distribution Rating
+
+`mode_spacing_quality` rates how evenly the axial modes below 200 Hz are
+spread, the property room-ratio guidance (Bolt, Louden, Sepmeyer) aims for:
+
+- **Coincident axial modes:** axial modes of different dimensions within 3%
+  of each other. Each group is a `problematic_clusters` entry: all three
+  dimensions → significant, two → moderate.
+- **Gaps:** ratio between neighbouring distinct axial modes. ≥ 1.5 minor,
+  ≥ 1.7 moderate, ≥ 1.9 (about an octave) significant.
+- **Rating:** poor when more than 50% of axial modes coincide or there is a
+  significant gap; fair when more than 25% coincide or there is a moderate gap;
+  otherwise good.
+
+| Room (2.4 m ceiling) | Coincident axial modes | Rating |
+|----------------------|------------------------|--------|
+| Louden 1:1.4:1.9 | 20% | good |
+| Sepmeyer 1:1.28:1.54 | 22% | good |
+| 1:2:3 | 40% | fair |
+| 1:2:4 | 67% | poor |
+| Cube 1:1:1 | 100% | poor |
 
 ---
 
@@ -395,33 +497,33 @@ def compare_frequency_bands(measurement_a: Measurement,
         avg_a = calculate_band_average(measurement_a, low, high)
         avg_b = calculate_band_average(measurement_b, low, high)
         
-        var_a = calculate_band_variance(measurement_a, low, high)
-        var_b = calculate_band_variance(measurement_b, low, high)
+        range_a = calculate_band_range(measurement_a, low, high)  # max - min SPL
+        range_b = calculate_band_range(measurement_b, low, high)
         
         delta_level = avg_b - avg_a
-        delta_variance = var_b - var_a
+        delta_range = range_b - range_a
         
         results.append(BandComparison(
             band_name=name,
             freq_low_hz=low,
             freq_high_hz=high,
             level_delta_db=delta_level,
-            variance_delta_db=delta_variance,
-            assessment=assess_change(delta_level, delta_variance)
+            range_delta_db=delta_range,
+            assessment=assess_change(delta_level, delta_range)
         ))
     
     return ComparisonResult(bands=results)
 
-def assess_change(level_delta: float, variance_delta: float) -> str:
+def assess_change(level_delta: float, range_delta: float) -> str:
     """
     Assess whether change is improvement, regression, or neutral.
     
-    Lower variance is generally better (smoother response).
+    Lower band range is generally better (smoother response).
     Level changes depend on context.
     """
-    if variance_delta < -1.0:
+    if range_delta < -1.0:
         return 'improved'  # Smoother response
-    elif variance_delta > 1.0:
+    elif range_delta > 1.0:
         return 'regressed'  # Rougher response
     else:
         return 'neutral'

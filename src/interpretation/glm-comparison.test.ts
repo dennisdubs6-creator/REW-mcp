@@ -303,10 +303,10 @@ describe('analyzePostOnly - heuristic mode', () => {
 
     const result = analyzePostOnly(post);
 
-    const varianceObs = result.glm_observations.find(o =>
-      o.observation.includes('variance') || o.observation.includes('bass')
+    const rangeObs = result.glm_observations.find(o =>
+      o.observation.includes('range') || o.observation.includes('bass')
     );
-    expect(varianceObs).toBeDefined();
+    expect(rangeObs).toBeDefined();
   });
 
   it('notes post-only mode limitation in observations', () => {
@@ -337,7 +337,7 @@ describe('analyzePostOnly - heuristic mode', () => {
 // ============================================================================
 
 describe('detectOvercorrection', () => {
-  it('detects bass flatness when <2 dB variance below 40 Hz', () => {
+  it('detects bass flatness when <2 dB range below 40 Hz', () => {
     // Create measurement with very flat 20-40 Hz region
     const frequencies_hz = [20, 25, 30, 35, 40, 50, 100, 200, 500];
     const spl_db = [75, 75.5, 75, 75.3, 75.2, 78, 80, 79, 78]; // <2 dB variance in sub-bass
@@ -353,11 +353,11 @@ describe('detectOvercorrection', () => {
     const result = detectOvercorrection(post);
 
     expect(result.bass_flatness.detected).toBe(true);
-    expect(result.bass_flatness.variance_db).toBeLessThan(2);
+    expect(result.bass_flatness.range_db).toBeLessThan(2);
     expect(result.bass_flatness.threshold_db).toBe(2);
   });
 
-  it('does not flag normal bass variance (>2 dB)', () => {
+  it('does not flag normal bass range (>2 dB)', () => {
     const frequencies_hz = [20, 25, 30, 35, 40, 50, 100, 200, 500];
     const spl_db = [73, 76, 74, 77, 75, 78, 80, 79, 78]; // >2 dB variance
 
@@ -394,7 +394,7 @@ describe('detectOvercorrection', () => {
     const result = detectOvercorrection(post);
 
     expect(result.bass_flatness.detected).toBe(false);
-    expect(result.bass_flatness.variance_db).toBe(0);
+    expect(result.bass_flatness.range_db).toBe(0);
   });
 });
 
@@ -477,7 +477,7 @@ describe('generateGLMSummary', () => {
       }],
       glm_observations: [],
       overcorrection_indicators: {
-        bass_flatness: { detected: false, variance_db: 4, threshold_db: 2 },
+        bass_flatness: { detected: false, range_db: 4, threshold_db: 2 },
         null_revelation: { detected: false, contrast_increase_db: 0 }
       },
       mode: 'full_comparison',
@@ -496,7 +496,7 @@ describe('generateGLMSummary', () => {
       glm_persistent: [],
       glm_observations: [],
       overcorrection_indicators: {
-        bass_flatness: { detected: true, variance_db: 1.5, threshold_db: 2 },
+        bass_flatness: { detected: true, range_db: 1.5, threshold_db: 2 },
         null_revelation: { detected: false, contrast_increase_db: 0 }
       },
       mode: 'full_comparison',
@@ -537,7 +537,7 @@ describe('generateGLMSummary', () => {
       glm_persistent: [],
       glm_observations: [],
       overcorrection_indicators: {
-        bass_flatness: { detected: false, variance_db: 4, threshold_db: 2 },
+        bass_flatness: { detected: false, range_db: 4, threshold_db: 2 },
         null_revelation: { detected: false, contrast_increase_db: 0 }
       },
       mode: 'full_comparison',
@@ -567,13 +567,13 @@ describe('generateGLMSummary', () => {
       }],
       glm_observations: [
         {
-          observation: 'Low bass variance detected',
-          explanation: 'Variance of 5.0 dB suggests GLM successfully addressed peaks',
+          observation: 'Low bass range detected',
+          explanation: '20-200 Hz range of 5.0 dB suggests GLM successfully addressed peaks',
           is_expected: true
         }
       ],
       overcorrection_indicators: {
-        bass_flatness: { detected: false, variance_db: 5, threshold_db: 2 },
+        bass_flatness: { detected: false, range_db: 5, threshold_db: 2 },
         null_revelation: { detected: false, contrast_increase_db: 0 }
       },
       mode: 'post_only_heuristic',
@@ -593,7 +593,7 @@ describe('generateGLMSummary', () => {
       glm_persistent: [],
       glm_observations: [],
       overcorrection_indicators: {
-        bass_flatness: { detected: false, variance_db: 4, threshold_db: 2 },
+        bass_flatness: { detected: false, range_db: 4, threshold_db: 2 },
         null_revelation: { detected: true, contrast_increase_db: 4.5 }
       },
       mode: 'full_comparison',
@@ -606,7 +606,7 @@ describe('generateGLMSummary', () => {
     expect(summary).toContain('4.5 dB');
   });
 
-  it('notes variance reduction when significant', () => {
+  it('notes range reduction when significant', () => {
     const result: GLMComparisonResult = {
       glm_successes: [],
       glm_persistent: [],
@@ -618,7 +618,7 @@ describe('generateGLMSummary', () => {
         }
       ],
       overcorrection_indicators: {
-        bass_flatness: { detected: false, variance_db: 4, threshold_db: 2 },
+        bass_flatness: { detected: false, range_db: 4, threshold_db: 2 },
         null_revelation: { detected: false, contrast_increase_db: 0 }
       },
       mode: 'full_comparison',
@@ -627,6 +627,6 @@ describe('generateGLMSummary', () => {
 
     const summary = generateGLMSummary(result);
 
-    expect(summary).toContain('variance reduction');
+    expect(summary).toContain('reduction in 20-200 Hz range');
   });
 });

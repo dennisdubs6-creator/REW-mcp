@@ -215,11 +215,11 @@ export interface AnalysisComparisonCompletePayload {
     band_name: string;
     frequency_range_hz: [number, number];
     reference_avg_db: number;
-    reference_variance_db: number;
+    reference_range_db: number;
     comparison_avg_db: number;
-    comparison_variance_db: number;
+    comparison_range_db: number;
     level_delta_db: number;
-    variance_delta_db: number;
+    range_delta_db: number;
     assessment: string;
     assessment_reason: string;
   }>;
@@ -277,7 +277,7 @@ export interface OptimizationProgressPayload {
   should_stop: boolean;
   smoothness: {
     zone: Zone;
-    variance_db: number;
+    range_db: number;
     target_db: number;
     message: string;
   };
@@ -289,7 +289,7 @@ export interface OptimizationProgressPayload {
   };
   sub_integration: {
     zone: Zone;
-    variance_db: number;
+    range_db: number;
     target_db: number;
     message: string;
   };

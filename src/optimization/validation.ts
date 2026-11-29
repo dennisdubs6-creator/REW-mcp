@@ -5,8 +5,12 @@
  * Provides actionable next steps based on improvement classification.
  */
 
-import { detectPeaks, detectNulls } from '../analysis/peaks-nulls.js';
+import { detectIssues } from '../analysis/peaks-nulls.js';
+import { bandRangeDb } from '../analysis/band-stats.js';
+import { FREQUENCY_RANGES, getUnchangedThreshold } from '../analysis/rules.js';
 import type { StoredMeasurement, FrequencyResponseData } from '../types/index.js';
+
+export { getUnchangedThreshold };
 
 // ============================================================================
 // Types
@@ -148,20 +152,20 @@ function calculateMetricForCategory(
       const peakDev = calculatePeakDeviation(fr, frequencyHz);
       const nullDep = calculateNullDepth(fr, frequencyHz);
       const modalDev = Math.max(peakDev, nullDep);
-      return modalDev > 0 ? modalDev : calculateBandVariance(fr, 40, 200);
+      return modalDev > 0 ? modalDev : bandRangeDb(fr, FREQUENCY_RANGES.smoothness);
     }
 
     case 'sub_integration':
-      return calculateCrossoverVariance(fr);
+      return bandRangeDb(fr, FREQUENCY_RANGES.crossover);
 
     case 'lr_symmetry':
       // For L/R symmetry, we need separate measurements
-      // For now, return overall variance as proxy
-      return measurement.quick_stats.variance_20_200hz_db;
+      // For now, return the 20-200 Hz band range as proxy
+      return bandRangeDb(fr, FREQUENCY_RANGES.bass);
 
     default:
-      // Default: overall 40-200 Hz variance
-      return calculateBandVariance(fr, 40, 200);
+      // Default: 40-200 Hz band range
+      return bandRangeDb(fr, FREQUENCY_RANGES.smoothness);
   }
 }
 
@@ -169,7 +173,7 @@ function calculateMetricForCategory(
  * Calculate peak deviation at target frequency (closest match within tolerance).
  */
 function calculatePeakDeviation(fr: FrequencyResponseData, targetHz: number): number {
-  const peaks = detectPeaks(fr, { threshold_db: 3 });
+  const { peaks } = detectIssues(fr);
   const tolerance = Math.max(5, targetHz * 0.05);
 
   let bestPeak = null;
@@ -189,7 +193,7 @@ function calculatePeakDeviation(fr: FrequencyResponseData, targetHz: number): nu
  * Calculate null depth at target frequency (closest match within tolerance).
  */
 function calculateNullDepth(fr: FrequencyResponseData, targetHz: number): number {
-  const nulls = detectNulls(fr, { threshold_db: -3 });
+  const { nulls } = detectIssues(fr);
   const tolerance = Math.max(5, targetHz * 0.05);
 
   let bestNull = null;
@@ -203,53 +207,6 @@ function calculateNullDepth(fr: FrequencyResponseData, targetHz: number): number
   }
 
   return bestNull ? bestNull.depth_db : 0;
-}
-
-/**
- * Calculate variance in crossover region (40-100 Hz).
- */
-function calculateCrossoverVariance(fr: FrequencyResponseData): number {
-  return calculateBandVariance(fr, 40, 100);
-}
-
-/**
- * Calculate variance in frequency band.
- */
-function calculateBandVariance(fr: FrequencyResponseData, minHz: number, maxHz: number): number {
-  const { frequencies_hz, spl_db } = fr;
-  const values: number[] = [];
-
-  for (let i = 0; i < frequencies_hz.length; i++) {
-    if (frequencies_hz[i] >= minHz && frequencies_hz[i] <= maxHz) {
-      values.push(spl_db[i]);
-    }
-  }
-
-  if (values.length === 0) return 0;
-
-  const maxVal = Math.max(...values);
-  const minVal = Math.min(...values);
-
-  return maxVal - minVal;
-}
-
-// ============================================================================
-// Threshold Logic
-// ============================================================================
-
-/**
- * Get context-dependent unchanged threshold.
- *
- * Small issues (<6 dB): <1 dB change = unchanged
- * Medium issues (6-10 dB): <2 dB change = unchanged
- * Large issues (>10 dB): <3 dB change = unchanged
- */
-export function getUnchangedThreshold(deviation_db: number): number {
-  const absDeviation = Math.abs(deviation_db);
-
-  if (absDeviation < 6) return 1;
-  if (absDeviation < 10) return 2;
-  return 3;
 }
 
 // ============================================================================
@@ -270,11 +227,11 @@ function getMetricName(category: string, frequencyHz: number): string {
     case 'room_modes':
       return `Room mode at ${frequencyHz.toFixed(0)} Hz`;
     case 'sub_integration':
-      return 'Sub integration variance';
+      return 'Sub integration range';
     case 'lr_symmetry':
       return 'L/R symmetry';
     default:
-      return 'Bass variance';
+      return 'Bass range';
   }
 }
 

@@ -1,0 +1,107 @@
+/**
+ * Band statistics
+ *
+ * The one implementation of band average, band range (max − min SPL; this is
+ * what older outputs called "variance") and left/right deviation.
+ */
+
+import type { FrequencyResponseData } from '../types/index.js';
+import type { FrequencyRange } from './rules.js';
+
+export interface BandStats {
+  /** Mean SPL of the points inside the band. */
+  average_db: number;
+  /** Max − min SPL inside the band. */
+  range_db: number;
+  /** Number of points inside the band. */
+  count: number;
+}
+
+/** Average, range and point count of `fr` between `minHz` and `maxHz` (inclusive). Zeros when empty. */
+export function bandStats(fr: FrequencyResponseData, [minHz, maxHz]: FrequencyRange): BandStats {
+  const { frequencies_hz, spl_db } = fr;
+  let sum = 0;
+  let max = -Infinity;
+  let min = Infinity;
+  let count = 0;
+
+  for (let i = 0; i < frequencies_hz.length; i++) {
+    if (frequencies_hz[i] >= minHz && frequencies_hz[i] <= maxHz) {
+      const v = spl_db[i];
+      sum += v;
+      if (v > max) max = v;
+      if (v < min) min = v;
+      count++;
+    }
+  }
+
+  if (count === 0) return { average_db: 0, range_db: 0, count: 0 };
+  return { average_db: sum / count, range_db: max - min, count };
+}
+
+/** Range (max − min SPL) of `fr` in a band; 0 when the band holds no points. */
+export function bandRangeDb(fr: FrequencyResponseData, range: FrequencyRange): number {
+  return bandStats(fr, range).range_db;
+}
+
+/**
+ * SPL of `fr` at `frequencyHz`, interpolated linearly in log-frequency.
+ * Undefined outside the measured range.
+ */
+export function levelAt(fr: FrequencyResponseData, frequencyHz: number): number | undefined {
+  const { frequencies_hz: f, spl_db: spl } = fr;
+  const n = f.length;
+  if (n === 0 || frequencyHz < f[0] || frequencyHz > f[n - 1]) return undefined;
+
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (f[mid] <= frequencyHz) lo = mid;
+    else hi = mid;
+  }
+  if (f[lo] === frequencyHz || hi === lo) return spl[lo];
+  if (f[hi] === frequencyHz) return spl[hi];
+
+  const t = Math.log(frequencyHz / f[lo]) / Math.log(f[hi] / f[lo]);
+  return spl[lo] + t * (spl[hi] - spl[lo]);
+}
+
+export interface ChannelDeviation {
+  /** Largest |left − right| at any left-channel frequency in the band. */
+  max_deviation_db: number;
+  /** |mean(left) − mean(right)| over the band, each on its own grid. */
+  level_offset_db: number;
+  /** Left-channel points compared. */
+  points_compared: number;
+}
+
+/**
+ * Left/right deviation in a band. The right channel is read at each left
+ * frequency by interpolation, so channels measured on different grids compare.
+ */
+export function channelDeviation(
+  left: FrequencyResponseData,
+  right: FrequencyResponseData,
+  range: FrequencyRange
+): ChannelDeviation {
+  const [minHz, maxHz] = range;
+  let max = 0;
+  let compared = 0;
+
+  for (let i = 0; i < left.frequencies_hz.length; i++) {
+    const freq = left.frequencies_hz[i];
+    if (freq < minHz || freq > maxHz) continue;
+    const r = levelAt(right, freq);
+    if (r === undefined) continue;
+    compared++;
+    const d = Math.abs(left.spl_db[i] - r);
+    if (d > max) max = d;
+  }
+
+  const l = bandStats(left, range);
+  const r = bandStats(right, range);
+  const level_offset_db = l.count > 0 && r.count > 0 ? Math.abs(l.average_db - r.average_db) : 0;
+
+  return { max_deviation_db: max, level_offset_db, points_compared: compared };
+}

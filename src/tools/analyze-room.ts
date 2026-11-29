@@ -32,8 +32,11 @@ import {
   generateGLMSummary,
   type GLMComparisonResult
 } from '../interpretation/glm-comparison.js';
-import { detectPeaks, detectNulls } from '../analysis/peaks-nulls.js';
+import { detectIssues } from '../analysis/peaks-nulls.js';
+import { worstSeverity } from '../analysis/rules.js';
 import { analyzeSubIntegration } from '../analysis/sub-integration.js';
+import type { Severity } from '../types/index.js';
+import type { IssueList } from '../types/issues.js';
 
 // Input schema
 export const AnalyzeRoomInputSchema = z.object({
@@ -54,6 +57,8 @@ export type AnalyzeRoomInput = z.infer<typeof AnalyzeRoomInputSchema>;
 export interface AnalyzeRoomResult {
   overall_summary: string;
   overall_severity: 'significant' | 'moderate' | 'minor' | 'negligible';
+  /** The shared issue list (same as every other analysis tool reports). */
+  detected_issues: IssueList;
   top_recommendations: Array<{
     priority: number;
     action: string;
@@ -116,8 +121,8 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     const allIssues: IssueInput[] = [];
 
     // 1. Peaks and Nulls Analysis (always run on primary measurement)
-    const peaks = detectPeaks(primaryMeasurement.frequency_response);
-    const nulls = detectNulls(primaryMeasurement.frequency_response);
+    const detected = detectIssues(primaryMeasurement.frequency_response);
+    const { peaks, nulls } = detected;
     const peaksNullsInterpretation = interpretPeaksNulls(peaks, nulls);
 
     analysisSections.peaks_nulls = {
@@ -267,7 +272,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       glmComparison.glm_persistent.forEach(persistent => {
         allIssues.push({
           issue: persistent.issue,
-          severity: persistent.severity as any, // GLMBeyondScope uses string
+          severity: persistent.severity as Severity,
           fixability: 'placement', // Most GLM-unfixable issues benefit from placement
           category: 'glm_beyond_scope'
         });
@@ -287,7 +292,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       glmHeuristic.glm_persistent.forEach(persistent => {
         allIssues.push({
           issue: persistent.issue,
-          severity: persistent.severity as any,
+          severity: persistent.severity as Severity,
           fixability: 'placement',
           category: 'glm_beyond_scope'
         });
@@ -308,7 +313,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     }));
 
     // Generate overall summary
-    const overallSummary = generateOverallSummary(analysisSections, topRecommendations.length);
+    const overallSummary = generateOverallSummary(analysisSections, topRecommendations.length, detected.list);
 
     // Determine overall severity (worst of all sections)
     const overallSeverity = determineOverallSeverity(analysisSections);
@@ -316,6 +321,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     const result: AnalyzeRoomResult = {
       overall_summary: overallSummary,
       overall_severity: overallSeverity,
+      detected_issues: detected.list,
       top_recommendations: topRecommendations,
       analysis_sections: analysisSections
     };
@@ -354,7 +360,8 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
  */
 function generateOverallSummary(
   sections: AnalyzeRoomResult['analysis_sections'],
-  recommendationCount: number
+  recommendationCount: number,
+  issueList: IssueList
 ): string {
   const sectionNames: string[] = [];
 
@@ -366,10 +373,18 @@ function generateOverallSummary(
 
   let summary = `Comprehensive room analysis completed covering: ${sectionNames.join(', ')}. `;
 
+  const issues = issueList.issues;
+  if (issues.length > 0) {
+    const worst = issues.reduce((a, b) => (b.magnitude_db > a.magnitude_db ? b : a));
+    summary += `${issues.length} peak/null issue(s) detected between ${issueList.frequency_range_hz[0]} Hz and ${issueList.frequency_range_hz[1]} Hz; largest: ${worst.severity} ${worst.kind} at ${worst.frequency_hz.toFixed(0)} Hz (${worst.magnitude_db.toFixed(1)} dB). `;
+  }
+
   if (recommendationCount > 0) {
     summary += `Top ${recommendationCount} prioritized recommendations provided based on fixability-first scoring (60% fixability + 40% severity). `;
+  } else if (issues.length === 0) {
+    summary += `No peaks or nulls detected at the shared detection thresholds. `;
   } else {
-    summary += `No significant issues detected - room response is relatively optimal. `;
+    summary += `No prioritized recommendations generated for these issues. `;
   }
 
   // Add key insights from each section
@@ -421,29 +436,21 @@ function generateOverallSummary(
  */
 function determineOverallSeverity(
   sections: AnalyzeRoomResult['analysis_sections']
-): 'significant' | 'moderate' | 'minor' | 'negligible' {
-  const severities: Array<'significant' | 'moderate' | 'minor' | 'negligible'> = [];
+): Severity {
+  const severities: Severity[] = [];
 
-  if (sections.peaks_nulls) severities.push(sections.peaks_nulls.severity as any);
-  if (sections.room_modes) severities.push(sections.room_modes.severity as any);
-  if (sections.sub_integration) severities.push(sections.sub_integration.severity as any);
-  if (sections.lr_symmetry) severities.push(sections.lr_symmetry.severity as any);
+  if (sections.peaks_nulls) severities.push(sections.peaks_nulls.severity as Severity);
+  if (sections.room_modes) severities.push(sections.room_modes.severity as Severity);
+  if (sections.sub_integration) severities.push(sections.sub_integration.severity as Severity);
+  if (sections.lr_symmetry) severities.push(sections.lr_symmetry.severity as Severity);
 
-  // Map GLM persistent issue count to severity
+  // Issues beyond GLM scope keep their own severity (from the shared bands)
   if (sections.glm_comparison) {
-    const persistentCount = sections.glm_comparison.data.glm_persistent.length;
-    if (persistentCount >= 3) severities.push('significant');
-    else if (persistentCount >= 2) severities.push('moderate');
-    else if (persistentCount >= 1) severities.push('minor');
+    for (const persistent of sections.glm_comparison.data.glm_persistent) {
+      severities.push(persistent.severity as Severity);
+    }
   }
 
   // Worst severity drives overall
-  const severityOrder = ['negligible', 'minor', 'moderate', 'significant'];
-  const worstSeverity = severities.reduce((worst, current) => {
-    const worstIndex = severityOrder.indexOf(worst);
-    const currentIndex = severityOrder.indexOf(current);
-    return currentIndex > worstIndex ? current : worst;
-  }, 'negligible' as 'significant' | 'moderate' | 'minor' | 'negligible');
-
-  return worstSeverity;
+  return worstSeverity(severities);
 }

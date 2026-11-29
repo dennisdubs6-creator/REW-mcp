@@ -5,7 +5,15 @@
  * Provides both full comparison mode and post-only heuristic mode.
  */
 
-import { detectPeaks, detectNulls } from '../analysis/peaks-nulls.js';
+import { detectIssues } from '../analysis/peaks-nulls.js';
+import { bandRangeDb } from '../analysis/band-stats.js';
+import {
+  FREQUENCY_RANGES,
+  SEVERITY_BANDS_DB,
+  SUB_BASS_FLATNESS_DB,
+  classifySeverity,
+  getUnchangedThreshold
+} from '../analysis/rules.js';
 import { classifySBIR } from './peaks-nulls-interpret.js';
 import type {
   StoredMeasurement,
@@ -29,10 +37,11 @@ export interface GLMComparisonResult {
     is_expected: boolean;
   }>;
   overcorrection_indicators: {
-    bass_flatness: { detected: boolean; variance_db: number; threshold_db: number };
+    bass_flatness: { detected: boolean; range_db: number; threshold_db: number };
     null_revelation: { detected: boolean; contrast_increase_db: number };
   };
-  bass_variance_20_200hz_db?: number;
+  /** Band range (max − min SPL) of the post measurement, 20-200 Hz. */
+  bass_range_20_200hz_db?: number;
   mode: 'full_comparison' | 'post_only_heuristic';
   confidence: ConfidenceLevel;
 }
@@ -62,10 +71,8 @@ export function compareGLMCalibration(
   postMeasurement: StoredMeasurement
 ): GLMComparisonResult {
   // Detect peaks and nulls in both measurements
-  const prePeaks = detectPeaks(preMeasurement.frequency_response, { threshold_db: 3, max_frequency_hz: 500 });
-  const postPeaks = detectPeaks(postMeasurement.frequency_response, { threshold_db: 3, max_frequency_hz: 500 });
-  const preNulls = detectNulls(preMeasurement.frequency_response, { threshold_db: -3, max_frequency_hz: 500 });
-  const postNulls = detectNulls(postMeasurement.frequency_response, { threshold_db: -3, max_frequency_hz: 500 });
+  const { peaks: prePeaks, nulls: preNulls } = detectIssues(preMeasurement.frequency_response, FREQUENCY_RANGES.glm);
+  const { peaks: postPeaks, nulls: postNulls } = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm);
 
   const glm_successes: GLMCorrection[] = [];
   const glm_persistent: GLMBeyondScope[] = [];
@@ -127,7 +134,7 @@ export function compareGLMCalibration(
     const depth = match.post?.depth_db ?? match.pre.depth_db;
 
     // Deep nulls should remain (expected)
-    if (depth > 10) {
+    if (depth >= SEVERITY_BANDS_DB.significant) {
       glm_persistent.push(createGLMBeyondScope(match.post ?? match.pre));
       glm_observations.push({
         observation: `Deep null at ${match.pre.frequency_hz.toFixed(0)} Hz unchanged`,
@@ -143,7 +150,7 @@ export function compareGLMCalibration(
   );
 
   for (const newNull of newNulls) {
-    if (newNull.depth_db > 10) {
+    if (newNull.depth_db >= SEVERITY_BANDS_DB.significant) {
       glm_persistent.push(createGLMBeyondScope(newNull));
     }
   }
@@ -166,15 +173,16 @@ export function compareGLMCalibration(
     });
   }
 
-  // Calculate bass variance improvement
-  const preVariance = preMeasurement.quick_stats.variance_20_200hz_db;
-  const postVariance = postMeasurement.quick_stats.variance_20_200hz_db;
-  const varianceReduction = preVariance - postVariance;
+  // Calculate bass range improvement
+  // quick_stats.variance_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
+  const preRange = preMeasurement.quick_stats.variance_20_200hz_db;
+  const postRange = postMeasurement.quick_stats.variance_20_200hz_db;
+  const rangeReduction = preRange - postRange;
 
-  if (varianceReduction > 2) {
+  if (rangeReduction > 2) {
     glm_observations.push({
       observation: 'Bass response smoothed significantly',
-      explanation: `Variance reduced from ${preVariance.toFixed(1)} dB to ${postVariance.toFixed(1)} dB - smoother frequency response`,
+      explanation: `20-200 Hz range reduced from ${preRange.toFixed(1)} dB to ${postRange.toFixed(1)} dB - smoother frequency response`,
       is_expected: true
     });
   }
@@ -184,7 +192,7 @@ export function compareGLMCalibration(
     glm_persistent,
     glm_observations,
     overcorrection_indicators,
-    bass_variance_20_200hz_db: postVariance,
+    bass_range_20_200hz_db: postRange,
     mode: 'full_comparison',
     confidence: 'high'
   };
@@ -221,21 +229,6 @@ function classifyCorrection(comparison: IssueComparison): 'success' | 'partial' 
   return 'partial';
 }
 
-/**
- * Get context-dependent unchanged threshold.
- *
- * Small issues (<6 dB): <1 dB change = unchanged
- * Medium issues (6-10 dB): <2 dB change = unchanged
- * Large issues (>10 dB): <3 dB change = unchanged
- */
-function getUnchangedThreshold(deviation_db: number): number {
-  const absDeviation = Math.abs(deviation_db);
-
-  if (absDeviation < 6) return 1;
-  if (absDeviation < 10) return 2;
-  return 3;
-}
-
 // ============================================================================
 // GLM Success/Persistent Mapping
 // ============================================================================
@@ -264,13 +257,7 @@ function createGLMSuccess(
     effectiveness = 'minimal_effect';
   }
 
-  const postSeverity = post_deviation_db < 3
-    ? 'negligible'
-    : post_deviation_db < 6
-      ? 'minor'
-      : post_deviation_db < 10
-        ? 'moderate'
-        : 'significant';
+  const postSeverity = classifySeverity(post_deviation_db);
 
   return {
     issue: `Peak at ${peak.frequency_hz.toFixed(0)} Hz`,
@@ -346,37 +333,37 @@ function createGLMBeyondScope(null_: DetectedNull): GLMBeyondScope {
  * Analyze post-GLM measurement without baseline (heuristic mode).
  *
  * Uses GLM physics to infer likely behavior:
- * - Deep nulls (>10 dB) = beyond scope (GLM doesn't boost)
+ * - Deep nulls (significant, >= 10 dB) = beyond scope (GLM doesn't boost)
  * - Flat bass regions = likely GLM success
  * - Narrow peaks remaining = GLM may not have addressed
  */
 export function analyzePostOnly(postMeasurement: StoredMeasurement): GLMComparisonResult {
-  const peaks = detectPeaks(postMeasurement.frequency_response, { threshold_db: 3, max_frequency_hz: 500 });
-  const nulls = detectNulls(postMeasurement.frequency_response, { threshold_db: -3, max_frequency_hz: 500 });
+  const { peaks, nulls } = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm);
 
   const glm_persistent: GLMBeyondScope[] = [];
   const glm_observations: Array<{ observation: string; explanation: string; is_expected: boolean }> = [];
 
   // Deep nulls are beyond GLM scope
-  const deepNulls = nulls.filter(n => n.depth_db > 10);
+  const deepNulls = nulls.filter(n => n.depth_db >= SEVERITY_BANDS_DB.significant);
 
   for (const null_ of deepNulls) {
     glm_persistent.push(createGLMBeyondScope(null_));
   }
 
-  // Check bass variance (heuristic for GLM success)
-  const bassVariance = postMeasurement.quick_stats.variance_20_200hz_db;
+  // Check bass range (heuristic for GLM success)
+  // quick_stats.variance_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
+  const bassRange = postMeasurement.quick_stats.variance_20_200hz_db;
 
-  if (bassVariance < 6) {
+  if (bassRange < 6) {
     glm_observations.push({
-      observation: 'Low bass variance detected',
-      explanation: `Variance of ${bassVariance.toFixed(1)} dB suggests GLM successfully addressed peaks in this region`,
+      observation: 'Low bass range detected',
+      explanation: `20-200 Hz range of ${bassRange.toFixed(1)} dB suggests GLM successfully addressed peaks in this region`,
       is_expected: true
     });
-  } else if (bassVariance > 12) {
+  } else if (bassRange > 12) {
     glm_observations.push({
-      observation: 'High bass variance remains',
-      explanation: `Variance of ${bassVariance.toFixed(1)} dB - significant peaks may remain or are beyond GLM scope`,
+      observation: 'High bass range remains',
+      explanation: `20-200 Hz range of ${bassRange.toFixed(1)} dB - significant peaks may remain or are beyond GLM scope`,
       is_expected: false
     });
   }
@@ -404,7 +391,7 @@ export function analyzePostOnly(postMeasurement: StoredMeasurement): GLMComparis
     glm_persistent,
     glm_observations,
     overcorrection_indicators,
-    bass_variance_20_200hz_db: bassVariance,
+    bass_range_20_200hz_db: bassRange,
     mode: 'post_only_heuristic',
     confidence: 'medium'
   };
@@ -417,7 +404,7 @@ export function analyzePostOnly(postMeasurement: StoredMeasurement): GLMComparis
 /**
  * Detect overcorrection indicators with full comparison.
  *
- * Bass flatness: Unnaturally flat sub-bass (<2 dB variance below 40 Hz)
+ * Bass flatness: Unnaturally flat sub-bass (<2 dB range below 40 Hz)
  * Null revelation: Nulls appear deeper post-GLM due to surrounding peak reduction
  */
 export function detectOvercorrectionWithComparison(
@@ -428,8 +415,8 @@ export function detectOvercorrectionWithComparison(
   const bass_flatness = checkBassVariance(postMeasurement);
 
   // Null revelation check (contrast increase)
-  const preNulls = detectNulls(preMeasurement.frequency_response, { threshold_db: -3, max_frequency_hz: 500 });
-  const postNulls = detectNulls(postMeasurement.frequency_response, { threshold_db: -3, max_frequency_hz: 500 });
+  const preNulls = detectIssues(preMeasurement.frequency_response, FREQUENCY_RANGES.glm).nulls;
+  const postNulls = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm).nulls;
 
   let maxContrastIncrease = 0;
 
@@ -466,31 +453,20 @@ export function detectOvercorrection(postMeasurement: StoredMeasurement): GLMCom
 }
 
 /**
- * Check bass variance for unnaturally flat response.
+ * Check the sub-bass band range for an unnaturally flat response.
  */
-function checkBassVariance(measurement: StoredMeasurement): { detected: boolean; variance_db: number; threshold_db: number } {
-  const { frequencies_hz, spl_db } = measurement.frequency_response;
-
-  // Extract 20-40 Hz range
-  const bassValues: number[] = [];
-  for (let i = 0; i < frequencies_hz.length; i++) {
-    if (frequencies_hz[i] >= 20 && frequencies_hz[i] <= 40) {
-      bassValues.push(spl_db[i]);
-    }
+function checkBassVariance(measurement: StoredMeasurement): { detected: boolean; range_db: number; threshold_db: number } {
+  const threshold_db = SUB_BASS_FLATNESS_DB;
+  const fr = measurement.frequency_response;
+  const hasSubBass = fr.frequencies_hz.some(f => f >= FREQUENCY_RANGES.sub_bass[0] && f <= FREQUENCY_RANGES.sub_bass[1]);
+  if (!hasSubBass) {
+    return { detected: false, range_db: 0, threshold_db };
   }
 
-  if (bassValues.length === 0) {
-    return { detected: false, variance_db: 0, threshold_db: 2 };
-  }
-
-  const maxVal = Math.max(...bassValues);
-  const minVal = Math.min(...bassValues);
-  const variance_db = maxVal - minVal;
-  const threshold_db = 2;
-
+  const range_db = bandRangeDb(fr, FREQUENCY_RANGES.sub_bass);
   return {
-    detected: variance_db < threshold_db,
-    variance_db,
+    detected: range_db < threshold_db,
+    range_db,
     threshold_db
   };
 }
@@ -523,15 +499,15 @@ export function generateGLMSummary(result: GLMComparisonResult): string {
       summary += `${glm_persistent.length} deep null${glm_persistent.length > 1 ? 's' : ''} remain${glm_persistent.length === 1 ? 's' : ''} beyond GLM scope - these cannot be boosted, only avoided through repositioning. `;
     }
 
-    // Note variance improvement
-    const varianceObs = glm_observations.find(o => o.observation.includes('Bass response smoothed'));
-    if (varianceObs) {
-      summary += 'Bass response shows good variance reduction. ';
+    // Note range improvement
+    const smoothedObs = glm_observations.find(o => o.observation.includes('Bass response smoothed'));
+    if (smoothedObs) {
+      summary += 'Bass response shows a good reduction in 20-200 Hz range. ';
     }
 
     // Overcorrection notes (informational, not warning)
     if (overcorrection_indicators.bass_flatness.detected) {
-      summary += `Note: Very flat sub-bass region detected (${overcorrection_indicators.bass_flatness.variance_db.toFixed(1)} dB variance below 40 Hz) - some users prefer slight natural variation. `;
+      summary += `Note: Very flat sub-bass region detected (${overcorrection_indicators.bass_flatness.range_db.toFixed(1)} dB range below 40 Hz) - some users prefer slight natural variation. `;
     }
 
     if (overcorrection_indicators.null_revelation.detected) {
@@ -546,15 +522,13 @@ export function generateGLMSummary(result: GLMComparisonResult): string {
       summary += `${glm_persistent.length} deep null${glm_persistent.length > 1 ? 's' : ''} detected that ${glm_persistent.length === 1 ? 'is' : 'are'} beyond GLM correction scope - GLM applies cuts only and cannot boost nulls. `;
     }
 
-    // Note variance (use 20-200 Hz bass variance, not 20-40 Hz sub-bass flatness!)
-    const varianceObs = glm_observations.find(o => o.observation.includes('variance'));
-    if (varianceObs) {
-      const parsedFromExplanation = varianceObs.explanation.match(/Variance of ([\d.]+)\s*dB/i)?.[1];
-      const variance = result.bass_variance_20_200hz_db
-        ?? (parsedFromExplanation ? parseFloat(parsedFromExplanation) : overcorrection_indicators.bass_flatness.variance_db);
-      summary += `Bass variance is ${variance < 6 ? 'low' : variance > 12 ? 'high' : 'moderate'} (${variance.toFixed(1)} dB)`;
+    // Note the 20-200 Hz bass range (not the 20-40 Hz sub-bass flatness)
+    const rangeObs = glm_observations.find(o => o.observation.includes('bass range'));
+    if (rangeObs && result.bass_range_20_200hz_db !== undefined) {
+      const range = result.bass_range_20_200hz_db;
+      summary += `Bass range (20-200 Hz) is ${range < 6 ? 'low' : range > 12 ? 'high' : 'moderate'} (${range.toFixed(1)} dB)`;
 
-      if (variance < 6) {
+      if (range < 6) {
         summary += ', suggesting GLM successfully addressed peaks in this region. ';
       } else {
         summary += '. ';

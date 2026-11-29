@@ -349,10 +349,12 @@ rew_optimize_room({
 })
 ```
 
-Evaluates zone-based success criteria:
-- Smoothness (40-200 Hz variance): excellent / good / fair / poor
+Evaluates zone-based success criteria (good / acceptable / needs_work):
+- Smoothness: band range (max − min SPL) in 40-200 Hz, reported as `range_db`
 - L/R balance: if L/R measurements provided
 - Sub integration: if sub measurement provided
+
+It also returns `detected_issues`, the same peak/null list (and severities) that `rew_analyze_room`, `rew_analyze_room_modes` and `get_recommendation` report.
 
 When `should_stop` is true, the room has reached "good" smoothness. Further optimization yields diminishing returns.
 

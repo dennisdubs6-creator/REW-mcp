@@ -7,7 +7,13 @@
 import { z } from 'zod';
 import { measurementStore } from '../store/measurement.js';
 import { getStoredComparison } from './compare.js';
-import { detectPeaks } from '../analysis/peaks-nulls.js';
+import { detectIssues } from '../analysis/peaks-nulls.js';
+import {
+  DETECTION_THRESHOLDS,
+  FREQUENCY_RANGES,
+  TARGET_TOLERANCE_DB,
+  classifySeverity
+} from '../analysis/rules.js';
 import {
   compareGLMCalibration,
   analyzePostOnly,
@@ -170,6 +176,19 @@ export async function executeGLMInterpret(input: GLMInterpretInput): Promise<Too
   }
 }
 
+type ResidualAssessment = 'acceptable' | 'borderline' | 'concerning';
+
+/**
+ * Residual assessment from the shared severity bands: minor or less is
+ * acceptable, moderate borderline, significant concerning.
+ */
+function assessResidual(deviationDb: number): ResidualAssessment {
+  const severity = classifySeverity(deviationDb);
+  if (severity === 'significant') return 'concerning';
+  if (severity === 'moderate') return 'borderline';
+  return 'acceptable';
+}
+
 /**
  * Convert GLMComparisonResult (full or post-only) into structured GLMInterpretResult
  */
@@ -179,17 +198,15 @@ function buildGLMInterpretResult(
   glmVersion: 'glm3' | 'glm4' | 'unknown',
   interpretationType: 'pre_post_glm_comparison' | 'single_measurement'
 ): GLMInterpretResult {
-  const bassVariance = postMeasurement.quick_stats.variance_20_200hz_db;
-  const remainingPeaks = detectPeaks(postMeasurement.frequency_response, {
-    threshold_db: 3,
-    max_frequency_hz: 500
-  });
+  // quick_stats.variance_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
+  const bassRange = postMeasurement.quick_stats.variance_20_200hz_db;
+  const remainingPeaks = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm).peaks;
 
   const residualIssues = remainingPeaks.map(peak => ({
     issue: `Residual peak at ${peak.frequency_hz.toFixed(0)} Hz`,
     residual_deviation_db: Math.round(peak.deviation_db * 10) / 10,
-    assessment: (peak.deviation_db < 4 ? 'acceptable' : peak.deviation_db < 7 ? 'borderline' : 'concerning') as 'acceptable' | 'borderline' | 'concerning',
-    within_target: peak.deviation_db <= 3,
+    assessment: assessResidual(peak.deviation_db),
+    within_target: peak.deviation_db <= TARGET_TOLERANCE_DB,
     explanation: peak.glm_addressable
       ? 'Remaining peak below 500 Hz - GLM cut filter could reduce further or speaker placement may help'
       : 'Residual peak outside typical GLM correction scope'
@@ -214,7 +231,7 @@ function buildGLMInterpretResult(
           const post = s.post_deviation_db ?? 0;
           return sum + (pre > 0 ? ((pre - post) / pre) * 100 : 0);
         }, 0) / successes.length
-      : (bassVariance < 6 ? 80 : bassVariance < 10 ? 60 : 30);
+      : (bassRange < 6 ? 80 : bassRange < 10 ? 60 : 30);
 
     const score = Math.max(0, Math.min(100, Math.round(avgPct)));
     const overall: 'excellent' | 'good' | 'adequate' | 'limited' | 'poor' =
@@ -239,22 +256,22 @@ function buildGLMInterpretResult(
   }
   const concerningPeaks = residualIssues.filter(r => r.assessment === 'concerning');
   if (concerningPeaks.length > 0) {
-    remainingIssuesSummary.push(`${concerningPeaks.length} residual bass peak(s) > 7 dB remain`);
+    remainingIssuesSummary.push(`${concerningPeaks.length} significant residual bass peak(s) remain`);
   }
-  if (bassVariance > 8) {
-    remainingIssuesSummary.push(`Elevated bass variance (${bassVariance.toFixed(1)} dB in 20-200 Hz)`);
+  if (bassRange > 8) {
+    remainingIssuesSummary.push(`Elevated bass range (${bassRange.toFixed(1)} dB in 20-200 Hz)`);
   }
 
   let systemReadiness: 'ready' | 'ready_with_caveats' | 'needs_attention' | 'not_ready';
   let calibrationQuality: 'excellent' | 'good' | 'adequate' | 'limited' | 'poor';
 
-  if (bassVariance < 6 && glmData.glm_persistent.length === 0 && concerningPeaks.length === 0) {
+  if (bassRange < 6 && glmData.glm_persistent.length === 0 && concerningPeaks.length === 0) {
     systemReadiness = 'ready';
     calibrationQuality = 'excellent';
-  } else if (bassVariance < 10 && concerningPeaks.length === 0) {
+  } else if (bassRange < 10 && concerningPeaks.length === 0) {
     systemReadiness = 'ready_with_caveats';
     calibrationQuality = glmData.glm_persistent.length > 0 ? 'good' : 'good';
-  } else if (bassVariance < 15) {
+  } else if (bassRange < 15) {
     systemReadiness = 'needs_attention';
     calibrationQuality = 'adequate';
   } else {
@@ -279,7 +296,7 @@ function buildGLMInterpretResult(
         ? 'System is well calibrated'
         : glmData.glm_persistent.length > 0
           ? 'Reposition speakers or listening position to reduce deep nulls that GLM cannot boost'
-          : 'Consider speaker repositioning or acoustic treatment for remaining bass variance',
+          : 'Consider speaker repositioning or acoustic treatment for the remaining bass range',
       acceptance_note: 'GLM performs minimum-phase cut-only correction within its capabilities; nulls require physical changes'
     }
   };
@@ -300,10 +317,10 @@ function interpretAnalysisResults(
     : [];
 
   const beyondScope: GLMBeyondScope[] = detectedNulls
-    .filter(n => n.depth_db >= 6)
+    .filter(n => Math.abs(n.depth_db) >= Math.abs(DETECTION_THRESHOLDS.null_db))
     .map(n => ({
       issue: `Null at ${n.frequency_hz.toFixed(0)} Hz`,
-      severity: n.severity ?? (n.depth_db >= 10 ? 'significant' : 'moderate'),
+      severity: n.severity ?? classifySeverity(n.depth_db),
       measured_depth_db: n.depth_db,
       why_glm_cannot_fix: {
         reason: 'cut_only_correction',
@@ -319,15 +336,15 @@ function interpretAnalysisResults(
   const residualIssues = detectedPeaks.map(p => ({
     issue: `Peak at ${p.frequency_hz.toFixed(0)} Hz`,
     residual_deviation_db: Math.round(p.deviation_db * 10) / 10,
-    assessment: (p.deviation_db < 4 ? 'acceptable' : p.deviation_db < 7 ? 'borderline' : 'concerning') as 'acceptable' | 'borderline' | 'concerning',
-    within_target: p.deviation_db <= 3,
-    explanation: p.glm_addressable || p.frequency_hz <= 500
+    assessment: assessResidual(p.deviation_db),
+    within_target: p.deviation_db <= TARGET_TOLERANCE_DB,
+    explanation: p.glm_addressable || p.frequency_hz <= FREQUENCY_RANGES.glm[1]
       ? 'Addressable with GLM parametric cut filter'
       : 'Above typical GLM correction range - consider acoustic treatment'
   }));
 
-  const hasSevereNulls = beyondScope.some(b => (b.measured_depth_db ?? 0) >= 10);
-  const hasSeverePeaks = detectedPeaks.some(p => p.deviation_db >= 10);
+  const hasSevereNulls = beyondScope.some(b => classifySeverity(b.measured_depth_db ?? 0) === 'significant');
+  const hasSeverePeaks = detectedPeaks.some(p => classifySeverity(p.deviation_db) === 'significant');
 
   const systemReadiness: 'ready' | 'ready_with_caveats' | 'needs_attention' | 'not_ready' =
     hasSevereNulls && hasSeverePeaks ? 'not_ready'

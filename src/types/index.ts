@@ -145,6 +145,35 @@ export interface ModeCorrelation {
   dimension: string;
   order: number;
   match_error_percent: number;
+  /**
+   * Probability (0–1) that a frequency drawn at random from the octave around
+   * the feature lands at least this close to one of the candidate modes.
+   */
+  chance_match_probability: number;
+  /** Derived from `chance_match_probability`, never fixed. */
+  confidence: ConfidenceLevel;
+}
+
+/**
+ * Outcome of correlating one feature frequency with the room's modes:
+ * - `matched`: within tolerance of a candidate mode and unlikely to be chance;
+ * - `not_informative`: near a mode, but mode density makes such a match likely by chance;
+ * - `no_mode_nearby`: no candidate mode within tolerance.
+ */
+export type ModeCorrelationStatus = 'matched' | 'not_informative' | 'no_mode_nearby';
+
+export interface ModeCorrelationAssessment {
+  status: ModeCorrelationStatus;
+  /** Maximum frequency error for a match, percent of the mode frequency. */
+  tolerance_percent: number;
+  /** Nearest candidate mode within tolerance (absent for `no_mode_nearby`). */
+  nearest_mode_hz?: number;
+  match_error_percent?: number;
+  /** See `ModeCorrelation.chance_match_probability` (absent for `no_mode_nearby`). */
+  chance_match_probability?: number;
+  /** Candidate modes (axial and low-order tangential) within the octave around the feature. */
+  candidate_modes_in_octave: number;
+  explanation: string;
 }
 
 export interface DetectedPeak {
@@ -153,7 +182,10 @@ export interface DetectedPeak {
   deviation_db: number;
   q_factor: number;
   classification?: PeakClassification;
+  /** Present only when the correlation is a `matched` one. */
   mode_correlation?: ModeCorrelation;
+  /** Present whenever room dimensions were given. */
+  mode_correlation_assessment?: ModeCorrelationAssessment;
   severity: Severity;
   glm_addressable: boolean;
 }
@@ -263,11 +295,12 @@ export interface FrequencyBandAnalysis {
   band_name: string;
   frequency_range_hz: [number, number];
   reference_avg_db: number;
-  reference_variance_db: number;
+  /** Band range (max − min SPL) of the reference measurement. */
+  reference_range_db: number;
   comparison_avg_db: number;
-  comparison_variance_db: number;
+  comparison_range_db: number;
   level_delta_db: number;
-  variance_delta_db: number;
+  range_delta_db: number;
   assessment: AssessmentVerdict;
   assessment_reason: string;
 }
@@ -328,6 +361,15 @@ export interface IngestResult {
     has_phase_data: boolean;
     has_impulse_data: boolean;
     overall_level_db: number;
+    /** Present when the export held an impulse response. */
+    impulse_response?: {
+      sample_count: number;
+      sample_rate_hz: number;
+      sample_rate_source: SampleRateSource;
+      peak_index: number;
+      start_time_s: number;
+      duration_s: number;
+    };
   };
   quick_stats: QuickStats;
   data_quality: DataQuality;

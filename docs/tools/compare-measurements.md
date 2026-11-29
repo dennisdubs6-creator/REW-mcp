@@ -72,11 +72,11 @@ Compares two or more measurements to identify improvements, regressions, and unc
             "band_name": { "type": "string" },
             "frequency_range_hz": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
             "reference_avg_db": { "type": "number" },
-            "reference_variance_db": { "type": "number" },
+            "reference_range_db": { "type": "number" },
             "comparison_avg_db": { "type": "number" },
-            "comparison_variance_db": { "type": "number" },
+            "comparison_range_db": { "type": "number" },
             "level_delta_db": { "type": "number" },
-            "variance_delta_db": { "type": "number" },
+            "range_delta_db": { "type": "number" },
             "assessment": { "type": "string", "enum": ["improved", "slightly_improved", "unchanged", "slightly_regressed", "regressed"] },
             "assessment_reason": { "type": "string" }
           },
@@ -189,25 +189,25 @@ For comparing response with and without subwoofer.
       "band_name": "sub_bass",
       "frequency_range_hz": [20, 60],
       "reference_avg_db": 78.5,
-      "reference_variance_db": 6.2,
+      "reference_range_db": 6.2,
       "comparison_avg_db": 76.2,
-      "comparison_variance_db": 3.8,
+      "comparison_range_db": 3.8,
       "level_delta_db": -2.3,
-      "variance_delta_db": -2.4,
+      "range_delta_db": -2.4,
       "assessment": "improved",
-      "assessment_reason": "Lower variance indicates smoother response"
+      "assessment_reason": "Lower band range indicates smoother response"
     },
     {
       "band_name": "bass",
       "frequency_range_hz": [60, 250],
       "reference_avg_db": 77.1,
-      "reference_variance_db": 8.4,
+      "reference_range_db": 8.4,
       "comparison_avg_db": 74.8,
-      "comparison_variance_db": 4.1,
+      "comparison_range_db": 4.1,
       "level_delta_db": -2.3,
-      "variance_delta_db": -4.3,
+      "range_delta_db": -4.3,
       "assessment": "improved",
-      "assessment_reason": "Significant variance reduction"
+      "assessment_reason": "Significant band range reduction"
     }
   ],
   
@@ -340,11 +340,11 @@ def compare_frequency_bands(ref: Measurement, comp: Measurement) -> list:
             'band_name': name,
             'frequency_range_hz': [low, high],
             'reference_avg_db': round(ref_avg, 1),
-            'reference_variance_db': round(ref_var, 1),
+            'reference_range_db': round(ref_var, 1),
             'comparison_avg_db': round(comp_avg, 1),
-            'comparison_variance_db': round(comp_var, 1),
+            'comparison_range_db': round(comp_var, 1),
             'level_delta_db': round(level_delta, 1),
-            'variance_delta_db': round(var_delta, 1),
+            'range_delta_db': round(var_delta, 1),
             'assessment': assessment,
             'assessment_reason': reason
         })
@@ -420,15 +420,15 @@ def calculate_overall_assessment(band_results: list,
     # Score components (0-1 scale, higher is better)
     scores = []
     
-    # Band variance improvement
+    # Band range improvement
     for band in band_results:
-        if band['variance_delta_db'] < -2:
+        if band['range_delta_db'] < -2:
             scores.append(1.0)
-        elif band['variance_delta_db'] < -1:
+        elif band['range_delta_db'] < -1:
             scores.append(0.75)
-        elif band['variance_delta_db'] < 0:
+        elif band['range_delta_db'] < 0:
             scores.append(0.6)
-        elif band['variance_delta_db'] < 1:
+        elif band['range_delta_db'] < 1:
             scores.append(0.4)
         else:
             scores.append(0.2)

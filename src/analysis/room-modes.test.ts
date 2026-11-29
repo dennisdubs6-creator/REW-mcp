@@ -5,9 +5,12 @@
 import { describe, it, expect } from 'vitest';
 import {
   calculateTheoreticalModes,
-  correlatePeakWithModes,
+  assessModeMatch,
+  calculateCorrelationCandidateModes,
   calculateSchroederFrequency,
-  assessModeDistribution
+  assessModeDistribution,
+  MODE_MATCH_TOLERANCE_PERCENT,
+  MODE_MATCH_MAX_CHANCE
 } from './room-modes.js';
 import { calculateQuickStats } from './peaks-nulls.js';
 import type { RoomDimensions, FrequencyResponseData } from '../types/index.js';
@@ -70,36 +73,44 @@ describe('Room Mode Calculation', () => {
     });
   });
 
-  describe('correlatePeakWithModes', () => {
-    it('should find matching mode within tolerance', () => {
-      const modes = calculateTheoreticalModes(testRoom, 200);
-      const peakFreq = 34.5; // Close to first length mode (34.3 Hz)
-      
-      const correlation = correlatePeakWithModes(peakFreq, modes, 5);
-      
+  describe('assessModeMatch', () => {
+    it('matches a frequency on an isolated low axial mode', () => {
+      const { assessment, correlation } = assessModeMatch(34.5, testRoom); // Length #1 at 34.3 Hz
+
+      expect(assessment.status).toBe('matched');
       expect(correlation).toBeDefined();
       expect(correlation!.mode_type).toBe('axial');
       expect(correlation!.dimension).toBe('Length');
-      expect(correlation!.match_error_percent).toBeLessThan(5);
+      expect(correlation!.match_error_percent).toBeLessThan(MODE_MATCH_TOLERANCE_PERCENT);
+      expect(correlation!.chance_match_probability).toBeLessThanOrEqual(MODE_MATCH_MAX_CHANCE);
     });
 
-    it('should return undefined for non-matching peak', () => {
-      const modes = calculateTheoreticalModes(testRoom, 200);
-      const peakFreq = 11.11; // Very low frequency, won't match any mode in typical room
-      
-      const correlation = correlatePeakWithModes(peakFreq, modes, 2);
-      
+    it('reports no mode nearby below the lowest mode', () => {
+      const { assessment, correlation } = assessModeMatch(11.11, testRoom);
+
+      expect(assessment.status).toBe('no_mode_nearby');
       expect(correlation).toBeUndefined();
     });
 
-    it('should find best match among multiple candidates', () => {
-      const modes = calculateTheoreticalModes(testRoom, 200);
-      const peakFreq = 68.0; // Close to height mode (68.6 Hz)
-      
-      const correlation = correlatePeakWithModes(peakFreq, modes, 5);
-      
-      expect(correlation).toBeDefined();
-      expect(correlation!.theoretical_mode_hz).toBeCloseTo(68.6, 1);
+    it('does not match outside the tolerance', () => {
+      // 4% above Length #1 (34.3 Hz), below Width #1 (42.9 Hz)
+      expect(assessModeMatch(35.7, testRoom).assessment.status).toBe('no_mode_nearby');
+    });
+
+    it('calls a match not informative where modes are dense', () => {
+      const { assessment, correlation } = assessModeMatch(171.5, testRoom); // Length #5
+
+      expect(assessment.status).toBe('not_informative');
+      expect(assessment.chance_match_probability).toBeGreaterThan(MODE_MATCH_MAX_CHANCE);
+      expect(correlation).toBeUndefined();
+    });
+
+    it('correlates against axial and low-order tangential modes only', () => {
+      const candidates = calculateCorrelationCandidateModes(testRoom, 300);
+
+      expect(candidates.some(m => m.mode_type === 'oblique')).toBe(false);
+      expect(candidates.filter(m => m.mode_type === 'tangential').map(m => m.order).sort())
+        .toEqual([11, 11, 11, 12, 12, 12, 21, 21, 21]);
     });
   });
 
@@ -121,41 +132,32 @@ describe('Room Mode Calculation', () => {
   });
 
   describe('assessModeDistribution', () => {
-    it('should detect mode clusters', () => {
-      const modes = calculateTheoreticalModes(testRoom, 200);
-      const assessment = assessModeDistribution(modes);
-      
-      expect(assessment.mode_spacing_quality).toBeDefined();
-      expect(['good', 'fair', 'poor']).toContain(assessment.mode_spacing_quality);
-    });
+    it('rates a cube poor, with every axial mode coinciding in threes', () => {
+      const assessment = assessModeDistribution({ length: 3, width: 3, height: 3 });
 
-    it('should identify problematic clusters', () => {
-      // Create artificial cluster
-      const modes = [
-        { frequency_hz: 50, mode_type: 'axial' as const, dimension: 'L', order: 1, detected_in_measurement: false },
-        { frequency_hz: 52, mode_type: 'axial' as const, dimension: 'W', order: 1, detected_in_measurement: false },
-        { frequency_hz: 53, mode_type: 'tangential' as const, dimension: 'L-W', order: 11, detected_in_measurement: false },
-        { frequency_hz: 54, mode_type: 'axial' as const, dimension: 'H', order: 1, detected_in_measurement: false },
-        { frequency_hz: 100, mode_type: 'axial' as const, dimension: 'L', order: 2, detected_in_measurement: false }
-      ];
-      
-      const assessment = assessModeDistribution(modes);
-      
-      expect(assessment.problematic_clusters.length).toBeGreaterThan(0);
       expect(assessment.mode_spacing_quality).toBe('poor');
+      expect(assessment.coincident_axial_fraction).toBe(1);
+      expect(assessment.problematic_clusters.every(c => c.severity === 'significant')).toBe(true);
     });
 
-    it('should detect mode gaps', () => {
-      const modes = [
-        { frequency_hz: 40, mode_type: 'axial' as const, dimension: 'L', order: 1, detected_in_measurement: false },
-        { frequency_hz: 80, mode_type: 'axial' as const, dimension: 'L', order: 2, detected_in_measurement: false }
-      ];
-      
-      const assessment = assessModeDistribution(modes);
-      
-      expect(assessment.mode_gaps.length).toBeGreaterThan(0);
-      expect(assessment.mode_gaps[0].range_hz[0]).toBe(40);
-      expect(assessment.mode_gaps[0].range_hz[1]).toBe(80);
+    it('rates known-good ratios good', () => {
+      // Louden 1:1.4:1.9 and Sepmeyer 1:1.28:1.54, 2.4 m ceiling
+      expect(assessModeDistribution({ length: 4.56, width: 3.36, height: 2.4 }).mode_spacing_quality).toBe('good');
+      expect(assessModeDistribution({ length: 3.7, width: 3.07, height: 2.4 }).mode_spacing_quality).toBe('good');
+    });
+
+    it('rates integer-multiple ratios poor', () => {
+      // 1:2:4
+      expect(assessModeDistribution({ length: 9.6, width: 4.8, height: 2.4 }).mode_spacing_quality).toBe('poor');
+    });
+
+    it('flags an octave gap between neighbouring axial modes', () => {
+      // Cube: 57.2 Hz then 114.3 Hz
+      const assessment = assessModeDistribution({ length: 3, width: 3, height: 3 });
+
+      expect(assessment.mode_gaps[0].range_hz[0]).toBeCloseTo(57.17, 1);
+      expect(assessment.mode_gaps[0].range_hz[1]).toBeCloseTo(114.33, 1);
+      expect(assessment.mode_gaps[0].severity).toBe('significant');
     });
   });
 });

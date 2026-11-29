@@ -4,10 +4,10 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A test ingests one measurement and gets the same issue list and severities from the room analysis, optimisation recommendation, progress check and room-modes tools
-- [ ] The broad 12 dB dip at 83 Hz no longer gets 'relatively optimal' from one tool and 'needs work' from another
-- [ ] Thresholds, severity bands and the speed of sound are each defined once
-- [ ] The analysis-rules doc states the thresholds the code uses
-- [ ] Full suite and lint pass
+- [x] A test ingests one measurement and gets the same issue list and severities from the room analysis, optimisation recommendation, progress check and room-modes tools
+- [x] The broad 12 dB dip at 83 Hz no longer gets 'relatively optimal' from one tool and 'needs work' from another
+- [x] Thresholds, severity bands and the speed of sound are each defined once
+- [x] The analysis-rules doc states the thresholds the code uses
+- [x] Full suite and lint pass

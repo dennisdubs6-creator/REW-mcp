@@ -4,7 +4,16 @@
  * Detects peaks (local maxima) and nulls (local minima) in frequency response data.
  */
 
-import type { DetectedPeak, DetectedNull, FrequencyResponseData, Severity } from '../types/index.js';
+import type { DetectedPeak, DetectedNull, FrequencyResponseData } from '../types/index.js';
+import type { DetectedIssue, DetectedIssues } from '../types/issues.js';
+import {
+  DETECTION_THRESHOLDS,
+  FREQUENCY_RANGES,
+  SEVERITY_BANDS_DB,
+  classifySeverity,
+  type FrequencyRange
+} from './rules.js';
+import { bandStats } from './band-stats.js';
 
 /**
  * Calculate local average SPL around a frequency
@@ -129,28 +138,17 @@ function estimateQFactor(
 }
 
 /**
- * Classify severity based on deviation
- */
-function classifySeverity(deviationDb: number): Severity {
-  const absDeviation = Math.abs(deviationDb);
-  if (absDeviation >= 10) return 'significant';
-  if (absDeviation >= 6) return 'moderate';
-  if (absDeviation >= 3) return 'minor';
-  return 'negligible';
-}
-
-/**
  * Determine if GLM can address this issue
  * GLM uses cut-only correction, so it can reduce peaks but not fill nulls
  */
 function isGLMAddressable(deviation: number, frequency: number): boolean {
   // GLM focuses on low frequencies (typically < 500 Hz)
-  if (frequency > 500) return false;
+  if (frequency > FREQUENCY_RANGES.glm[1]) return false;
   
   // GLM can cut peaks but not boost nulls
   if (deviation > 0) {
     // Peak - GLM can address with cut filter
-    return deviation >= 3; // Only worth addressing if > 3dB
+    return deviation >= SEVERITY_BANDS_DB.minor; // Only worth addressing from 'minor' up
   } else {
     // Null - GLM cannot boost
     return false;
@@ -168,9 +166,9 @@ export function detectPeaks(
     max_frequency_hz?: number;
   } = {}
 ): DetectedPeak[] {
-  const threshold = options.threshold_db ?? 5.0;
-  const minFreq = options.min_frequency_hz ?? 20;
-  const maxFreq = options.max_frequency_hz ?? 20000;
+  const threshold = options.threshold_db ?? DETECTION_THRESHOLDS.peak_db;
+  const minFreq = options.min_frequency_hz ?? FREQUENCY_RANGES.full[0];
+  const maxFreq = options.max_frequency_hz ?? FREQUENCY_RANGES.full[1];
   
   const peaks: DetectedPeak[] = [];
   const { frequencies_hz, spl_db } = fr;
@@ -215,9 +213,9 @@ export function detectNulls(
     max_frequency_hz?: number;
   } = {}
 ): DetectedNull[] {
-  const threshold = options.threshold_db ?? -6.0;
-  const minFreq = options.min_frequency_hz ?? 20;
-  const maxFreq = options.max_frequency_hz ?? 20000;
+  const threshold = options.threshold_db ?? DETECTION_THRESHOLDS.null_db;
+  const minFreq = options.min_frequency_hz ?? FREQUENCY_RANGES.full[0];
+  const maxFreq = options.max_frequency_hz ?? FREQUENCY_RANGES.full[1];
   
   const nulls: DetectedNull[] = [];
   const { frequencies_hz, spl_db } = fr;
@@ -266,6 +264,48 @@ export function detectNulls(
 }
 
 /**
+ * Detect the issue list for a measurement: peaks and nulls under the shared
+ * detection thresholds over `range` (default: the full analysed range).
+ * Every tool that reports peaks or nulls calls this, so they all agree.
+ */
+export function detectIssues(
+  fr: FrequencyResponseData,
+  range: FrequencyRange = FREQUENCY_RANGES.full,
+  thresholds: { peak_db: number; null_db: number } = DETECTION_THRESHOLDS
+): DetectedIssues {
+  const window = { min_frequency_hz: range[0], max_frequency_hz: range[1] };
+  const peaks = detectPeaks(fr, { ...window, threshold_db: thresholds.peak_db });
+  const nulls = detectNulls(fr, { ...window, threshold_db: thresholds.null_db });
+
+  const issues: DetectedIssue[] = [
+    ...peaks.map(p => ({
+      kind: 'peak' as const,
+      frequency_hz: p.frequency_hz,
+      magnitude_db: p.deviation_db,
+      q_factor: p.q_factor,
+      severity: p.severity
+    })),
+    ...nulls.map(n => ({
+      kind: 'null' as const,
+      frequency_hz: n.frequency_hz,
+      magnitude_db: n.depth_db,
+      q_factor: n.q_factor,
+      severity: n.severity
+    }))
+  ].sort((a, b) => a.frequency_hz - b.frequency_hz);
+
+  return {
+    peaks,
+    nulls,
+    list: {
+      frequency_range_hz: [range[0], range[1]],
+      thresholds: { peak_db: thresholds.peak_db, null_db: thresholds.null_db },
+      issues
+    }
+  };
+}
+
+/**
  * Calculate quick statistics for frequency bands
  */
 export function calculateQuickStats(fr: FrequencyResponseData): {
@@ -276,41 +316,15 @@ export function calculateQuickStats(fr: FrequencyResponseData): {
   variance_200_2000hz_db: number;
   variance_2000_20000hz_db: number;
 } {
-  const { frequencies_hz, spl_db } = fr;
-  
-  const calculateBandStats = (minFreq: number, maxFreq: number): { avg: number; range_db: number } => {
-    const values: number[] = [];
-    for (let i = 0; i < frequencies_hz.length; i++) {
-      if (frequencies_hz[i] >= minFreq && frequencies_hz[i] <= maxFreq) {
-        values.push(spl_db[i]);
-      }
-    }
-    
-    if (values.length === 0) return { avg: 0, range_db: 0 };
+  const bass = bandStats(fr, FREQUENCY_RANGES.bass);
+  const midrange = bandStats(fr, FREQUENCY_RANGES.midrange);
+  const treble = bandStats(fr, FREQUENCY_RANGES.treble);
 
-    let sum = 0;
-    let maxVal = -Infinity;
-    let minVal = Infinity;
-    for (let i = 0; i < values.length; i++) {
-      const v = values[i];
-      sum += v;
-      if (v > maxVal) maxVal = v;
-      if (v < minVal) minVal = v;
-    }
-    const avg = sum / values.length;
-    const range_db = maxVal - minVal;
-
-    return { avg, range_db };
-  };
-  
-  const bass = calculateBandStats(20, 200);
-  const midrange = calculateBandStats(200, 2000);
-  const treble = calculateBandStats(2000, 20000);
-  
+  // The stored quick-stats keys still say "variance"; the value is the band range.
   return {
-    bass_avg_db: bass.avg,
-    midrange_avg_db: midrange.avg,
-    treble_avg_db: treble.avg,
+    bass_avg_db: bass.average_db,
+    midrange_avg_db: midrange.average_db,
+    treble_avg_db: treble.average_db,
     variance_20_200hz_db: bass.range_db,
     variance_200_2000hz_db: midrange.range_db,
     variance_2000_20000hz_db: treble.range_db

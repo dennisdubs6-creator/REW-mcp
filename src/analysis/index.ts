@@ -2,6 +2,8 @@
  * Analysis Engine Exports
  */
 
+export * from './rules.js';
+export * from './band-stats.js';
 export * from './peaks-nulls.js';
 export * from './room-modes.js';
 export * from './decay.js';

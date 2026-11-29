@@ -7,13 +7,15 @@
 import { z } from 'zod';
 import { measurementStore } from '../store/measurement.js';
 import {
-  detectPeaks,
-  detectNulls,
+  detectIssues,
   calculateTheoreticalModes,
   correlatePeaksWithModes,
-  assessModeDistribution
+  assessModeDistribution,
+  markDetectedModes
 } from '../analysis/index.js';
+import { DETECTION_THRESHOLDS, FREQUENCY_RANGES } from '../analysis/rules.js';
 import type { ToolResponse, DetectedPeak, DetectedNull, TheoreticalMode } from '../types/index.js';
+import type { IssueList } from '../types/issues.js';
 
 // Input schema
 export const RoomModesInputSchema = z.object({
@@ -24,12 +26,12 @@ export const RoomModesInputSchema = z.object({
     height: z.number().min(1).max(20)
   }).optional(),
   analysis_options: z.object({
-    peak_threshold_db: z.number().min(1).max(20).default(5.0),
-    null_threshold_db: z.number().min(-30).max(-1).default(-6.0),
+    peak_threshold_db: z.number().min(1).max(20).default(DETECTION_THRESHOLDS.peak_db),
+    null_threshold_db: z.number().min(-30).max(-1).default(DETECTION_THRESHOLDS.null_db),
     frequency_range_hz: z.tuple([
       z.number().min(1).max(1000),
       z.number().min(1).max(1000)
-    ]).default([20, 300])
+    ]).default([FREQUENCY_RANGES.modal[0], FREQUENCY_RANGES.modal[1]])
   }).optional()
 });
 
@@ -39,6 +41,8 @@ export interface RoomModesResult {
   measurement_id: string;
   analysis_type: 'room_mode_analysis';
   analysis_confidence: string;
+  /** The shared issue list over this tool's frequency range (the modal region by default). */
+  detected_issues: IssueList;
   detected_peaks: DetectedPeak[];
   detected_nulls: DetectedNull[];
   theoretical_room_modes?: TheoreticalMode[];
@@ -47,6 +51,8 @@ export interface RoomModesResult {
     total_peaks_detected: number;
     total_nulls_detected: number;
     modes_correlated: number;
+    /** Peaks near a mode where mode density makes a chance match likely. */
+    correlations_not_informative: number;
     primary_issues: string[];
     glm_addressable_issues: number;
     placement_sensitive_issues: number;
@@ -87,25 +93,15 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
       };
     }
     
-    const options = validated.analysis_options ?? {
-      peak_threshold_db: 5.0,
-      null_threshold_db: -6.0,
-      frequency_range_hz: [20, 300] as [number, number]
-    };
-    const freqRange = options.frequency_range_hz ?? [20, 300];
-    
-    // Detect peaks and nulls
-    const peaks = detectPeaks(measurement.frequency_response, {
-      threshold_db: options.peak_threshold_db ?? 5.0,
-      min_frequency_hz: freqRange[0],
-      max_frequency_hz: freqRange[1]
+    const options = validated.analysis_options;
+    const freqRange: [number, number] = options?.frequency_range_hz ?? [FREQUENCY_RANGES.modal[0], FREQUENCY_RANGES.modal[1]];
+
+    // Detect peaks and nulls (shared rules unless the caller overrides them)
+    const detected = detectIssues(measurement.frequency_response, freqRange, {
+      peak_db: options?.peak_threshold_db ?? DETECTION_THRESHOLDS.peak_db,
+      null_db: options?.null_threshold_db ?? DETECTION_THRESHOLDS.null_db
     });
-    
-    const nulls = detectNulls(measurement.frequency_response, {
-      threshold_db: options.null_threshold_db ?? -6.0,
-      min_frequency_hz: freqRange[0],
-      max_frequency_hz: freqRange[1]
-    });
+    const { peaks, nulls } = detected;
     
     // Calculate theoretical modes if room dimensions provided
     let theoreticalModes: TheoreticalMode[] | undefined;
@@ -118,28 +114,17 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
         freqRange[1]
       );
       
-      correlatedPeaks = correlatePeaksWithModes(peaks, theoreticalModes);
-      modeDistribution = assessModeDistribution(theoreticalModes);
-      
-      // Mark modes that were detected
-      for (const peak of correlatedPeaks) {
-        if (peak.mode_correlation) {
-          const mode = theoreticalModes.find(
-            m =>
-              m.mode_type === peak.mode_correlation!.mode_type &&
-              m.dimension === peak.mode_correlation!.dimension &&
-              m.order === peak.mode_correlation!.order
-          );
-          if (mode) {
-            mode.detected_in_measurement = true;
-            mode.matched_peak_hz = peak.frequency_hz;
-          }
-        }
-      }
+      // Only matches unlikely to be chance get mode_correlation; every peak gets an assessment
+      correlatedPeaks = correlatePeaksWithModes(peaks, validated.room_dimensions_m);
+      modeDistribution = assessModeDistribution(validated.room_dimensions_m);
+      markDetectedModes(theoreticalModes, correlatedPeaks);
     }
-    
+
     // Analyze results (use correlatedPeaks so mode correlation & classification are preserved)
     const modesCorrelated = correlatedPeaks.filter(p => p.mode_correlation).length;
+    const correlationsNotInformative = correlatedPeaks.filter(
+      p => p.mode_correlation_assessment?.status === 'not_informative'
+    ).length;
     const glmAddressable = [...correlatedPeaks, ...nulls].filter(p => p.glm_addressable).length;
     const placementSensitive = correlatedPeaks.filter(p => p.classification?.type.includes('Room mode')).length +
                                nulls.filter(n => n.frequency_hz < 200).length;
@@ -198,6 +183,7 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
       measurement_id: validated.measurement_id,
       analysis_type: 'room_mode_analysis',
       analysis_confidence: confidence,
+      detected_issues: detected.list,
       detected_peaks: correlatedPeaks,
       detected_nulls: nulls,
       theoretical_room_modes: theoreticalModes,
@@ -206,6 +192,7 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
         total_peaks_detected: peaks.length,
         total_nulls_detected: nulls.length,
         modes_correlated: modesCorrelated,
+        correlations_not_informative: correlationsNotInformative,
         primary_issues: primaryIssues,
         glm_addressable_issues: glmAddressable,
         placement_sensitive_issues: placementSensitive,

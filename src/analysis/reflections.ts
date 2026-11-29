@@ -5,8 +5,7 @@
  */
 
 import type { ImpulseResponseData, EarlyReflection, ConfidenceLevel } from '../types/index.js';
-
-const SPEED_OF_SOUND = 343; // m/s
+import { SPEED_OF_SOUND_M_S as SPEED_OF_SOUND } from './rules.js';
 
 /**
  * Find direct sound peak

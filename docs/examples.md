@@ -89,28 +89,28 @@ This document provides example LLM interaction patterns and expected MCP server 
       "band": "sub_bass",
       "range_hz": [20, 60],
       "level_delta_db": -2.1,
-      "variance_delta_db": -1.8,
+      "range_delta_db": -1.8,
       "assessment": "improved"
     },
     {
       "band": "bass",
       "range_hz": [60, 250],
       "level_delta_db": -3.5,
-      "variance_delta_db": -4.2,
+      "range_delta_db": -4.2,
       "assessment": "improved"
     },
     {
       "band": "low_mid",
       "range_hz": [250, 500],
       "level_delta_db": -0.8,
-      "variance_delta_db": -0.5,
+      "range_delta_db": -0.5,
       "assessment": "slightly_improved"
     },
     {
       "band": "mid",
       "range_hz": [500, 2000],
       "level_delta_db": 0.2,
-      "variance_delta_db": 0.1,
+      "range_delta_db": 0.1,
       "assessment": "no_significant_change"
     }
   ],

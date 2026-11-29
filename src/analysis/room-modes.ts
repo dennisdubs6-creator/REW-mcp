@@ -4,14 +4,16 @@
  * Calculates theoretical room modes and correlates with detected peaks.
  */
 
-import type { TheoreticalMode, RoomDimensions, DetectedPeak, ModeCorrelation } from '../types/index.js';
-
-// Constants
-const SPEED_OF_SOUND = 343; // m/s at 20°C
-const MODE_CLUSTER_THRESHOLD_HZ = 5; // Modes within 5 Hz are considered clustered
-const MODE_GAP_THRESHOLD_HZ = 15; // Gaps larger than 15 Hz are flagged
-const MODE_GAP_SIGNIFICANT_HZ = 30; // Gaps larger than 30 Hz are significant
-const MODE_GAP_MODERATE_HZ = 20; // Gaps larger than 20 Hz are moderate
+import type {
+  TheoreticalMode,
+  RoomDimensions,
+  DetectedPeak,
+  ModeCorrelation,
+  ModeCorrelationAssessment,
+  ConfidenceLevel,
+  Severity
+} from '../types/index.js';
+import { SPEED_OF_SOUND_M_S as SPEED_OF_SOUND } from './rules.js';
 
 /**
  * Calculate axial modes for a single dimension (in meters)
@@ -152,83 +154,268 @@ export function calculateTheoreticalModes(
   return modes;
 }
 
-const MODE_TYPE_PRIORITY: Record<TheoreticalMode['mode_type'], number> = {
-  axial: 0,
-  tangential: 1,
-  oblique: 2
-};
+// ============================================================================
+// Mode correlation
+// ============================================================================
 
 /**
- * Correlate a peak with theoretical modes
+ * Maximum frequency error, in percent of the mode frequency, for a feature to
+ * be compared with a mode at all. Real rooms are not rigid rectangular boxes,
+ * so measured modes sit a few percent away from the computed ones.
  */
-export function correlatePeakWithModes(
-  peakFreq: number,
-  theoreticalModes: TheoreticalMode[],
-  tolerancePercent: number = 5
-): ModeCorrelation | undefined {
-  let bestMatch: { mode: TheoreticalMode; errorPercent: number } | null = null;
+export const MODE_MATCH_TOLERANCE_PERCENT = 3;
 
-  for (const mode of theoreticalModes) {
-    if (mode.frequency_hz <= 0) continue;
-    const error = Math.abs(peakFreq - mode.frequency_hz);
-    const errorPercent = (error / mode.frequency_hz) * 100;
+/**
+ * Smallest error used when estimating the chance of a match. A detected
+ * feature frequency is only known to within about half a point spacing
+ * (0.7% at 48 points per octave), so a closer match is no more convincing.
+ */
+export const MODE_MATCH_ERROR_FLOOR_PERCENT = 1;
 
-    if (errorPercent <= tolerancePercent) {
-      if (!bestMatch) {
-        bestMatch = { mode, errorPercent };
-      } else {
-        const diff = errorPercent - bestMatch.errorPercent;
-        // Prefer closer frequency match; break near-ties (<0.25%) by acoustic strength (axial > tangential > oblique)
-        if (
-          diff < -0.25 ||
-          (Math.abs(diff) <= 0.25 &&
-            (MODE_TYPE_PRIORITY[mode.mode_type] < MODE_TYPE_PRIORITY[bestMatch.mode.mode_type] ||
-              (MODE_TYPE_PRIORITY[mode.mode_type] === MODE_TYPE_PRIORITY[bestMatch.mode.mode_type] &&
-                errorPercent < bestMatch.errorPercent)))
-        ) {
-          bestMatch = { mode, errorPercent };
-        }
-      }
+/**
+ * A match is reported only when a random frequency would match this closely
+ * at most this often (probability 0–1). Above it, correlation is reported as
+ * not informative.
+ */
+export const MODE_MATCH_MAX_CHANCE = 0.1;
+
+/** Confidence of a reported match from its chance probability (upper bounds, inclusive). */
+const MATCH_CONFIDENCE_BY_CHANCE: ReadonlyArray<[number, ConfidenceLevel]> = [
+  [0.04, 'high'],
+  [0.07, 'medium'],
+  [MODE_MATCH_MAX_CHANCE, 'low']
+];
+
+/** Low-order tangential modes used for correlation: index pairs with n1 + n2 ≤ 3. */
+const LOW_ORDER_TANGENTIAL_INDICES: ReadonlyArray<[number, number]> = [[1, 1], [1, 2], [2, 1]];
+
+/** Half-width of the band around a feature used to estimate the chance of a match: ±½ octave. */
+const CHANCE_BAND_HALF_WIDTH = Math.SQRT2;
+
+/**
+ * Modes a feature is correlated against: all axial modes plus the low-order
+ * tangential modes (1,1), (1,2) and (2,1) of each wall pair (dimensions in
+ * metres). Higher tangential and oblique modes are weaker and so dense that a
+ * match with one carries no information. Uses the same dimension names and
+ * order encoding as `calculateTheoreticalModes`.
+ */
+export function calculateCorrelationCandidateModes(
+  dimensions: RoomDimensions,
+  maxFrequency: number
+): TheoreticalMode[] {
+  const modes: TheoreticalMode[] = [
+    ...calculateAxialModes(dimensions.length, maxFrequency, 'Length'),
+    ...calculateAxialModes(dimensions.width, maxFrequency, 'Width'),
+    ...calculateAxialModes(dimensions.height, maxFrequency, 'Height')
+  ];
+
+  const pairs: Array<[number, number, string]> = [
+    [dimensions.length, dimensions.width, 'Length-Width'],
+    [dimensions.length, dimensions.height, 'Length-Height'],
+    [dimensions.width, dimensions.height, 'Width-Height']
+  ];
+  for (const [dim1, dim2, name] of pairs) {
+    if (!isFinite(dim1) || dim1 <= 0 || !isFinite(dim2) || dim2 <= 0) continue;
+    for (const [n1, n2] of LOW_ORDER_TANGENTIAL_INDICES) {
+      const frequency = (SPEED_OF_SOUND / 2) * Math.hypot(n1 / dim1, n2 / dim2);
+      if (frequency > maxFrequency) continue;
+      modes.push({
+        frequency_hz: frequency,
+        mode_type: 'tangential',
+        dimension: name,
+        order: n1 * 10 + n2,
+        detected_in_measurement: false
+      });
     }
   }
 
-  if (bestMatch) {
-    return {
-      theoretical_mode_hz: bestMatch.mode.frequency_hz,
-      mode_type: bestMatch.mode.mode_type,
-      dimension: bestMatch.mode.dimension,
-      order: bestMatch.mode.order,
-      match_error_percent: bestMatch.errorPercent
-    };
-  }
-
-  return undefined;
+  return modes.sort((a, b) => a.frequency_hz - b.frequency_hz);
 }
 
 /**
- * Correlate all peaks with modes
+ * Fraction of [low, high] covered by the union of windows ±halfWidth (a
+ * fraction of each mode's frequency) around the modes: the probability that a
+ * frequency drawn uniformly from the band lands that close to some mode.
+ */
+function bandCoverage(modes: TheoreticalMode[], low: number, high: number, halfWidth: number): number {
+  const intervals = modes
+    .map(m => [m.frequency_hz * (1 - halfWidth), m.frequency_hz * (1 + halfWidth)] as [number, number])
+    .filter(([start, end]) => end > low && start < high)
+    .map(([start, end]) => [Math.max(start, low), Math.min(end, high)] as [number, number])
+    .sort((a, b) => a[0] - b[0]);
+
+  let covered = 0;
+  let runStart = -Infinity;
+  let runEnd = -Infinity;
+  for (const [start, end] of intervals) {
+    if (start > runEnd) {
+      if (runEnd > runStart) covered += runEnd - runStart;
+      runStart = start;
+      runEnd = end;
+    } else {
+      runEnd = Math.max(runEnd, end);
+    }
+  }
+  if (runEnd > runStart) covered += runEnd - runStart;
+  return covered / (high - low);
+}
+
+function describeMode(mode: TheoreticalMode): string {
+  if (mode.mode_type === 'tangential') {
+    return `${mode.dimension} tangential mode (${Math.floor(mode.order / 10)},${mode.order % 10})`;
+  }
+  return `${mode.dimension} mode #${mode.order}`;
+}
+
+function formatPercent(probability: number): string {
+  return `${Math.round(probability * 100)}%`;
+}
+
+/**
+ * Correlate one feature frequency with the room's modes (dimensions in metres).
+ *
+ * The nearest axial or low-order tangential mode within
+ * `MODE_MATCH_TOLERANCE_PERCENT` is the candidate. The chance probability is
+ * the fraction of the octave around the feature lying at least as close
+ * (floored at `MODE_MATCH_ERROR_FLOOR_PERCENT`) to any candidate mode. The
+ * match is reported only when that probability is at most
+ * `MODE_MATCH_MAX_CHANCE`; otherwise the correlation is not informative.
+ */
+export function assessModeMatch(
+  frequencyHz: number,
+  dimensions: RoomDimensions
+): { assessment: ModeCorrelationAssessment; correlation?: ModeCorrelation } {
+  const bandLow = frequencyHz / CHANCE_BAND_HALF_WIDTH;
+  const bandHigh = frequencyHz * CHANCE_BAND_HALF_WIDTH;
+  // Modes just above the band still cover part of it.
+  const candidates = calculateCorrelationCandidateModes(
+    dimensions,
+    bandHigh * (1 + MODE_MATCH_TOLERANCE_PERCENT / 100)
+  );
+  const inOctave = candidates.filter(m => m.frequency_hz >= bandLow && m.frequency_hz <= bandHigh).length;
+
+  let nearest: { mode: TheoreticalMode; errorPercent: number } | undefined;
+  for (const mode of candidates) {
+    const errorPercent = (Math.abs(frequencyHz - mode.frequency_hz) / mode.frequency_hz) * 100;
+    if (errorPercent > MODE_MATCH_TOLERANCE_PERCENT) continue;
+    // Closest wins; axial wins a tie with tangential (it is listed first and stronger).
+    if (!nearest || errorPercent < nearest.errorPercent - 1e-9) {
+      nearest = { mode, errorPercent };
+    }
+  }
+
+  const base = {
+    tolerance_percent: MODE_MATCH_TOLERANCE_PERCENT,
+    candidate_modes_in_octave: inOctave
+  };
+
+  if (!nearest) {
+    return {
+      assessment: {
+        ...base,
+        status: 'no_mode_nearby',
+        explanation:
+          `No axial or low-order tangential room mode within ±${MODE_MATCH_TOLERANCE_PERCENT}% ` +
+          `of ${frequencyHz.toFixed(1)} Hz.`
+      }
+    };
+  }
+
+  const halfWidth = Math.max(nearest.errorPercent, MODE_MATCH_ERROR_FLOOR_PERCENT) / 100;
+  const chance = bandCoverage(candidates, bandLow, bandHigh, halfWidth);
+  const modeText = `${describeMode(nearest.mode)} at ${nearest.mode.frequency_hz.toFixed(1)} Hz`;
+  const errorText = `${nearest.errorPercent.toFixed(1)}% error`;
+  const chanceText =
+    `with ${inOctave} axial and low-order tangential modes in the octave around ` +
+    `${frequencyHz.toFixed(1)} Hz, a random frequency lands this close to one about ` +
+    `${formatPercent(chance)} of the time`;
+
+  const matchedFields = {
+    nearest_mode_hz: nearest.mode.frequency_hz,
+    match_error_percent: nearest.errorPercent,
+    chance_match_probability: chance
+  };
+
+  if (chance > MODE_MATCH_MAX_CHANCE) {
+    return {
+      assessment: {
+        ...base,
+        ...matchedFields,
+        status: 'not_informative',
+        explanation:
+          `Near the ${modeText} (${errorText}), but mode correlation is not informative here: ` +
+          `${chanceText}.`
+      }
+    };
+  }
+
+  const confidence = MATCH_CONFIDENCE_BY_CHANCE.find(([limit]) => chance <= limit)?.[1] ?? 'low';
+  return {
+    assessment: {
+      ...base,
+      ...matchedFields,
+      status: 'matched',
+      explanation: `Matches the ${modeText} (${errorText}); ${chanceText}, so a chance match is unlikely.`
+    },
+    correlation: {
+      theoretical_mode_hz: nearest.mode.frequency_hz,
+      mode_type: nearest.mode.mode_type,
+      dimension: nearest.mode.dimension,
+      order: nearest.mode.order,
+      match_error_percent: nearest.errorPercent,
+      chance_match_probability: chance,
+      confidence
+    }
+  };
+}
+
+/**
+ * Correlate detected peaks with the room's modes (dimensions in metres).
+ * Every peak gets a `mode_correlation_assessment`; only a `matched` one gets
+ * `mode_correlation` and a room-mode classification at the match's confidence.
  */
 export function correlatePeaksWithModes(
   peaks: DetectedPeak[],
-  theoreticalModes: TheoreticalMode[]
+  dimensions: RoomDimensions
 ): DetectedPeak[] {
   return peaks.map(peak => {
-    const correlation = correlatePeakWithModes(peak.frequency_hz, theoreticalModes);
-    
+    const { assessment, correlation } = assessModeMatch(peak.frequency_hz, dimensions);
+
     if (correlation) {
       return {
         ...peak,
         mode_correlation: correlation,
+        mode_correlation_assessment: assessment,
         classification: {
           type: `Room mode (${correlation.mode_type})`,
-          confidence: correlation.match_error_percent < 2 ? 'high' : 'medium',
-          reasoning: `Matches theoretical ${correlation.dimension} mode #${correlation.order} at ${correlation.theoretical_mode_hz.toFixed(1)} Hz (${correlation.match_error_percent.toFixed(1)}% error)`
+          confidence: correlation.confidence,
+          reasoning: assessment.explanation
         }
       };
     }
-    
-    return peak;
+
+    return { ...peak, mode_correlation_assessment: assessment };
   });
+}
+
+/**
+ * Flag the theoretical modes that matched a peak (mutates `theoreticalModes`).
+ */
+export function markDetectedModes(theoreticalModes: TheoreticalMode[], peaks: DetectedPeak[]): void {
+  for (const peak of peaks) {
+    const correlation = peak.mode_correlation;
+    if (!correlation) continue;
+    const mode = theoreticalModes.find(
+      m =>
+        m.mode_type === correlation.mode_type &&
+        m.dimension === correlation.dimension &&
+        Math.abs(m.frequency_hz - correlation.theoretical_mode_hz) < 1e-6
+    );
+    if (mode) {
+      mode.detected_in_measurement = true;
+      mode.matched_peak_hz = peak.frequency_hz;
+    }
+  }
 }
 
 /**
@@ -246,67 +433,122 @@ export function calculateSchroederFrequency(
   return 2000 * Math.sqrt(rt60 / volume);
 }
 
-/**
- * Assess mode distribution quality
- */
-export function assessModeDistribution(
-  theoreticalModes: TheoreticalMode[]
-): {
+// ============================================================================
+// Mode distribution
+// ============================================================================
+
+/** Axial modes below this frequency are rated for distribution. */
+const DISTRIBUTION_MAX_HZ = 200;
+
+/** Axial modes of different dimensions within this percent of each other coincide. */
+const COINCIDENCE_PERCENT = 3;
+
+/** Fraction of axial modes that coincide with another dimension's: good ≤ 0.25, fair ≤ 0.5, else poor. */
+const COINCIDENT_FRACTION_LIMITS = { good: 0.25, fair: 0.5 } as const;
+
+/** Ratio between neighbouring distinct axial modes flagged as a gap (inclusive lower bounds). */
+const GAP_RATIO_LIMITS = { minor: 1.5, moderate: 1.7, significant: 1.9 } as const;
+
+export interface ModeDistributionResult {
   mode_spacing_quality: 'good' | 'fair' | 'poor';
-  problematic_clusters: Array<{ frequencies_hz: number[]; severity: 'significant' | 'moderate' | 'minor' }>;
-  mode_gaps: Array<{ range_hz: [number, number]; severity: 'significant' | 'moderate' | 'minor' }>;
-} {
-  // Focus on modes below 200 Hz where they're most problematic
-  const lowModes = theoreticalModes.filter(m => m.frequency_hz < 200);
-  
-  const clusters: Array<{ frequencies_hz: number[]; severity: 'significant' | 'moderate' | 'minor' }> = [];
-  const gaps: Array<{ range_hz: [number, number]; severity: 'significant' | 'moderate' | 'minor' }> = [];
-  
-  // Detect clusters (modes within MODE_CLUSTER_THRESHOLD_HZ)
-  for (let i = 0; i < lowModes.length - 1; i++) {
-    const cluster: number[] = [lowModes[i].frequency_hz];
-    let j = i + 1;
-    
-    while (j < lowModes.length && lowModes[j].frequency_hz - lowModes[j - 1].frequency_hz < MODE_CLUSTER_THRESHOLD_HZ) {
-      cluster.push(lowModes[j].frequency_hz);
-      j++;
-    }
-    
-    if (cluster.length >= 3) {
-      clusters.push({
-        frequencies_hz: cluster,
-        severity: cluster.length >= 5 ? 'significant' : 'moderate'
-      });
-      i = j - 1; // Skip processed modes
+  /** Groups of coincident axial modes from different dimensions (3 dimensions: significant, 2: moderate). */
+  problematic_clusters: Array<{ frequencies_hz: number[]; severity: Severity }>;
+  /** Spacing between neighbouring distinct axial modes, by frequency ratio. */
+  mode_gaps: Array<{ range_hz: [number, number]; severity: Severity }>;
+  /** Fraction (0–1) of axial modes below 200 Hz that coincide with another dimension's axial mode. */
+  coincident_axial_fraction: number;
+  /** How the rating was reached. */
+  basis: string;
+}
+
+/**
+ * Rate how evenly the room's axial modes are spread below 200 Hz
+ * (dimensions in metres).
+ *
+ * Coincident axial modes (within 3%, from different dimensions) pile energy
+ * onto one frequency, and wide gaps leave bands with no modal support; both
+ * are what room-ratio guidance (Bolt, Louden, Sepmeyer) avoids. A cube, where
+ * every axial mode is triple, rates poor; 1:1.4:1.9 rates good.
+ */
+export function assessModeDistribution(dimensions: RoomDimensions): ModeDistributionResult {
+  const axial = [
+    ...calculateAxialModes(dimensions.length, DISTRIBUTION_MAX_HZ, 'Length'),
+    ...calculateAxialModes(dimensions.width, DISTRIBUTION_MAX_HZ, 'Width'),
+    ...calculateAxialModes(dimensions.height, DISTRIBUTION_MAX_HZ, 'Height')
+  ].sort((a, b) => a.frequency_hz - b.frequency_hz);
+
+  const coincide = (a: TheoreticalMode, b: TheoreticalMode): boolean =>
+    (Math.abs(a.frequency_hz - b.frequency_hz) / Math.min(a.frequency_hz, b.frequency_hz)) * 100 <=
+    COINCIDENCE_PERCENT;
+
+  const coincidentCount = axial.filter(m =>
+    axial.some(other => other !== m && other.dimension !== m.dimension && coincide(m, other))
+  ).length;
+  const coincidentFraction = axial.length > 0 ? coincidentCount / axial.length : 0;
+
+  // Group neighbouring axial modes within COINCIDENCE_PERCENT of the group's first mode.
+  const groups: TheoreticalMode[][] = [];
+  for (const mode of axial) {
+    const current = groups[groups.length - 1];
+    if (current && coincide(current[0], mode)) {
+      current.push(mode);
+    } else {
+      groups.push([mode]);
     }
   }
-  
-  // Detect gaps (> MODE_GAP_THRESHOLD_HZ between modes)
-  for (let i = 0; i < lowModes.length - 1; i++) {
-    const gap = lowModes[i + 1].frequency_hz - lowModes[i].frequency_hz;
-    
-    if (gap > MODE_GAP_THRESHOLD_HZ) {
+
+  const clusters: ModeDistributionResult['problematic_clusters'] = [];
+  for (const group of groups) {
+    const dimensionCount = new Set(group.map(m => m.dimension)).size;
+    if (dimensionCount >= 2) {
+      clusters.push({
+        frequencies_hz: group.map(m => m.frequency_hz),
+        severity: dimensionCount >= 3 ? 'significant' : 'moderate'
+      });
+    }
+  }
+
+  const gaps: ModeDistributionResult['mode_gaps'] = [];
+  for (let i = 1; i < groups.length; i++) {
+    const low = groups[i - 1][0].frequency_hz;
+    const high = groups[i][0].frequency_hz;
+    const ratio = high / low;
+    if (ratio >= GAP_RATIO_LIMITS.minor) {
       gaps.push({
-        range_hz: [lowModes[i].frequency_hz, lowModes[i + 1].frequency_hz],
-        severity: gap > MODE_GAP_SIGNIFICANT_HZ ? 'significant' 
-          : gap > MODE_GAP_MODERATE_HZ ? 'moderate' 
+        range_hz: [low, high],
+        severity:
+          ratio >= GAP_RATIO_LIMITS.significant ? 'significant'
+          : ratio >= GAP_RATIO_LIMITS.moderate ? 'moderate'
           : 'minor'
       });
     }
   }
-  
-  // Overall assessment
-  let quality: 'good' | 'fair' | 'poor' = 'good';
-  
-  if (clusters.filter(c => c.severity === 'significant').length > 0 || gaps.filter(g => g.severity === 'significant').length > 0) {
+
+  const hasGap = (severity: Severity): boolean => gaps.some(g => g.severity === severity);
+  let quality: ModeDistributionResult['mode_spacing_quality'] = 'good';
+  if (coincidentFraction > COINCIDENT_FRACTION_LIMITS.fair || hasGap('significant')) {
     quality = 'poor';
-  } else if (clusters.length > 2 || gaps.length > 3) {
+  } else if (coincidentFraction > COINCIDENT_FRACTION_LIMITS.good || hasGap('moderate')) {
     quality = 'fair';
   }
-  
+
   return {
     mode_spacing_quality: quality,
     problematic_clusters: clusters,
-    mode_gaps: gaps
+    mode_gaps: gaps,
+    coincident_axial_fraction: coincidentFraction,
+    basis:
+      `${Math.round(coincidentFraction * 100)}% of the ${axial.length} axial modes below ` +
+      `${DISTRIBUTION_MAX_HZ} Hz coincide (within ${COINCIDENCE_PERCENT}%) with another dimension's ` +
+      `axial mode (good ≤ ${COINCIDENT_FRACTION_LIMITS.good * 100}%, fair ≤ ${COINCIDENT_FRACTION_LIMITS.fair * 100}%); ` +
+      `widest gap between neighbouring axial modes is ${widestGapText(groups)}.`
   };
+}
+
+function widestGapText(groups: TheoreticalMode[][]): string {
+  let widest = 1;
+  for (let i = 1; i < groups.length; i++) {
+    widest = Math.max(widest, groups[i][0].frequency_hz / groups[i - 1][0].frequency_hz);
+  }
+  return groups.length < 2 ? 'not defined (fewer than two distinct modes)' : `a ratio of ${widest.toFixed(2)}`;
 }

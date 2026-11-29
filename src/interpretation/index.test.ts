@@ -176,11 +176,11 @@ describe('SBIR Classification', () => {
   });
 
   it('should calculate quarter-wavelength distance correctly', () => {
-    // 100 Hz, Q=10 -> distance = 1125/(4*100) = 2.8125 ft
+    // 100 Hz, Q=10 -> distance = (343 m/s in ft/s)/(4*100) ≈ 1125.3/400 = 2.813 ft
     const null_ = createNull(100, 10, 12);
     const result = classifySBIR(null_);
 
-    expect(result.estimated_boundary_distance_ft).toBeCloseTo(2.8125, 3);
+    expect(result.estimated_boundary_distance_ft).toBeCloseTo(343 / 0.3048 / 400, 6);
   });
 });
 
@@ -383,7 +383,7 @@ describe('Room Modes', () => {
     glm_addressable: true
   });
 
-  it('should correlate peaks with theoretical modes within 5%', () => {
+  it('should report only mode matches that are unlikely to be chance', () => {
     const dimensions: RoomDimensions = {
       length: 20,
       width: 15,
@@ -396,19 +396,27 @@ describe('Room Modes', () => {
     // Height: 1125/(2*10) = 56.25 Hz, 112.5 Hz
 
     const peaks: DetectedPeak[] = [
-      createPeak(28, 8),  // Should match length mode
-      createPeak(37.5, 7), // Should match width mode
-      createPeak(56, 9),   // Should match length/height mode
-      createPeak(75, 6),   // Should match width mode
-      createPeak(200, 5)   // Should not match any mode
+      createPeak(28, 8),  // Isolated length mode: match
+      createPeak(37.5, 7), // Isolated width mode: match
+      createPeak(56, 9),   // Length/height modes amid tangential ones: not informative
+      createPeak(75, 6),   // Dense region: not informative
+      createPeak(200, 5)   // Dense region: never a meaningful match
     ];
 
     const result = interpretRoomModes(peaks, dimensions);
 
     expect(result.data.dimensions_provided).toBe(true);
     expect(result.data.theoretical_modes.length).toBeGreaterThan(0);
-    expect(result.data.correlated_peaks).toBeDefined();
-    expect(result.confidence).toBe('high');
+    const statuses = result.data.correlated_peaks!.map(p => p.mode_correlation_assessment?.status);
+    expect(statuses.slice(0, 2)).toEqual(['matched', 'matched']);
+    expect(statuses[2]).toBe('not_informative');
+    expect(statuses[3]).toBe('not_informative');
+    expect(statuses[4]).not.toBe('matched');
+    expect(result.summary).toContain('not informative');
+    // Confidence is that of the strongest match, not fixed by dimensions being present
+    const best = result.data.correlated_peaks![0].mode_correlation!.confidence;
+    expect(['high', 'medium', 'low']).toContain(result.confidence);
+    expect(result.confidence === best || result.data.correlated_peaks![1].mode_correlation!.confidence === result.confidence).toBe(true);
   });
 
   it('should note missing dimensions with medium confidence', () => {

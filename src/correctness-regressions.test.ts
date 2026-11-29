@@ -628,7 +628,7 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
   // #8: GLM Interpretation, Comparison L/R Symmetry, and Validation Worsening
   // --------------------------------------------------------------------------
   describe('#8 GLM interpretation, comparison, and optimization validation', () => {
-    it('reports true 20-200 Hz variance in post-only GLM summary (not 20-40 Hz flatness)', () => {
+    it('reports true 20-200 Hz range in post-only GLM summary (not 20-40 Hz flatness)', () => {
       const m = makeStoredMeasurement(
         'post_glm',
         {

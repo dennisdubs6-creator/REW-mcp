@@ -8,7 +8,9 @@
 import { z } from 'zod';
 import { measurementStore } from '../store/measurement.js';
 import { tuiEventBus } from '../events/index.js';
-import { detectPeaks, detectNulls } from '../analysis/peaks-nulls.js';
+import { detectIssues } from '../analysis/peaks-nulls.js';
+import { channelDeviation } from '../analysis/band-stats.js';
+import { FREQUENCY_RANGES, LR_DEVIATION_DB } from '../analysis/rules.js';
 import { analyzeSubIntegration, type SubIntegrationAnalysis } from '../analysis/sub-integration.js';
 import { classifySBIR } from '../interpretation/peaks-nulls-interpret.js';
 import { prioritizeIssues } from '../interpretation/prioritization.js';
@@ -27,6 +29,7 @@ import {
   type SuccessCriteriaResult
 } from '../optimization/success-criteria.js';
 import type { ToolResponse, RoomDimensions, StoredMeasurement } from '../types/index.js';
+import type { IssueList } from '../types/issues.js';
 import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
 import type { PlacementRecommendation } from '../optimization/types.js';
 
@@ -77,12 +80,19 @@ export interface GetRecommendationResult {
   recommendation: PlacementRecommendation;
   priority_rank: number;
   total_issues: number;
+  /** The shared peak/null issue list for the measurement. */
+  detected_issues: IssueList;
+  /** Max left/right deviation in the balance band, when L/R measurements were given. */
+  lr_deviation_db?: number;
   next_steps: string;
 }
 
 export type ValidateAdjustmentResult = ValidationResult;
 
-export type CheckProgressResult = SuccessCriteriaResult;
+export interface CheckProgressResult extends SuccessCriteriaResult {
+  /** The shared peak/null issue list for the measurement. */
+  detected_issues: IssueList;
+}
 
 export type OptimizeRoomResult =
   | GetRecommendationResult
@@ -162,15 +172,15 @@ async function getRecommendation(
 
   const allIssues: IssueInput[] = [];
 
-  // 1. Detect peaks and nulls
-  const peaks = detectPeaks(measurement.frequency_response, { threshold_db: 3 });
-  const nulls = detectNulls(measurement.frequency_response, { threshold_db: -3 });
+  // 1. Detect peaks and nulls (shared issue list; each keeps its own severity)
+  const detected = detectIssues(measurement.frequency_response);
+  const { peaks, nulls } = detected;
 
   // Convert peaks to issues (peaks are boundary/modal reinforcement, not SBIR cancellation nulls)
   peaks.forEach(peak => {
     allIssues.push({
       issue: `Peak at ${peak.frequency_hz.toFixed(0)} Hz (${peak.deviation_db.toFixed(1)} dB)`,
-      severity: peak.deviation_db > 6 ? 'significant' : peak.deviation_db > 4 ? 'moderate' : 'minor',
+      severity: peak.severity,
       fixability: 'placement',
       category: 'peak'
     });
@@ -181,13 +191,14 @@ async function getRecommendation(
     const sbir = classifySBIR(n);
     allIssues.push({
       issue: `${sbir.is_sbir ? 'SBIR null' : 'Null'} at ${n.frequency_hz.toFixed(0)} Hz (${n.depth_db.toFixed(1)} dB, Q: ${n.q_factor.toFixed(1)})`,
-      severity: Math.abs(n.depth_db) > 6 ? 'significant' : Math.abs(n.depth_db) > 4 ? 'moderate' : 'minor',
+      severity: n.severity,
       fixability: 'placement',
       category: sbir.is_sbir ? 'sbir' : 'null'
     });
   });
 
   // 2. L/R symmetry analysis (if provided)
+  let lrDeviationDb: number | undefined;
   if (input.left_measurement_id && input.right_measurement_id) {
     const leftMeasurement = measurementStore.get(input.left_measurement_id);
     const rightMeasurement = measurementStore.get(input.right_measurement_id);
@@ -200,12 +211,17 @@ async function getRecommendation(
       };
     }
 
-    // Calculate L/R deviation
-    const lrDeviation = calculateLRDeviation(leftMeasurement, rightMeasurement);
-    if (lrDeviation > 2) {
+    // Calculate L/R deviation (shared implementation and bands)
+    const lrDeviation = channelDeviation(
+      leftMeasurement.frequency_response,
+      rightMeasurement.frequency_response,
+      FREQUENCY_RANGES.lr_balance
+    ).max_deviation_db;
+    lrDeviationDb = lrDeviation;
+    if (lrDeviation > LR_DEVIATION_DB.good) {
       allIssues.push({
         issue: `L/R imbalance (${lrDeviation.toFixed(1)} dB deviation)`,
-        severity: lrDeviation > 4 ? 'significant' : 'moderate',
+        severity: lrDeviation >= LR_DEVIATION_DB.fair ? 'significant' : 'moderate',
         fixability: 'placement',
         category: 'lr_symmetry'
       });
@@ -267,6 +283,8 @@ async function getRecommendation(
         },
         priority_rank: 1,
         total_issues: 0,
+        detected_issues: detected.list,
+        lr_deviation_db: lrDeviationDb,
         next_steps: 'Run check_progress to confirm you have reached target. Consider fine-tuning if desired.'
       }
     };
@@ -311,6 +329,8 @@ async function getRecommendation(
       recommendation,
       priority_rank: 1,
       total_issues: allIssues.length,
+      detected_issues: detected.list,
+      lr_deviation_db: lrDeviationDb,
       next_steps: 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.'
     }
   };
@@ -464,47 +484,6 @@ async function checkProgressAction(
 
   return {
     status: 'success',
-    data: result
+    data: { ...result, detected_issues: detectIssues(measurement.frequency_response).list }
   };
-}
-
-// ============================================================================
-// Helpers
-// ============================================================================
-
-/**
- * Calculate maximum L/R deviation in bass region (40-200 Hz) using closest frequency match.
- */
-function calculateLRDeviation(
-  leftMeasurement: StoredMeasurement,
-  rightMeasurement: StoredMeasurement
-): number {
-  const { frequencies_hz: leftFreqs, spl_db: leftSpl } = leftMeasurement.frequency_response;
-  const { frequencies_hz: rightFreqs, spl_db: rightSpl } = rightMeasurement.frequency_response;
-
-  let maxDeviation = 0;
-
-  for (let i = 0; i < leftFreqs.length; i++) {
-    const freq = leftFreqs[i];
-    if (freq < 40 || freq > 200) continue;
-
-    // Find closest matching frequency within 1 Hz tolerance
-    let bestIdx = -1;
-    let bestDiff = 1;
-    for (let j = 0; j < rightFreqs.length; j++) {
-      const diff = Math.abs(rightFreqs[j] - freq);
-      if (diff < bestDiff) {
-        bestDiff = diff;
-        bestIdx = j;
-      }
-    }
-    if (bestIdx === -1) continue;
-
-    const deviation = Math.abs(leftSpl[i] - rightSpl[bestIdx]);
-    if (deviation > maxDeviation) {
-      maxDeviation = deviation;
-    }
-  }
-
-  return maxDeviation;
 }

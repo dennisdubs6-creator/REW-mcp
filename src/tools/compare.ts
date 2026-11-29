@@ -8,6 +8,8 @@ import { z } from 'zod';
 import { measurementStore } from '../store/measurement.js';
 import type { ToolResponse, FrequencyBandAnalysis, ComparisonType, AssessmentVerdict, ConfidenceLevel } from '../types/index.js';
 import { tuiEventBus } from '../events/index.js';
+import { bandStats } from '../analysis/band-stats.js';
+import { LR_DEVIATION_DB, LR_RANGE_DIFFERENCE_DB } from '../analysis/rules.js';
 
 // Input schema
 export const CompareInputSchema = z.object({
@@ -63,104 +65,75 @@ export function getStoredComparison(comparisonId: string): StoredComparison | un
 }
 
 /**
- * Calculate average SPL and range in a frequency band (without spread stack overflow)
- */
-function calculateBandAverage(
-  frequencies: number[],
-  spl: number[],
-  minFreq: number,
-  maxFreq: number
-): { avg: number; variance: number; count: number } {
-  let sum = 0;
-  let max = -Infinity;
-  let min = Infinity;
-  let count = 0;
-
-  for (let i = 0; i < frequencies.length; i++) {
-    if (frequencies[i] >= minFreq && frequencies[i] <= maxFreq) {
-      const v = spl[i];
-      sum += v;
-      if (v > max) max = v;
-      if (v < min) min = v;
-      count++;
-    }
-  }
-
-  if (count === 0) return { avg: 0, variance: 0, count: 0 };
-
-  return { avg: sum / count, variance: max - min, count };
-}
-
-/**
  * Assess band comparison
  */
 function assessBandChange(
   levelDelta: number,
-  varianceDelta: number,
+  rangeDelta: number,
   comparisonType: ComparisonType
 ): { verdict: AssessmentVerdict; reason: string } {
-  // For L/R symmetry comparisons, both channel level balance and variance matching matter
+  // For L/R symmetry comparisons, both channel level balance and range matching matter
   if (comparisonType === 'lr_symmetry') {
     const absLevelDelta = Math.abs(levelDelta);
-    const absVarDelta = Math.abs(varianceDelta);
+    const absRangeDelta = Math.abs(rangeDelta);
 
-    if (absLevelDelta > 3 || absVarDelta > 6) {
+    if (absLevelDelta > LR_DEVIATION_DB.fair || absRangeDelta > LR_RANGE_DIFFERENCE_DB.moderate) {
       return {
         verdict: 'regressed',
-        reason: `Significant L/R asymmetry: ${absLevelDelta.toFixed(1)} dB level difference, ${absVarDelta.toFixed(1)} dB variance difference`
+        reason: `Significant L/R asymmetry: ${absLevelDelta.toFixed(1)} dB level difference, ${absRangeDelta.toFixed(1)} dB range difference`
       };
     }
-    if (absLevelDelta > 2 || absVarDelta > 4) {
+    if (absLevelDelta > LR_DEVIATION_DB.good || absRangeDelta > LR_RANGE_DIFFERENCE_DB.minor) {
       return {
         verdict: 'slightly_regressed',
-        reason: `Noticeable L/R asymmetry: ${absLevelDelta.toFixed(1)} dB level difference, ${absVarDelta.toFixed(1)} dB variance difference`
+        reason: `Noticeable L/R asymmetry: ${absLevelDelta.toFixed(1)} dB level difference, ${absRangeDelta.toFixed(1)} dB range difference`
       };
     }
     return {
       verdict: 'unchanged',
-      reason: `Good L/R symmetry (${absLevelDelta.toFixed(1)} dB level difference, ${absVarDelta.toFixed(1)} dB variance difference)`
+      reason: `Good L/R symmetry (${absLevelDelta.toFixed(1)} dB level difference, ${absRangeDelta.toFixed(1)} dB range difference)`
     };
   }
 
   // Positive levelDelta means louder (could be good or bad)
-  // Negative varianceDelta means smoother (always good)
+  // Negative rangeDelta (band range) means smoother (always good)
 
-  // Significant improvement in variance
-  if (varianceDelta < -3) {
+  // Significant improvement in range
+  if (rangeDelta < -3) {
     return {
       verdict: 'improved',
-      reason: `Variance reduced by ${Math.abs(varianceDelta).toFixed(1)} dB - significantly smoother response`
+      reason: `Range reduced by ${Math.abs(rangeDelta).toFixed(1)} dB - significantly smoother response`
     };
   }
 
   // Modest improvement
-  if (varianceDelta < -1.5) {
+  if (rangeDelta < -1.5) {
     return {
       verdict: 'slightly_improved',
-      reason: `Variance reduced by ${Math.abs(varianceDelta).toFixed(1)} dB - smoother response`
+      reason: `Range reduced by ${Math.abs(rangeDelta).toFixed(1)} dB - smoother response`
     };
   }
 
   // Significant regression
-  if (varianceDelta > 3) {
+  if (rangeDelta > 3) {
     return {
       verdict: 'regressed',
-      reason: `Variance increased by ${varianceDelta.toFixed(1)} dB - rougher response`
+      reason: `Range increased by ${rangeDelta.toFixed(1)} dB - rougher response`
     };
   }
 
   // Modest regression
-  if (varianceDelta > 1.5) {
+  if (rangeDelta > 1.5) {
     return {
       verdict: 'slightly_regressed',
-      reason: `Variance increased by ${varianceDelta.toFixed(1)} dB`
+      reason: `Range increased by ${rangeDelta.toFixed(1)} dB`
     };
   }
 
   // No significant change
   return {
     verdict: 'unchanged',
-    reason: `Minimal change in variance (${varianceDelta.toFixed(1)} dB)`
+    reason: `Minimal change in range (${rangeDelta.toFixed(1)} dB)`
   };
 }
 
@@ -220,39 +193,28 @@ export async function executeCompare(input: CompareInput): Promise<ToolResponse<
         continue;
       }
       
-      const refStats = calculateBandAverage(
-        refMeasurement.frequency_response.frequencies_hz,
-        refMeasurement.frequency_response.spl_db,
-        band.range[0],
-        band.range[1]
-      );
-      
-      const compStats = calculateBandAverage(
-        compMeasurement.frequency_response.frequencies_hz,
-        compMeasurement.frequency_response.spl_db,
-        band.range[0],
-        band.range[1]
-      );
+      const refStats = bandStats(refMeasurement.frequency_response, band.range);
+      const compStats = bandStats(compMeasurement.frequency_response, band.range);
 
       // Skip bands where either measurement has no data points
       if (refStats.count === 0 || compStats.count === 0) {
         continue;
       }
       
-      const levelDelta = compStats.avg - refStats.avg;
-      const varianceDelta = compStats.variance - refStats.variance;
+      const levelDelta = compStats.average_db - refStats.average_db;
+      const rangeDelta = compStats.range_db - refStats.range_db;
       
-      const assessment = assessBandChange(levelDelta, varianceDelta, validated.comparison_type);
+      const assessment = assessBandChange(levelDelta, rangeDelta, validated.comparison_type);
       
       bandAnalysis.push({
         band_name: band.name,
         frequency_range_hz: band.range,
-        reference_avg_db: refStats.avg,
-        reference_variance_db: refStats.variance,
-        comparison_avg_db: compStats.avg,
-        comparison_variance_db: compStats.variance,
+        reference_avg_db: refStats.average_db,
+        reference_range_db: refStats.range_db,
+        comparison_avg_db: compStats.average_db,
+        comparison_range_db: compStats.range_db,
         level_delta_db: levelDelta,
-        variance_delta_db: varianceDelta,
+        range_delta_db: rangeDelta,
         assessment: assessment.verdict,
         assessment_reason: assessment.reason
       });
