@@ -20,6 +20,7 @@ import { setupServer } from 'msw/node';
 import { startRewServer, type RewTestServer } from './test-support/index.js';
 import { REW_API_PATHS, REW_API_DESCRIPTION_VERSION } from './api/rew-api-paths.js';
 import { REWApiClient } from './api/rew-client.js';
+import { SWEEP_MEASURE_COMMAND } from './api/schemas.js';
 
 const BASE = 'http://127.0.0.1:4735';
 const MEASUREMENT_UUID = '11111111-2222-4333-8444-555555555555';
@@ -132,7 +133,16 @@ describe('a Pro-only command REW refuses says a Pro licence is needed', () => {
     expect(String(out.message)).toMatch(/Pro upgrade licence/);
     expect(String(out.message)).toContain(`HTTP ${status}`);
     if (text) expect(String(out.message)).toContain(text);
-    expect(sent).toEqual([{ method: 'POST', path: '/measure/command', body: { command: 'Measure', parameters: [] } }]);
+    expect(sent).toEqual([{ method: 'POST', path: '/measure/command', body: { command: 'SPL', parameters: [] } }]);
+  });
+
+  it('a sweep sends a command REW 0.9.9 lists in GET /measure/commands', () => {
+    // The list REW 5.40 Beta 153 (API 0.9.9) returns. It has no "Measure".
+    const listed = [
+      'SPL', 'Filtered SPL', 'Impedance', 'Impedance open cal', 'Impedance short cal',
+      'Impedance ref cal', 'Check levels', 'Cancel'
+    ];
+    expect(listed).toContain(SWEEP_MEASURE_COMMAND);
   });
 
   it.each([401, 403])('a session measurement refused with HTTP %s is a licence error', async (status) => {

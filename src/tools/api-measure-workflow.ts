@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { getActiveApiClient } from './api-connect.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
-import { type REWClientLike, type SweepConfig } from '../api/schemas.js';
+import { SWEEP_MEASURE_COMMAND, type REWClientLike, type SweepConfig } from '../api/schemas.js';
 import { tuiEventBus } from '../events/index.js';
 
 // Input schema for workflow
@@ -513,7 +513,7 @@ async function executeMeasurement(
 
   // Execute measurement
   const startTime = Date.now();
-  const result = await client.executeMeasureCommand('Measure');
+  const result = await client.executeMeasureCommand(SWEEP_MEASURE_COMMAND);
   const proRequired = !result.success && (result.pro_license_required === true || result.status === 401 || result.status === 403);
   const rewSaid = result.message ? ` REW said: "${result.message}"` : '';
   const duration = Date.now() - startTime;
@@ -638,7 +638,7 @@ async function executeMeasurementSequence(
 
     // Execute
     const startTime = Date.now();
-    const result = await client.executeMeasureCommand('Measure');
+    const result = await client.executeMeasureCommand(SWEEP_MEASURE_COMMAND);
     const duration = Date.now() - startTime;
 
     if (!result.success) {

@@ -735,12 +735,12 @@ describe('REWApiClient', () => {
     it('should get measure commands', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/measure/commands', () => {
-          return HttpResponse.json(['Measure', 'SPL', 'Cancel']);
+          return HttpResponse.json(['SPL', 'Filtered SPL', 'Check levels', 'Cancel']);
         })
       );
       const client = new REWApiClient();
       const commands = await client.getMeasureCommands();
-      expect(commands).toEqual(['Measure', 'SPL', 'Cancel']);
+      expect(commands).toEqual(['SPL', 'Filtered SPL', 'Check levels', 'Cancel']);
     });
 
     it('should execute measure command', async () => {
@@ -750,7 +750,7 @@ describe('REWApiClient', () => {
         })
       );
       const client = new REWApiClient();
-      const result = await client.executeMeasureCommand('Measure');
+      const result = await client.executeMeasureCommand('SPL');
       expect(result.success).toBe(true);
       expect(result.status).toBe(200);
     });

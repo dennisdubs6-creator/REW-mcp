@@ -255,3 +255,10 @@ export function validateApiResponse<T>(
   }
   return result.data;
 }
+
+/**
+ * The `/measure/command` that runs a sweep measurement. REW 0.9.9's
+ * `GET /measure/commands` lists SPL, Filtered SPL, the impedance commands,
+ * Check levels and Cancel; it has no command named "Measure".
+ */
+export const SWEEP_MEASURE_COMMAND = 'SPL';

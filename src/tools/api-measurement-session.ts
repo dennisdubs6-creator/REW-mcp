@@ -9,6 +9,7 @@
 import { z } from 'zod';
 import { getActiveApiClient } from './api-connect.js';
 import { REWApiError } from '../api/rew-api-error.js';
+import { SWEEP_MEASURE_COMMAND } from '../api/schemas.js';
 import type { ToolResponse } from '../types/index.js';
 import { tuiEventBus } from '../events/index.js';
 import {
@@ -193,7 +194,7 @@ export async function executeApiMeasurementSession(
         const beforeCount = beforeMeasurements.length;
 
         // Trigger measurement
-        const measureResult = await client.executeMeasureCommand('Measure');
+        const measureResult = await client.executeMeasureCommand(SWEEP_MEASURE_COMMAND);
 
         // REW answers 401 or 403 when the Pro licence is missing
         if (!measureResult.success && (measureResult.pro_license_required || measureResult.status === 401 || measureResult.status === 403)) {

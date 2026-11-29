@@ -60,7 +60,7 @@ describe('executeApiMeasure', () => {
         endFrequency: 20000,
         length: '128k'
       });
-      mockClient.getMeasureCommands.mockResolvedValue(['Measure', 'SPL', 'Cancel']);
+      mockClient.getMeasureCommands.mockResolvedValue(['SPL', 'Filtered SPL', 'Check levels', 'Cancel']);
 
       const result = await executeApiMeasure({
         action: 'status'
@@ -78,7 +78,7 @@ describe('executeApiMeasure', () => {
           sweep_end_hz: 20000,
           sweep_length: '128k'
         },
-        available_commands: ['Measure', 'SPL', 'Cancel']
+        available_commands: ['SPL', 'Filtered SPL', 'Check levels', 'Cancel']
       });
     });
 
@@ -236,7 +236,7 @@ describe('executeApiMeasure', () => {
 
       expect(mockClient.setMeasureLevel).toHaveBeenCalledWith(-12, 'dBFS');
       expect(mockClient.setMeasureNotes).toHaveBeenCalledWith('Pre-config sweep');
-      expect(mockClient.executeMeasureCommand).toHaveBeenCalledWith('Measure');
+      expect(mockClient.executeMeasureCommand).toHaveBeenCalledWith('SPL');
       expect(result.status).toBe('success');
       expect(result.data?.success).toBe(true);
     });

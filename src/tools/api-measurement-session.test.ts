@@ -207,7 +207,7 @@ describe('executeApiMeasurementSession', () => {
       expect(mockClient.setBlockingMode).toHaveBeenCalledWith(true);
     });
 
-    it('should execute Measure command', async () => {
+    it('should execute the sweep command REW lists (SPL)', async () => {
       mockClient.setMeasureNotes.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.listMeasurements.mockResolvedValue([]);
@@ -225,7 +225,7 @@ describe('executeApiMeasurementSession', () => {
         channel: 'left'
       });
 
-      expect(mockClient.executeMeasureCommand).toHaveBeenCalledWith('Measure');
+      expect(mockClient.executeMeasureCommand).toHaveBeenCalledWith('SPL');
     });
 
     it('should update session state on success', async () => {

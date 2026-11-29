@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { getActiveApiClient } from './api-connect.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
-import { type SweepConfig } from '../api/schemas.js';
+import { SWEEP_MEASURE_COMMAND, type SweepConfig } from '../api/schemas.js';
 
 // Input schema for measure commands
 export const ApiMeasureInputSchema = z.object({
@@ -187,7 +187,7 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
         }
 
         // Trigger sweep measurement
-        const result = await client.executeMeasureCommand('Measure');
+        const result = await client.executeMeasureCommand(SWEEP_MEASURE_COMMAND);
 
         if (!result.success) {
           const said = result.message ? ` REW said: "${result.message}"` : '';
