@@ -1181,11 +1181,13 @@ export function bandImpulseResponse(
  * @param ir - Impulse response data
  * @param frequency_hz - Center frequency for analysis
  * @param bandwidth - Filter bandwidth in octaves (default: 1)
+ * @param order - Metrics to take the decay time from, first choice first
  */
 export function estimateDecayAtFrequency(
   ir: ImpulseResponseData,
   frequency_hz: number,
-  bandwidth: number = 1
+  bandwidth: number = 1,
+  order: readonly DecayMethod[] = ['t30', 't20']
 ): DecayEstimate {
   const freqLabel = `${Math.round(frequency_hz)} Hz`;
   const band = bandImpulseResponse(ir, frequency_hz, bandwidth);
@@ -1209,7 +1211,6 @@ export function estimateDecayAtFrequency(
   const raw = gatedMetrics(curve);
   const plausible = (v: number | null): number | null =>
     v !== null && isFinite(v) && v > PLAUSIBLE_DECAY_S[0] && v < PLAUSIBLE_DECAY_S[1] ? v : null;
-  const order: DecayMethod[] = ['t30', 't20'];
   const method = order.find(m => plausible(raw[m]) !== null);
   if (method === undefined) {
     const implausible = order.map(m => raw[m]).find((v): v is number => v !== null && isFinite(v) && v > 0);

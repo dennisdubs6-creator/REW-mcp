@@ -56,6 +56,8 @@ Present the validation result (`improvement_type`), which compares the same feat
 - **Moved**: the feature is still there at about the same depth, at a different frequency up to an octave away (`after_feature.frequency_hz`). It has shifted, not gone. Re-measure to confirm, then go back to step 1 with the new measurement to reassess.
 - **not_measurable**: the measurements have no data at the issue frequency; give the `reason` and re-measure.
 
+For treatment (traps, panels) use action `validate_treatment` with `pre_measurement_id` and `measurement_id` instead: it compares decay per octave band and each early reflection. Suggest a trial first: measure, put a borrowed or temporary absorber in, measure, take it out, measure again (`return_measurement_id`). Report `not_measurable` and `unchanged` as they are; an unchanged band may have changed by less than its bound.
+
 When `after_feature.detected` is false, no feature is detected near the original frequency any more; `post_value_db` is the level the new measurement actually has there.
 
 ### 4. Check Progress

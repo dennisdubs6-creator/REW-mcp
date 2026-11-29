@@ -536,6 +536,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_not_measurable",
               "decay_low_confidence",
               "decay_band_scatter",
+              "reflection_repeatability_assumed",
+              "change_not_attributed",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -982,6 +984,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_not_measurable",
               "decay_low_confidence",
               "decay_band_scatter",
+              "reflection_repeatability_assumed",
+              "change_not_attributed",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -2127,6 +2131,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_not_measurable",
               "decay_low_confidence",
               "decay_band_scatter",
+              "reflection_repeatability_assumed",
+              "change_not_attributed",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -2651,6 +2657,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_not_measurable",
               "decay_low_confidence",
               "decay_band_scatter",
+              "reflection_repeatability_assumed",
+              "change_not_attributed",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -3273,6 +3281,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_not_measurable",
               "decay_low_confidence",
               "decay_band_scatter",
+              "reflection_repeatability_assumed",
+              "change_not_attributed",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -4585,6 +4595,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_not_measurable",
               "decay_low_confidence",
               "decay_band_scatter",
+              "reflection_repeatability_assumed",
+              "change_not_attributed",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -6404,6 +6416,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_not_measurable",
               "decay_low_confidence",
               "decay_band_scatter",
+              "reflection_repeatability_assumed",
+              "change_not_attributed",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -6716,6 +6730,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_not_measurable",
               "decay_low_confidence",
               "decay_band_scatter",
+              "reflection_repeatability_assumed",
+              "change_not_attributed",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -6749,6 +6765,9 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
     "anyOf": [
       {
         "$ref": "#/$defs/GetRecommendationResult"
+      },
+      {
+        "$ref": "#/$defs/ValidateTreatmentResult"
       },
       {
         "type": "object",
@@ -7301,6 +7320,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_not_measurable",
               "decay_low_confidence",
               "decay_band_scatter",
+              "reflection_repeatability_assumed",
+              "change_not_attributed",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -7325,6 +7346,22 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
         "required": [
           "code",
           "detail"
+        ]
+      },
+      "DecayReading": {
+        "type": "object",
+        "properties": {
+          "t60_seconds": {
+            "type": "number"
+          },
+          "std_dev_seconds": {
+            "type": "number",
+            "description": "One standard deviation of that mean, seconds (ISO 3382-2 Annex A per reading)."
+          }
+        },
+        "required": [
+          "t60_seconds",
+          "std_dev_seconds"
         ]
       },
       "DetectedIssue": {
@@ -7932,6 +7969,262 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "reason"
             ]
           }
+        ]
+      },
+      "TreatmentDecayBand": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "center_hz": {
+                "type": "number"
+              },
+              "verdict": {
+                "enum": [
+                  "unchanged",
+                  "shorter",
+                  "longer"
+                ]
+              },
+              "method": {
+                "enum": [
+                  "t30",
+                  "t20"
+                ]
+              },
+              "positions": {
+                "type": "number",
+                "description": "Positions read in every measurement compared."
+              },
+              "before": {
+                "$ref": "#/$defs/DecayReading"
+              },
+              "after": {
+                "$ref": "#/$defs/DecayReading"
+              },
+              "returned": {
+                "$ref": "#/$defs/DecayReading"
+              },
+              "change_seconds": {
+                "type": "number",
+                "description": "After less before, seconds: negative is shorter."
+              },
+              "unchanged_bound_seconds": {
+                "type": "number",
+                "description": "The change, seconds, under which the band is unchanged: twice the combined standard deviation."
+              },
+              "attribution": {
+                "enum": [
+                  "not_tested",
+                  "attributed",
+                  "not_attributed"
+                ]
+              }
+            },
+            "required": [
+              "center_hz",
+              "verdict",
+              "method",
+              "positions",
+              "before",
+              "after",
+              "change_seconds",
+              "unchanged_bound_seconds"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "center_hz": {
+                "type": "number"
+              },
+              "verdict": {
+                "const": "not_measurable"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "center_hz",
+              "verdict",
+              "reason"
+            ]
+          }
+        ]
+      },
+      "TreatmentReflection": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "delay_ms": {
+                "type": "number"
+              },
+              "verdict": {
+                "enum": [
+                  "unchanged",
+                  "weaker",
+                  "stronger"
+                ]
+              },
+              "before_db": {
+                "type": "number",
+                "description": "Levels relative to the direct sound, dB."
+              },
+              "after_db": {
+                "type": "number"
+              },
+              "returned_db": {
+                "type": "number"
+              },
+              "change_db": {
+                "type": "number",
+                "description": "After less before, dB: negative is weaker."
+              },
+              "unchanged_bound_db": {
+                "type": "number"
+              },
+              "attribution": {
+                "enum": [
+                  "not_tested",
+                  "attributed",
+                  "not_attributed"
+                ]
+              }
+            },
+            "required": [
+              "delay_ms",
+              "verdict",
+              "before_db",
+              "after_db",
+              "change_db",
+              "unchanged_bound_db"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "delay_ms": {
+                "type": "number"
+              },
+              "verdict": {
+                "const": "not_measurable"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "delay_ms",
+              "verdict",
+              "reason"
+            ]
+          }
+        ]
+      },
+      "TreatmentSummary": {
+        "type": "object",
+        "properties": {
+          "decay_shorter": {
+            "type": "number"
+          },
+          "decay_unchanged": {
+            "type": "number"
+          },
+          "decay_longer": {
+            "type": "number"
+          },
+          "decay_not_measurable": {
+            "type": "number"
+          },
+          "reflections_weaker": {
+            "type": "number"
+          },
+          "reflections_unchanged": {
+            "type": "number"
+          },
+          "reflections_stronger": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "decay_shorter",
+          "decay_unchanged",
+          "decay_longer",
+          "decay_not_measurable",
+          "reflections_weaker",
+          "reflections_unchanged",
+          "reflections_stronger"
+        ]
+      },
+      "ValidateTreatmentResult": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/$defs/TreatmentSummary"
+          },
+          "positions": {
+            "type": "number",
+            "description": "Microphone positions given."
+          },
+          "next_action": {
+            "type": "string"
+          },
+          "decay": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/TreatmentDecayBand"
+            }
+          },
+          "reflections": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/TreatmentReflection"
+                }
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "const": "not_measurable"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status",
+                  "reason"
+                ]
+              }
+            ],
+            "description": "The early reflections of the before-measurement, each read at the same delay afterwards."
+          },
+          "human_judgment_required": {
+            "const": true
+          },
+          "confidence_limitations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ConfidenceLimitation"
+            }
+          }
+        },
+        "required": [
+          "summary",
+          "counts",
+          "positions",
+          "next_action",
+          "decay",
+          "reflections",
+          "human_judgment_required",
+          "confidence_limitations"
         ]
       },
       "ZoneEvaluation": {

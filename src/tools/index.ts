@@ -341,7 +341,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_optimize_room',
           title: 'Room Optimization Guidance',
-          description: 'Get placement recommendations, validate adjustments, and track optimization progress. Actions: get_recommendation (next issue to fix), validate_adjustment (check if change helped), check_progress (overall status toward +-3dB target). One recommendation at a time for scientific approach.',
+          description: 'Get placement recommendations, validate adjustments, and track optimization progress. Actions: get_recommendation (next issue to fix), validate_adjustment (check if a change to a peak, null or balance helped), validate_treatment (check if decay shortened per octave band or early reflections weakened, by more than the readings scatter; with the change undone and measured again, whether it made the difference), check_progress (overall status toward +-3dB target). One recommendation at a time for scientific approach.',
           inputSchema: zodToJsonSchema(OptimizeRoomInputSchema),
           annotations: annotate('Room Optimization Guidance', READ_ONLY)
         },

@@ -81,6 +81,15 @@ A broadband level offset is separated from frequency-dependent asymmetry. The of
 - Band-range categories compare the band range before and after under the same unchanged rule, with the largest measured standard deviation over the band's third-octave bands; they cannot be *moved*.
 - **Repeatability in the output.** `validate_adjustment` reports `unchanged_bound_db`, `repeatability` (`measured` or `assumed`) and `repeatability_std_dev_db`. With measured repeatability, an *unchanged* result carries the limitation `feature_within_repeatability` (as do *unchanged* `feature_changes` in `check_progress`). Without it, the output carries `repeatability_not_measured`, and every text that compares a change with repeatability says the 1 dB was assumed ("the assumed 1 dB measurement repeatability (not measured)").
 
+### Treatment validation
+
+`TREATMENT_VALIDATION` in `src/analysis/rules.ts`; implemented in `src/optimization/treatment.ts` and used by `rew_optimize_room` `validate_treatment`.
+
+- **Decay**, per octave band from 31.5 Hz to 4 kHz: the T30 (or T20) of both measurements by the same method. The band changed when the difference exceeds twice the combined standard deviation of the two readings (ISO 3382-2 Annex A per reading, √N narrower for N positions). By that rule a band that did not change is given a verdict about 1 time in 20; on synthetic rooms it was 9 of 320. With one position a T60 cut from 0.6 to 0.4 s was seen in every room from 125 Hz up, in 11 of 20 at 63 Hz and 7 of 20 at 31.5 Hz; with three positions in 20 of 20 at 63 Hz and 18 of 20 at 31.5 Hz.
+- **Reflections**: those of the before-measurement down to -20 dB (the six strongest), each read at the same delay (±0.25 ms) afterwards. A change under 2 dB is unchanged; that figure is assumed (`reflection_repeatability_assumed`).
+- **Undoing it.** Given a measurement taken after the change was undone, a difference is `attributed` only when the returned reading is back at the before-reading (within its bound) and the after-reading differs from it in the same direction; otherwise `not_attributed`. Without one, `not_tested` (`change_not_attributed`).
+- A band or delay that cannot be read in every measurement is `not_measurable`, never unchanged. Different speakers are refused.
+
 ### Measured repeatability
 
 `REPEATABILITY` in `src/analysis/rules.ts`; implemented in `src/analysis/repeatability.ts`, computed by `rew_average_measurements` with `measurement_type: "repeats"` and stored on the averaged measurement (`StoredMeasurement.repeatability`).
