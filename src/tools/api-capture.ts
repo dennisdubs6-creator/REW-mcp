@@ -29,6 +29,7 @@ import {
   nextChannel,
   recordMeasurement,
   updateSession,
+  type PendingCapture,
   type SessionChannel,
   type SessionState
 } from '../session/index.js';
@@ -217,11 +218,13 @@ async function wait(client: REWApiClient, session: SessionState, seconds: number
   const pending = session.pending_capture;
   if (!pending) return fail('not_armed', 'This session is not waiting for a measurement', 'Call arm first');
 
+  const rejected = new Set(pending.rejected_uuids ?? []);
+  const look = async (): Promise<CaptureCandidate[]> => (await newMeasurements(client, session)).filter(c => !rejected.has(c.uuid));
   const deadline = Date.now() + seconds * 1000;
-  let candidates = await newMeasurements(client, session);
+  let candidates = await look();
   while (candidates.length === 0 && Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, Math.min(POLL_INTERVAL_MS, Math.max(0, deadline - Date.now()))));
-    candidates = await newMeasurements(client, session);
+    candidates = await look();
   }
 
   if (candidates.length === 0) {
@@ -274,9 +277,7 @@ async function confirm(
   }
 
   if (input.speaker_played === 'unsure' || input.speaker_played === 'both') {
-    const updated = updateSession(session.session_id, {
-      pending_capture: { ...pending, known_uuids: [...pending.known_uuids, candidate.uuid] }
-    });
+    const updated = reject(session, pending, candidate.uuid);
     return resultFor(updated, {
       action: 'confirm',
       state: 'not_recorded',
@@ -308,11 +309,12 @@ async function confirm(
     const twin = similarChannel(session, channel, measurementId);
     if (twin) {
       measurementStore.delete(measurementId);
+      reject(session, pending, candidate.uuid);
       return fail(
         'same_speaker_suspected',
         `"${candidate.name}" is nearly identical to the ${twin.channel} measurement (their difference scatters by only ` +
           `${twin.std_dev_db.toFixed(2)} dB; two speakers in a room differ by more), so the same speaker may have played twice. Nothing was recorded.`,
-        `Ask the user to check that only the ${channel} speaker plays and measure again, or confirm with accept_similar: true if they are certain`,
+        `Ask the user to check that only the ${channel} speaker plays and press Measure again, then call wait; or confirm with accept_similar: true if they are certain`,
         { compared_with: twin.channel, difference_std_dev_db: twin.std_dev_db }
       );
     }
@@ -347,6 +349,13 @@ async function confirm(
     },
     message: `"${candidate.name}" is recorded as ${channel}${asked}. ` +
       (next ? `Call arm for ${next}.` : 'Every channel is measured: call rew_checkup with this session_id.')
+  });
+}
+
+/** Stop offering a new measurement that was not recorded; it can still be confirmed by its UUID. */
+function reject(session: SessionState, pending: PendingCapture, uuid: string): SessionState {
+  return updateSession(session.session_id, {
+    pending_capture: { ...pending, rejected_uuids: [...(pending.rejected_uuids ?? []), uuid] }
   });
 }
 

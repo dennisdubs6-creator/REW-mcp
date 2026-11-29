@@ -25,7 +25,7 @@ import { FEATURE_MATCHING, SEVERITY_ORDER, worstSeverity } from '../analysis/rul
 import { adviseOnFeature } from '../interpretation/feature-advice.js';
 import { interpretLRSymmetry } from '../interpretation/lr-symmetry.js';
 import { interpretSubIntegration } from '../interpretation/sub-integration-interpret.js';
-import { guardrailFields, limitation, lrNotAnalysedLimitation, subNotAnalysedLimitation, type RoomPositionsEvidence } from '../interpretation/guardrails.js';
+import { guardrailFields, limitation, lrNotAnalysedLimitation, subNotAnalysedLimitation, type NullNoiseEvidence, type RoomPositionsEvidence } from '../interpretation/guardrails.js';
 import { getSession, type SessionChannel } from '../session/index.js';
 import type { Fixability } from '../interpretation/types.js';
 import type { ConfidenceLevel, Severity, SpeakerId, StoredMeasurement, ToolResponse } from '../types/index.js';
@@ -123,6 +123,7 @@ export async function executeCheckup(input: CheckupInput): Promise<ToolResponse<
     const causes: CauseAssessment[] = [];
     const features: DetectedIssue[] = [];
     const drafts: Draft[] = [];
+    const nullNoise: NullNoiseEvidence[] = [];
     let positions: RoomPositionsEvidence = 'not_given';
 
     // Peaks and nulls, per speaker, merged where both speakers show the same one
@@ -131,7 +132,9 @@ export async function executeCheckup(input: CheckupInput): Promise<ToolResponse<
       if (placement.status === 'not_used') gaps.push(placement.limitation);
       if (positions !== 'used') positions = positionsEvidence(placement);
       const placed = causePlacement(placement.status === 'used' ? placement.placement : undefined, dimensionsM, measurement.impulse_response);
-      const detected = detectIssues(measurement.frequency_response, RESPONSE_RANGE_HZ, undefined, signalToNoiseOf(measurement));
+      const signalToNoise = signalToNoiseOf(measurement);
+      const detected = detectIssues(measurement.frequency_response, RESPONSE_RANGE_HZ, undefined, signalToNoise);
+      nullNoise.push({ measurementId: measurement.id, signalToNoise, nulls: detected.nulls });
       for (const feature of detected.list.issues) {
         const assessment = assessCauses(
           {
@@ -239,7 +242,8 @@ export async function executeCheckup(input: CheckupInput): Promise<ToolResponse<
           roomPositions: positions,
           causes,
           features,
-          subIntegration: subAnalyses[0],
+          subIntegration: subAnalyses,
+          nullNoise,
           gaps
         })
       }
@@ -271,9 +275,9 @@ async function resolveSpeakers(input: z.output<typeof CheckupInputSchema>): Prom
       return { error: failed('session_error', error instanceof Error ? error.message : 'Session not found', 'Give measurement IDs instead') };
     }
     for (const m of session.measurements) {
-      const id = m.measurement_id ?? m.uuid;
-      const loaded = id !== undefined && (measurementStore.has(id) || (await fetchForSession(m.uuid, m.channel)));
-      if (!loaded) {
+      const stored = m.measurement_id ?? m.uuid;
+      const id = stored !== undefined && measurementStore.has(stored) ? stored : await fetchForSession(m.uuid, m.channel);
+      if (id === undefined) {
         return { error: failed('measurement_not_found', `The session's ${m.channel} measurement is not loaded on this server and could not be fetched from REW`, 'Connect with rew_api_connect, or capture it again') };
       }
       given.push([m.channel, id]);
@@ -303,8 +307,9 @@ async function resolveSpeakers(input: z.output<typeof CheckupInputSchema>): Prom
 
 const SPEAKER_IDS = { left: 'L', right: 'R', sub: 'Sub', mono: 'C' } as const;
 
-async function fetchForSession(uuid: string | undefined, channel: SessionChannel): Promise<boolean> {
-  if (uuid === undefined || !getActiveApiClient()) return false;
+/** Fetch a session's measurement from REW; the store ID, or undefined when it cannot be. */
+async function fetchForSession(uuid: string | undefined, channel: SessionChannel): Promise<string | undefined> {
+  if (uuid === undefined || !getActiveApiClient()) return undefined;
   const fetched = await executeApiGetMeasurement({
     measurement_uuid: uuid,
     include_ir: true,
@@ -312,7 +317,7 @@ async function fetchForSession(uuid: string | undefined, channel: SessionChannel
     store_measurement: true,
     metadata: { speaker_id: SPEAKER_IDS[channel], condition: 'session' }
   });
-  return fetched.status === 'success';
+  return fetched.data?.measurement_id;
 }
 
 /** Add a peak or null, or join it to the same one already found on another speaker. */
@@ -396,7 +401,7 @@ async function addReflections(
   measurement: StoredMeasurement,
   room: z.output<typeof RoomDimensionsInputSchema> | undefined
 ): Promise<ConfidenceLimitation[]> {
-  const impulse = await executeImpulse({ measurement_id: measurement.id, ...(room && { room_dimensions: room }) });
+  const impulse = await executeImpulse({ measurement_id: measurement.id, ...(room && { room_dimensions: room }) }, speakerId);
   if (impulse.status === 'error' || !impulse.data) return [limitation('not_measurable', `Reflections of ${speakerId}: ${impulse.message ?? 'the analysis failed'}`)];
   const strong = impulse.data.early_reflections.filter(r => r.severity === 'severe' || r.severity === 'significant');
   for (const r of strong) {
@@ -443,10 +448,13 @@ function summarise(mains: Speaker[], ranked: Draft[], notAssessed: CheckupResult
 }
 
 function detailCalls(mains: Speaker[], sub: StoredMeasurement | undefined): CheckupResult['details'] {
+  const left = mains.find(s => s.channel === 'left')?.measurement;
+  const right = mains.find(s => s.channel === 'right')?.measurement;
+  const sides = left && right ? { left_measurement_id: left.id, right_measurement_id: right.id } : {};
   return mains.flatMap(({ id: speakerId, measurement: m }) => {
     const id = { measurement_id: m.id };
     return [
-      { for: `peaks, nulls and causes of ${speakerId}`, tool: 'rew_analyze_room', arguments: { ...id, ...(sub && { sub_measurement_id: sub.id }) } },
+      { for: `peaks, nulls and causes of ${speakerId}`, tool: 'rew_analyze_room', arguments: { ...id, ...sides, ...(sub && { sub_measurement_id: sub.id }) } },
       ...(m.impulse_response
         ? [
             { for: `decay of ${speakerId}`, tool: 'rew_analyze_decay', arguments: id },

@@ -23,6 +23,7 @@ export interface SessionMeasurement {
 export interface PendingCapture {
   channel: SessionChannel;    // The channel the user was asked to measure
   known_uuids: string[];      // REW's measurements when the wait was set up; anything else is new
+  rejected_uuids?: string[];  // New measurements that were not recorded: wait no longer offers them
   armed_at: number;           // Unix timestamp (ms)
 }
 

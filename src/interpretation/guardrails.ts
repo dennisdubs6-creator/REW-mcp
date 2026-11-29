@@ -73,16 +73,23 @@ export interface AdviceEvidence {
   /** The reported peaks and nulls (for undetermined Q). */
   features?: Array<{ kind: 'peak' | 'null'; frequency_hz: number; q_factor: QFactor }>;
   /** Sub integration analysis, when a sub measurement was analysed. */
-  subIntegration?: SubIntegrationAnalysis;
+  subIntegration?: SubIntegrationAnalysis | SubIntegrationAnalysis[];
   /**
    * The reported nulls of one measurement and its per-band signal-to-noise,
    * when null depths were checked against the noise (`detectIssues` with
    * `signalToNoiseOf`): noise-limited nulls give `low_snr`, nulls whose band
    * has no figure give `snr_not_measured`.
    */
-  nullNoise?: { measurementId: string; signalToNoise: SignalToNoise; nulls: DetectedNull[] };
+  nullNoise?: NullNoiseEvidence | NullNoiseEvidence[];
   /** Gaps the tool found in its own results (not measured, not measurable, fallbacks). */
   gaps?: ConfidenceLimitation[];
+}
+
+/** One measurement's reported nulls and its per-band signal-to-noise. */
+export interface NullNoiseEvidence {
+  measurementId: string;
+  signalToNoise: SignalToNoise;
+  nulls: DetectedNull[];
 }
 
 /** How speaker and listener positions entered a call (see `AdviceEvidence.roomPositions`). */
@@ -181,8 +188,8 @@ export function guardrailFields(evidence: AdviceEvidence): GuardrailFields {
     ...geometryLimitations(evidence.roomPositions),
     ...causeLimitations(evidence.causes, evidence.roomDimensionsGiven, evidence.roomPositions),
     ...qLimitations(evidence.features),
-    ...subIntegrationLimitations(evidence.subIntegration),
-    ...signalToNoiseLimitations(evidence.nullNoise),
+    ...[evidence.subIntegration ?? []].flat().flatMap(subIntegrationLimitations),
+    ...[evidence.nullNoise ?? []].flat().flatMap(signalToNoiseLimitations),
     ...(evidence.gaps ?? [])
   ];
 
@@ -347,8 +354,7 @@ function qLimitations(
   )];
 }
 
-function subIntegrationLimitations(analysis: SubIntegrationAnalysis | undefined): ConfidenceLimitation[] {
-  if (!analysis) return [];
+function subIntegrationLimitations(analysis: SubIntegrationAnalysis): ConfidenceLimitation[] {
   const timing = analysis.timing_recommendations;
   if (timing.status === 'cannot_assess') {
     return [limitation('no_phase_data', `Sub integration: ${timing.reason}`)];
@@ -363,8 +369,7 @@ function subIntegrationLimitations(analysis: SubIntegrationAnalysis | undefined)
   return unknown;
 }
 
-function signalToNoiseLimitations(evidence: AdviceEvidence['nullNoise']): ConfidenceLimitation[] {
-  if (!evidence) return [];
+function signalToNoiseLimitations(evidence: NullNoiseEvidence): ConfidenceLimitation[] {
   const { measurementId, signalToNoise, nulls } = evidence;
   const out: ConfidenceLimitation[] = [];
   const limited = nulls.filter(n => n.depth_is_lower_bound);

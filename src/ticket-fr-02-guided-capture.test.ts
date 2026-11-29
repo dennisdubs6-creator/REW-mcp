@@ -134,6 +134,12 @@ describe('guided capture', () => {
     const out = await tryCapture(args);
     expect(out.json.error_type).toBe('same_speaker_suspected');
     expect((await rew.callOk('rew_api_measurement_session', { action: 'get_status', session_id: left.session_id })).session.measurements).toHaveLength(1);
+    // The rejected sweep is not offered again: the next wait finds the new one
+    expect((await capture({ action: 'wait', session_id: left.session_id })).state).toBe('waiting');
+    inRew.push({ uuid: C, title: 'other speaker', fr: speaker(3) });
+    const next = await capture({ action: 'wait', session_id: left.session_id });
+    expect(next.candidates).toEqual([{ uuid: C, name: 'other speaker' }]);
+    // The user may still insist on the rejected one
     expect((await capture({ ...args, accept_similar: true })).state).toBe('recorded');
   });
 
@@ -198,6 +204,19 @@ describe('checkup', () => {
     const left = await rew.ingest(buildFrequencyResponse({ features: [peakAt(46, 9, 4)] }));
     const out = await rew.callOk('rew_checkup', { left_measurement_id: left });
     expect(out.not_assessed.map((n: ToolJson) => n.what)).toEqual(['Decay and reflections of L', 'Left against right']);
+  });
+
+  it('carries the noise limitations of every speaker, and uses the positions of a Combined measurement given as one', async () => {
+    const room_dimensions = {
+      length: 5, width: 4, height: 2.5, unit: 'm',
+      positions: { listener: { from_left: 2, from_front: 3, from_floor: 1.2 }, speakers: { L: { from_left: 1.2, from_front: 0.6, from_floor: 1.2 } } }
+    };
+    const id = await rew.ingest(buildFrequencyResponse({ features: [nullAt(88, 12, 6)], speakerId: 'Combined' }));
+    const out = await rew.callOk('rew_checkup', { left_measurement_id: id, room_dimensions });
+    const limits = out.confidence_limitations.map((l: ToolJson) => l.code);
+    expect(limits).toContain('snr_not_measured');
+    expect(limits).toContain('geometry_predicted');
+    expect(out.confidence_limitations.some((l: ToolJson) => /Room positions were given but not used/.test(l.detail))).toBe(false);
   });
 
   it('refuses a measurement given as a speaker it is not labelled as', async () => {

@@ -25,7 +25,8 @@ import type {
   EarlyReflection,
   ClarityMetrics,
   ConfidenceLevel,
-  ReflectionSurfaceCandidate
+  ReflectionSurfaceCandidate,
+  SpeakerId
 } from '../types/index.js';
 import {
   RoomDimensionsInputSchema,
@@ -197,9 +198,10 @@ function sourceFromCandidates(delayMs: number, candidates: ReflectionSurfaceCand
 }
 
 /**
- * Execute impulse analysis tool
+ * Execute impulse analysis tool. `speakerId` is the speaker a caller knows the
+ * measurement is of, when it is labelled Combined.
  */
-export async function executeImpulse(input: ImpulseInput): Promise<ToolResponse<ImpulseResult>> {
+export async function executeImpulse(input: ImpulseInput, speakerId?: SpeakerId): Promise<ToolResponse<ImpulseResult>> {
   try {
     const validated = ImpulseInputSchema.parse(input);
     
@@ -238,7 +240,7 @@ export async function executeImpulse(input: ImpulseInput): Promise<ToolResponse<
     });
 
     // With the measured speaker's position, the six first-order reflections the room predicts
-    const placement = resolvePlacement(validated.room_dimensions, measurement.metadata.speaker_id);
+    const placement = resolvePlacement(validated.room_dimensions, speakerId ?? measurement.metadata.speaker_id);
     const dimensionsM = roomDimensionsInMetres(validated.room_dimensions);
     const predictions = placement.status === 'used' && dimensionsM
       ? firstOrderReflections(placement.placement.source, placement.placement.listener, dimensionsM)
