@@ -435,7 +435,9 @@ export function readAgainstBaseline(
   const level = levelAt(f, spl, frequencyHz);
   const exclusion = exclusionFor(f, frequencyHz, halfWidthOctavesForQ(q));
   if (!(exclusion.below > 0) || !(exclusion.above > 0)) return null;
-  const baseline = flankBaseline(f, spl, frequencyHz, level, exclusion);
+  // As in detection, the flanks leave out the other features' own regions.
+  const neighbours = neighbourMasks(fr).filter(([low, high]) => frequencyHz < low || frequencyHz > high);
+  const baseline = flankBaseline(f, spl, frequencyHz, level, exclusion, neighbours);
   if (!baseline) return null;
   const baselineDb = baseline.at(frequencyHz);
   return { frequency_hz: frequencyHz, level_db: level, baseline_db: baselineDb, deviation_db: level - baselineDb };
@@ -500,18 +502,28 @@ function detectFeatures(
  * not move its baseline.
  */
 function neighbourMasks(fr: FrequencyResponseData): Mask[] {
+  const cached = neighbourMaskCache.get(fr);
+  if (cached) return cached;
   const f = fr.frequencies_hz;
   const features = [
     ...detectFeatures(fr, 'peak', DETECTION_THRESHOLDS.peak_db, 0, Infinity),
     ...detectFeatures(fr, 'null', DETECTION_THRESHOLDS.null_db, 0, Infinity)
   ];
-  return features.map(feature => {
+  const masks = features.map((feature): Mask => {
     const hz = feature.frequency_hz;
     const halfWidth = Math.max(log2(hz / feature.band_hz[0]), log2(feature.band_hz[1] / hz), 0);
     const window = exclusionFor(f, hz, halfWidth);
     return [hz / Math.pow(2, window.below), hz * Math.pow(2, window.above)];
   });
+  neighbourMaskCache.set(fr, masks);
+  return masks;
 }
+
+/**
+ * Neighbour masks per response, so reading several frequencies of one
+ * measurement (validation, progress checks) runs the first-pass detection once.
+ */
+const neighbourMaskCache = new WeakMap<FrequencyResponseData, Mask[]>();
 
 /**
  * Index of the most extreme unsmoothed point (max for peaks, min for nulls)
