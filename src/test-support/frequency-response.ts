@@ -193,30 +193,52 @@ export function buildFrequencyResponse(spec: FrequencyResponseSpec = {}): Freque
     phase_degrees.push(phaseMode === 'none' ? 0 : round(wrapDegrees(model.phaseDeg), PHASE_DECIMALS));
   }
 
-  const metadata = toIngestMetadata(spec);
-  const header = [
-    '* Freq(Hz) SPL(dB) Phase(degrees)',
-    `* Measurement: ${spec.name ?? `Synthetic ${metadata.speaker_id} ${metadata.condition}`}`,
-    '* Dated: 20-Jan-2024 14:30:00',
-    '* Source: Synthetic ground-truth fixture',
-    '* Excitation: 256k Log Swept Sine',
-    `* Response measured over: ${formatRangeHz(startHz)} to ${formatRangeHz(endHz)} Hz`
-  ];
-  if (spec.notes !== undefined) header.push(`* Note: ${spec.notes}`);
-  const rows = frequencies_hz.map(
-    (f, i) =>
-      `${f.toFixed(FREQUENCY_DECIMALS)} ${spl_db[i].toFixed(SPL_DECIMALS)} ${phase_degrees[i].toFixed(PHASE_DECIMALS)}`
-  );
-
   return {
     kind: 'frequency_response',
     spec,
-    metadata,
+    metadata: toIngestMetadata(spec),
     frequencies_hz,
     spl_db,
     phase_degrees,
     levelAt: (frequencyHz: number): number => evaluateModel(spec, frequencyHz, true).levelDb,
     baselineAt: (frequencyHz: number): number => evaluateModel(spec, frequencyHz, false).levelDb,
-    text: [...header, ...rows].join('\n') + '\n'
+    text: frequencyResponseText(spec, startHz, endHz, { frequencies_hz, spl_db, phase_degrees })
   };
+}
+
+/**
+ * Round a frequency-response point to the precision the export writes
+ * (frequency, SPL and phase in that order).
+ */
+export function roundFrequencyResponsePoint(
+  frequencyHz: number,
+  splDb: number,
+  phaseDeg: number
+): [number, number, number] {
+  return [round(frequencyHz, FREQUENCY_DECIMALS), round(splDb, SPL_DECIMALS), round(wrapDegrees(phaseDeg), PHASE_DECIMALS)];
+}
+
+/** REW "Export measurement as text" content for already-rounded columns. */
+export function frequencyResponseText(
+  label: MeasurementLabel,
+  startHz: number,
+  endHz: number,
+  columns: { frequencies_hz: number[]; spl_db: number[]; phase_degrees: number[] }
+): string {
+  const metadata = toIngestMetadata(label);
+  const header = [
+    '* Freq(Hz) SPL(dB) Phase(degrees)',
+    `* Measurement: ${label.name ?? `Synthetic ${metadata.speaker_id} ${metadata.condition}`}`,
+    '* Dated: 20-Jan-2024 14:30:00',
+    '* Source: Synthetic ground-truth fixture',
+    '* Excitation: 256k Log Swept Sine',
+    `* Response measured over: ${formatRangeHz(startHz)} to ${formatRangeHz(endHz)} Hz`
+  ];
+  if (label.notes !== undefined) header.push(`* Note: ${label.notes}`);
+  const { frequencies_hz, spl_db, phase_degrees } = columns;
+  const rows = frequencies_hz.map(
+    (f, i) =>
+      `${f.toFixed(FREQUENCY_DECIMALS)} ${spl_db[i].toFixed(SPL_DECIMALS)} ${phase_degrees[i].toFixed(PHASE_DECIMALS)}`
+  );
+  return [...header, ...rows].join('\n') + '\n';
 }
