@@ -3,7 +3,7 @@
  *
  * Tests for GLM comparison logic including:
  * - Proportional threshold classification (50%+, 75%+ boundaries)
- * - Context-dependent unchanged thresholds (by issue size)
+ * - The shared 1 dB unchanged rule (src/analysis/feature-matching.ts)
  * - Post-only heuristic mode (deep null detection, inference)
  * - Overcorrection detection (bass flatness, null revelation)
  * - Summary generation (cut-only explanation, informational tone)
@@ -165,7 +165,7 @@ describe('compareGLMCalibration - proportional thresholds', () => {
     expect(partialObs?.explanation).toContain('40%');
   });
 
-  it('classifies complete elimination as success', () => {
+  it('classifies complete elimination as success, with the post level read from the measurement', () => {
     // Pre: 10 dB peak, Post: no peak (100% reduction)
     const pre = createMockMeasurement({
       frequency_response: createFrequencyResponseWithPeak(80, 100, 10)
@@ -178,88 +178,50 @@ describe('compareGLMCalibration - proportional thresholds', () => {
 
     expect(result.glm_successes.length).toBeGreaterThan(0);
     const elimination = result.glm_successes.find(s =>
-      s.explanation.includes('completely eliminated')
+      s.explanation.includes('no peak detected there')
     );
     expect(elimination).toBeDefined();
+    expect(Math.abs(elimination!.post_deviation_db!)).toBeLessThan(0.5);
   });
 });
 
 // ============================================================================
-// Context-Dependent Unchanged Threshold Tests
+// Shared unchanged rule (< 1 dB, whatever the size of the peak)
 // ============================================================================
 
-describe('compareGLMCalibration - unchanged thresholds', () => {
-  it('small issue (<6 dB): <1 dB change = unchanged', () => {
-    // Pre: 5 dB peak, Post: 4.5 dB peak (0.5 dB change, 10% reduction)
+describe('compareGLMCalibration - shared unchanged rule', () => {
+  function observationsFor(preDb: number, postDb: number) {
     const pre = createMockMeasurement({
-      frequency_response: createFrequencyResponseWithPeak(80, 100, 5)
+      frequency_response: createFrequencyResponseWithPeak(80, 100, preDb)
     });
     const post = createMockMeasurement({
-      frequency_response: createFrequencyResponseWithPeak(80, 100, 4.5)
+      frequency_response: createFrequencyResponseWithPeak(80, 100, postDb)
     });
+    return compareGLMCalibration(pre, post);
+  }
 
-    const result = compareGLMCalibration(pre, post);
+  it('small peak: 0.5 dB change is unchanged', () => {
+    const result = observationsFor(5, 4.5);
 
-    // Should be classified as unchanged
-    const unchangedObs = result.glm_observations.find(o =>
-      o.observation.includes('unchanged')
-    );
+    const unchangedObs = result.glm_observations.find(o => o.observation.includes('unchanged'));
     expect(unchangedObs).toBeDefined();
-    expect(unchangedObs?.explanation).toContain('1 dB change');
+    expect(unchangedObs?.explanation).toContain('1 dB measurement repeatability');
+    expect(result.glm_successes).toHaveLength(0);
   });
 
-  it('medium issue (6-10 dB): <2 dB change = unchanged', () => {
-    // Pre: 8 dB peak, Post: 7 dB peak (1 dB change, 12.5% reduction)
-    const pre = createMockMeasurement({
-      frequency_response: createFrequencyResponseWithPeak(80, 100, 8)
-    });
-    const post = createMockMeasurement({
-      frequency_response: createFrequencyResponseWithPeak(80, 100, 7)
-    });
+  it('large peak: 0.5 dB change is unchanged too', () => {
+    const result = observationsFor(12, 11.5);
 
-    const result = compareGLMCalibration(pre, post);
-
-    const unchangedObs = result.glm_observations.find(o =>
-      o.observation.includes('unchanged')
-    );
-    expect(unchangedObs).toBeDefined();
-    expect(unchangedObs?.explanation).toContain('2 dB change');
+    expect(result.glm_observations.find(o => o.observation.includes('unchanged'))).toBeDefined();
+    expect(result.glm_successes).toHaveLength(0);
   });
 
-  it('large issue (>10 dB): <3 dB change = unchanged', () => {
-    // Pre: 12 dB peak, Post: 10 dB peak (2 dB change, 16.7% reduction)
-    const pre = createMockMeasurement({
-      frequency_response: createFrequencyResponseWithPeak(80, 100, 12)
-    });
-    const post = createMockMeasurement({
-      frequency_response: createFrequencyResponseWithPeak(80, 100, 10)
-    });
+  it('large peak: a 2 dB reduction is a partial improvement, not unchanged', () => {
+    const result = observationsFor(12, 10);
 
-    const result = compareGLMCalibration(pre, post);
-
-    const unchangedObs = result.glm_observations.find(o =>
-      o.observation.includes('unchanged')
-    );
-    expect(unchangedObs).toBeDefined();
-    expect(unchangedObs?.explanation).toContain('3 dB change');
-  });
-
-  it('boundary test: exactly 6 dB uses 2 dB threshold', () => {
-    // Pre: 6 dB (boundary), Post: 5 dB (1 dB change exactly)
-    const pre = createMockMeasurement({
-      frequency_response: createFrequencyResponseWithPeak(80, 100, 6)
-    });
-    const post = createMockMeasurement({
-      frequency_response: createFrequencyResponseWithPeak(80, 100, 5)
-    });
-
-    const result = compareGLMCalibration(pre, post);
-
-    // At 6 dB, threshold is 2 dB, so 1 dB change = unchanged
-    const unchangedObs = result.glm_observations.find(o =>
-      o.observation.includes('unchanged')
-    );
-    expect(unchangedObs).toBeDefined();
+    expect(result.glm_observations.find(o => o.observation.includes('unchanged'))).toBeUndefined();
+    expect(result.glm_observations.find(o => o.observation.includes('Partial improvement'))).toBeDefined();
+    expect(result.glm_successes).toHaveLength(0);
   });
 });
 
@@ -278,8 +240,9 @@ describe('analyzePostOnly - heuristic mode', () => {
     expect(result.mode).toBe('post_only_heuristic');
     expect(result.confidence).toBe('medium');
     expect(result.glm_persistent.length).toBeGreaterThan(0);
-    expect(result.glm_persistent[0].why_glm_cannot_fix.reason).toBe('cut_only_correction');
-    expect(result.glm_persistent[0].why_glm_cannot_fix.explanation).toContain('cuts only');
+    expect(result.glm_persistent[0].why_glm_cannot_fix.reason).toBe('deep_null_not_boosted');
+    expect(result.glm_persistent[0].why_glm_cannot_fix.explanation).toContain('does not boost deep nulls');
+    expect(result.effectiveness).toMatchObject({ status: 'not_measurable' });
   });
 
   it('returns empty glm_successes (cannot determine without pre)', () => {
@@ -461,6 +424,8 @@ describe('detectOvercorrectionWithComparison', () => {
 // ============================================================================
 
 describe('generateGLMSummary', () => {
+  const NOT_SCORED = { status: 'not_measurable' as const, reason: 'Nothing to score.' };
+
   it('includes GLM cut-only explanation for persistent issues', () => {
     const result: GLMComparisonResult = {
       glm_successes: [],
@@ -469,9 +434,8 @@ describe('generateGLMSummary', () => {
         severity: 'significant',
         measured_depth_db: 15,
         why_glm_cannot_fix: {
-          reason: 'cut_only_correction',
-          explanation: 'GLM applies cuts only, never boosts. Deep nulls cannot be filled.',
-          reference: 'Genelec GLM User Guide'
+          reason: 'deep_null_not_boosted',
+          explanation: 'GLM does not boost deep nulls.'
         },
         recommended_solutions: []
       }],
@@ -480,6 +444,7 @@ describe('generateGLMSummary', () => {
         bass_flatness: { detected: false, range_db: 4, threshold_db: 2 },
         null_revelation: { detected: false, contrast_increase_db: 0 }
       },
+      effectiveness: NOT_SCORED,
       mode: 'full_comparison',
       confidence: 'high'
     };
@@ -499,6 +464,7 @@ describe('generateGLMSummary', () => {
         bass_flatness: { detected: true, range_db: 1.5, threshold_db: 2 },
         null_revelation: { detected: false, contrast_increase_db: 0 }
       },
+      effectiveness: NOT_SCORED,
       mode: 'full_comparison',
       confidence: 'high'
     };
@@ -540,6 +506,7 @@ describe('generateGLMSummary', () => {
         bass_flatness: { detected: false, range_db: 4, threshold_db: 2 },
         null_revelation: { detected: false, contrast_increase_db: 0 }
       },
+      effectiveness: NOT_SCORED,
       mode: 'full_comparison',
       confidence: 'high'
     };
@@ -548,7 +515,8 @@ describe('generateGLMSummary', () => {
 
     expect(summary).toContain('2 peaks');
     expect(summary).toMatch(/72%|73%/); // Average of 70% and 75%
-    expect(summary).toContain('successfully corrected');
+    expect(summary).toContain('reduced by at least half');
+    expect(summary).not.toMatch(/successfully corrected/);
   });
 
   it('generates post-only mode summary with heuristics', () => {
@@ -559,9 +527,8 @@ describe('generateGLMSummary', () => {
         severity: 'significant',
         measured_depth_db: 15,
         why_glm_cannot_fix: {
-          reason: 'cut_only_correction',
-          explanation: 'GLM applies cuts only',
-          reference: ''
+          reason: 'deep_null_not_boosted',
+          explanation: 'GLM does not boost deep nulls.'
         },
         recommended_solutions: []
       }],
@@ -576,6 +543,7 @@ describe('generateGLMSummary', () => {
         bass_flatness: { detected: false, range_db: 5, threshold_db: 2 },
         null_revelation: { detected: false, contrast_increase_db: 0 }
       },
+      effectiveness: NOT_SCORED,
       mode: 'post_only_heuristic',
       confidence: 'medium'
     };
@@ -596,6 +564,7 @@ describe('generateGLMSummary', () => {
         bass_flatness: { detected: false, range_db: 4, threshold_db: 2 },
         null_revelation: { detected: true, contrast_increase_db: 4.5 }
       },
+      effectiveness: NOT_SCORED,
       mode: 'full_comparison',
       confidence: 'high'
     };
@@ -621,6 +590,7 @@ describe('generateGLMSummary', () => {
         bass_flatness: { detected: false, range_db: 4, threshold_db: 2 },
         null_revelation: { detected: false, contrast_increase_db: 0 }
       },
+      effectiveness: NOT_SCORED,
       mode: 'full_comparison',
       confidence: 'high'
     };

@@ -151,7 +151,7 @@ Based on the analysis:
 2. List issues beyond GLM's scope
 3. Provide recommendations for remaining issues
 
-Remember: GLM uses cut-only correction and cannot address deep nulls or decay times.
+Remember: GLM corrects mainly with cuts; it does not boost deep nulls and cannot address decay times.
 ```
 
 ### placement_optimization

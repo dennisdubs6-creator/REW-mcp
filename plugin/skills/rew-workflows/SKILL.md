@@ -30,7 +30,7 @@ The REW MCP server exposes tools across six categories. Each tool follows an act
 
 ### Analysis
 
-- **`rew_analyze_room`** -- Unified analysis combining peaks/nulls, room modes (requires dimensions), sub integration (requires sub measurement), L/R symmetry (requires L+R measurements), and GLM calibration transparency (full with pre+post, heuristic with post-only). Returns top 5 prioritized recommendations scored 60% fixability + 40% severity. Always use this as the primary analysis entry point.
+- **`rew_analyze_room`** -- Unified analysis combining peaks/nulls, room modes (requires dimensions), sub integration (requires sub measurement), L/R symmetry (requires L+R measurements), and GLM calibration transparency for GLM users only (full with `pre_measurement_id`, post-only heuristic with `glm_in_use: true`; omitted otherwise). Returns top 5 prioritized recommendations scored 60% fixability + 40% severity. Always use this as the primary analysis entry point.
 - **`rew_analyze_room_modes`** -- Standalone room mode analysis. Correlates detected peaks with theoretical axial and low-order tangential modes from room dimensions; a match is reported only when it is unlikely to be chance, otherwise the peak's `mode_correlation_assessment` says correlation is not informative.
 - **`rew_analyze_decay`** -- ISO 3382 decay analysis (T20/T30/EDT) from impulse response data. Identifies frequencies with excessive ringing.
 - **`rew_analyze_impulse`** -- Early reflection detection and path estimation from impulse data.

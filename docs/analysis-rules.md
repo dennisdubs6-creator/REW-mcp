@@ -62,7 +62,7 @@ One implementation: the right channel is interpolated (log-frequency) at each le
 
 ### Before/after feature matching
 
-`FEATURE_MATCHING` in `src/analysis/rules.ts`; implemented once in `src/analysis/feature-matching.ts` and used by `rew_optimize_room` (`validate_adjustment`, and `check_progress` given a `pre_measurement_id`).
+`FEATURE_MATCHING` in `src/analysis/rules.ts`; implemented once in `src/analysis/feature-matching.ts` and used by `rew_optimize_room` (`validate_adjustment`, and `check_progress` given a `pre_measurement_id`) and by the GLM pre/post comparison (`rew_interpret_with_glm_context` and `rew_analyze_room` given a pre-GLM measurement, 20–500 Hz).
 
 - **Pairing.** A before-feature is the same feature as the nearest after-feature of the same kind (peak or null) within ±1/3 octave, about what a placement change shifts a feature by. When comparing whole issue lists, pairs are one-to-one, closest first.
 - **No after-feature nearby.** The after-level is read from the after-measurement at the before-frequency, against the baseline detection would draw there for a feature of the before-feature's Q (same flanks and exclusion window, see section 1). It is never assumed to be 0 dB: a peak that drops from 3.1 to 2.9 dB, just under the detection threshold, compares as 3.1 → 2.9 dB.
@@ -73,7 +73,7 @@ One implementation: the right channel is interpolated (log-frequency) at each le
 - **Next step.** Only *improved* says "Ready to address next issue". *Moved* advises re-measuring and reassessing (run `get_recommendation` on the new measurement). *Unchanged* suggests a different adjustment; *worsened*, the opposite direction.
 - Band-range categories (`sub_integration`, `lr_symmetry`, other) compare the band range before and after under the same 1 dB unchanged rule; they cannot be *moved*.
 
-The GLM pre/post comparison still uses the older size-scaled unchanged threshold (1 dB below 6 dB, 2 dB for 6–10 dB, 3 dB from 10 dB) until it moves to this matching.
+In the GLM pre/post comparison an *improved* peak reduced by at least 50% of its pre-GLM height is listed as a correction; a smaller reduction is a partial improvement; *unchanged*, *worsened* and *moved* peaks are never corrections. The GLM effectiveness score is the mean measured reduction (0–100% of pre-GLM height) over the pre-GLM peaks that did not move; with none, it is `not_measurable` with a reason.
 
 ### Speed of sound
 

@@ -4,11 +4,11 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A flat measurement with no GLM declared produces no GLM statements from the room analysis
-- [ ] A 9 dB peak that moved from 60 to 68 Hz is not credited to GLM as a correction
-- [ ] A 0.2 dB threshold crossing is not reported as a 'highly effective' filter
-- [ ] With nothing to score, effectiveness is 'not available'; no fixed score is returned
-- [ ] Statements about GLM boosting agree with the GLM context doc, and any quoted manufacturer text is in the references doc or removed
-- [ ] Full suite and lint pass
+- [x] A flat measurement with no GLM declared produces no GLM statements from the room analysis
+- [x] A 9 dB peak that moved from 60 to 68 Hz is not credited to GLM as a correction
+- [x] A 0.2 dB threshold crossing is not reported as a 'highly effective' filter
+- [x] With nothing to score, effectiveness is 'not available'; no fixed score is returned
+- [x] Statements about GLM boosting agree with the GLM context doc, and any quoted manufacturer text is in the references doc or removed
+- [x] Full suite and lint pass

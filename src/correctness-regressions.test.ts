@@ -660,7 +660,7 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
       expect(summary).toContain('high (16.0 dB)');
     });
 
-    it('supports comparison_id, pre_measurement_id, and analysis_results in executeGLMInterpret', async () => {
+    it('supports comparison_id in executeGLMInterpret and rejects the removed analysis_results input', async () => {
       const freqs = Array.from({ length: 49 }, (_, i) => 20 + i * 10);
       const pre = makeStoredMeasurement('glm_pre', {
         frequencies_hz: freqs,
@@ -692,13 +692,12 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
 
       const fromAnalysis = await executeGLMInterpret({
         analysis_results: {
-          detected_peaks: [{ frequency_hz: 80, deviation_db: 11, glm_addressable: true }],
-          detected_nulls: [{ frequency_hz: 120, depth_db: 14 }]
+          detected_peaks: [{ frequency_hz: 80, deviation_db: 11, glm_addressable: true }]
         },
         glm_version: 'glm4'
-      });
-      expect(fromAnalysis.status).toBe('success');
-      expect(fromAnalysis.data!.issues_beyond_glm_scope.length).toBe(1);
+      } as never);
+      expect(fromAnalysis.status).toBe('error');
+      expect(fromAnalysis.error_type).toBe('validation_error');
     });
 
     it('detects L/R level imbalance in executeCompare lr_symmetry mode and guards empty bands', async () => {

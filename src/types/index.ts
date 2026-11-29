@@ -331,6 +331,20 @@ export interface GLMCorrection {
   explanation: string;
 }
 
+/**
+ * GLM effectiveness, computed from the pre-GLM peaks the shared feature
+ * matching could follow into the post-GLM measurement (moved peaks are not
+ * scored). Reported as `NotMeasurable` when there is nothing to score.
+ */
+export interface GLMEffectiveness {
+  overall: 'excellent' | 'good' | 'adequate' | 'limited' | 'poor';
+  /** Mean measured reduction of the scored peaks, percent of their pre-GLM height (0–100). */
+  score: number;
+  /** Number of pre-GLM peaks the score is computed from. */
+  peaks_scored: number;
+  confidence: ConfidenceLevel;
+}
+
 export interface GLMBeyondScope {
   issue: string;
   severity: string;
@@ -338,6 +352,7 @@ export interface GLMBeyondScope {
   why_glm_cannot_fix: {
     reason: string;
     explanation: string;
+    /** Source for the explanation; only set when it is listed in docs/references.md. */
     reference?: string;
   };
   recommended_solutions: Array<{

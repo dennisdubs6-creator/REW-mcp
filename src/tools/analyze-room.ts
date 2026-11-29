@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { measurementStore } from '../store/measurement.js';
 import type { ToolResponse, RoomDimensions } from '../types/index.js';
 import { tuiEventBus } from '../events/index.js';
-import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
+import type { IssueInput, PrioritizedIssue, Recommendation } from '../interpretation/types.js';
 import { prioritizeIssues } from '../interpretation/prioritization.js';
 import {
   interpretPeaksNulls,
@@ -40,8 +40,9 @@ import type { IssueList } from '../types/issues.js';
 
 // Input schema
 export const AnalyzeRoomInputSchema = z.object({
-  measurement_id: z.string().describe('Primary (post-GLM) measurement for analysis'),
-  pre_measurement_id: z.string().optional().describe('Pre-GLM measurement for calibration comparison - if omitted, post-only heuristics are used'),
+  measurement_id: z.string().describe('Primary measurement for analysis (the post-GLM one when GLM is in use)'),
+  glm_in_use: z.boolean().optional().describe('True when the system is calibrated with Genelec GLM. GLM interpretation runs only when this is true or pre_measurement_id is given; without a pre-GLM measurement it uses post-only heuristics'),
+  pre_measurement_id: z.string().optional().describe('Pre-GLM measurement: runs the GLM pre/post calibration comparison (implies GLM is in use)'),
   left_measurement_id: z.string().optional().describe('Left channel measurement for L/R symmetry'),
   right_measurement_id: z.string().optional().describe('Right channel measurement for L/R symmetry'),
   sub_measurement_id: z.string().optional().describe('Subwoofer measurement for integration analysis'),
@@ -61,8 +62,14 @@ export interface AnalyzeRoomResult {
   detected_issues: IssueList;
   top_recommendations: Array<{
     priority: number;
+    /** What was found ("SBIR null at 84 Hz (14.4 dB)"). */
+    finding: string;
+    /** What to do about it. */
     action: string;
+    /** The originating analysis's own expected impact (a category template only when it gave none). */
     expected_impact: string;
+    /** The finding's own severity, not its section's. */
+    severity: Severity;
     fixability: 'placement' | 'settings' | 'treatment' | 'unfixable';
     category: string;
     priority_score: number;
@@ -133,14 +140,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     };
 
     // Collect issues from peaks/nulls recommendations
-    peaksNullsInterpretation.recommendations.forEach(rec => {
-      allIssues.push({
-        issue: rec.action,
-        severity: peaksNullsInterpretation.severity,
-        fixability: rec.fixability,
-        category: rec.category
-      });
-    });
+    allIssues.push(...peaksNullsInterpretation.recommendations.map(fromInterpretation));
 
     // 2. Room Modes Analysis (if dimensions provided)
     if (validated.room_dimensions) {
@@ -157,14 +157,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       };
 
       // Collect issues from room modes recommendations
-      roomModesInterpretation.recommendations.forEach(rec => {
-        allIssues.push({
-          issue: rec.action,
-          severity: roomModesInterpretation.severity,
-          fixability: rec.fixability,
-          category: rec.category
-        });
-      });
+      allIssues.push(...roomModesInterpretation.recommendations.map(fromInterpretation));
     }
 
     // 3. Sub Integration Analysis (if sub measurement provided)
@@ -194,17 +187,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       };
 
       // Collect issues from sub integration recommendations (none when phase cannot be assessed)
-      const subSeverity = subIntegrationInterpretation.severity;
-      if (subSeverity !== 'cannot_assess') {
-        subIntegrationInterpretation.recommendations.forEach(rec => {
-          allIssues.push({
-            issue: rec.action,
-            severity: subSeverity,
-            fixability: rec.fixability,
-            category: rec.category
-          });
-        });
-      }
+      allIssues.push(...subIntegrationInterpretation.recommendations.map(fromInterpretation));
     }
 
     // 4. L/R Symmetry Analysis (if both L and R measurements provided)
@@ -241,17 +224,11 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       };
 
       // Collect issues from L/R symmetry recommendations
-      lrSymmetryInterpretation.recommendations.forEach(rec => {
-        allIssues.push({
-          issue: rec.action,
-          severity: lrSymmetryInterpretation.severity,
-          fixability: rec.fixability,
-          category: rec.category
-        });
-      });
+      allIssues.push(...lrSymmetryInterpretation.recommendations.map(fromInterpretation));
     }
 
-    // 5. GLM Comparison Analysis (always run - full or heuristic mode)
+    // 5. GLM Comparison Analysis - only for a GLM user: full comparison given a
+    //    pre-GLM measurement, post-only heuristics when GLM is declared in use
     if (validated.pre_measurement_id) {
       // Full comparison mode
       const preMeasurement = measurementStore.get(validated.pre_measurement_id);
@@ -281,7 +258,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
         });
       });
 
-    } else {
+    } else if (validated.glm_in_use === true) {
       // Post-only heuristic mode
       const glmHeuristic = analyzePostOnly(primaryMeasurement);
 
@@ -308,8 +285,10 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     // Take top 5 recommendations
     const topRecommendations = prioritized.slice(0, 5).map((issue, idx) => ({
       priority: idx + 1,
-      action: issue.issue,
+      finding: issue.recommendation.finding,
+      action: issue.recommendation.action,
       expected_impact: issue.recommendation.expected_impact,
+      severity: issue.recommendation.severity,
       fixability: issue.fixability,
       category: issue.category,
       priority_score: issue.priority_score
@@ -356,6 +335,20 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       message: error instanceof Error ? error.message : 'Unknown error'
     };
   }
+}
+
+/**
+ * An interpreter's recommendation as a finding to prioritize, keeping its own
+ * severity, action and expected impact.
+ */
+function fromInterpretation(rec: Recommendation): IssueInput {
+  return {
+    issue: rec.finding,
+    severity: rec.severity,
+    fixability: rec.fixability,
+    category: rec.category,
+    recommendation: { action: rec.action, expected_impact: rec.expected_impact }
+  };
 }
 
 /**
@@ -428,7 +421,7 @@ function generateOverallSummary(
   if (sections.glm_comparison) {
     const glmData = sections.glm_comparison.data;
     if (glmData.mode === 'full_comparison' && glmData.glm_successes.length > 0) {
-      summary += `GLM successfully corrected ${glmData.glm_successes.length} issue(s). `;
+      summary += `${glmData.glm_successes.length} peak(s) reduced by at least half after GLM. `;
     }
     if (glmData.glm_persistent.length > 0) {
       summary += `${glmData.glm_persistent.length} issue(s) remain beyond GLM scope - positioning recommended. `;

@@ -6,7 +6,7 @@ Genelec GLM (Genelec Loudspeaker Manager) is a room calibration system for Genel
 
 GLM addresses four domains:
 
-- **Magnitude (frequency response)** -- Applies parametric cut filters to reduce peaks caused by room modes, boundary reinforcement, and speaker-room interaction. GLM uses cut-only correction; it never boosts. This is a deliberate design choice: boosting at null frequencies wastes headroom and increases distortion without producing useful output at the listening position.
+- **Magnitude (frequency response)** -- Applies parametric cut filters to reduce peaks caused by room modes, boundary reinforcement, and speaker-room interaction. GLM corrects mainly with cuts; boosts are rare and small (a slight boost for a mild dip at most), and deep nulls are never filled. This is a deliberate design choice: boosting at null frequencies wastes headroom and increases distortion without producing useful output at the listening position.
 - **Phase alignment** -- Aligns phase between speakers in a multi-speaker system, particularly at subwoofer crossover frequencies. Ensures coherent summation at the crossover point.
 - **Delay compensation** -- Compensates for differences in speaker-to-listener distance. Aligns the arrival time of all speakers so the acoustic image is centered at the listening position.
 - **Level matching** -- Normalizes output levels across all speakers in the system. Accounts for distance differences and individual speaker sensitivity variations.
@@ -17,7 +17,7 @@ GLM addresses four domains:
 
 Understand these fundamental limitations before interpreting GLM results. The `rew_interpret_with_glm_context` and `rew_analyze_room` tools classify issues into "GLM addressable" and "beyond GLM scope" categories based on these physics:
 
-**Room modes below the Schroeder frequency** -- GLM can reduce the peaks of room modes (cut the resonance), but the underlying standing wave pattern remains. The null points of room modes are completely beyond GLM's reach. At frequencies where the room naturally cancels the sound, no amount of electronic correction can produce output. GLM's cut-only approach means it can tame the peaks but the modal pattern (peaks AND nulls) persists.
+**Room modes below the Schroeder frequency** -- GLM can reduce the peaks of room modes (cut the resonance), but the underlying standing wave pattern remains. The null points of room modes are completely beyond GLM's reach. At frequencies where the room naturally cancels the sound, no amount of electronic correction can produce output. GLM's cut-first approach means it can tame the peaks but the modal pattern (peaks AND nulls) persists.
 
 **SBIR nulls** -- Quarter-wavelength cancellation from boundary reflections creates nulls that are acoustic in nature. The direct sound and reflected sound destructively interfere at the listening position. GLM cannot boost to fill these nulls, and even if it could, the cancellation would simply consume the additional output. The `rew_analyze_room` tool flags deep nulls (>10 dB) as "beyond GLM scope" for this reason.
 
@@ -54,7 +54,7 @@ After AutoCal, manual adjustments may be necessary:
 After GLM calibration, verify the result with REW:
 
 1. Run `rew_api_measure` to capture a fresh measurement at the listening position.
-2. Use `rew_ingest_measurement` followed by `rew_analyze_room` to get a full analysis of the post-GLM state.
+2. Use `rew_ingest_measurement` followed by `rew_analyze_room` with `glm_in_use: true` to get a full analysis of the post-GLM state (without that flag or a pre-GLM measurement the analysis makes no GLM statements).
 3. If pre-GLM measurements exist, use `rew_analyze_room` with both `measurement_id` (post) and `pre_measurement_id` (pre) for full comparison analysis. The tool classifies each issue as "GLM success," "partial improvement," or "beyond GLM scope."
 4. Use `rew_compare_to_target` with `rew_room_curve` target type to evaluate how well the calibrated system matches the expected in-room response.
 
@@ -64,9 +64,14 @@ After GLM calibration, verify the result with REW:
 
 The `rew_analyze_room` tool's GLM comparison section classifies corrections:
 
-- **Success (50%+ reduction)** -- The peak was reduced by at least half. GLM's parametric cut filter is working as designed. The frequency is now within or closer to the target window. Typical for moderate peaks (3--8 dB) at frequencies where the room mode is not too narrow.
-- **Partial improvement** -- Some reduction occurred but less than 50%. This may indicate the peak is wider than GLM's filter can fully address, or the peak is at the edge of GLM's correction range.
-- **Unchanged** -- Less than the context-dependent threshold of change (1--3 dB depending on issue size). The issue may be outside GLM's target frequency range, or the correction filter may have been allocated elsewhere.
+Pre- and post-GLM peaks are paired by the same feature matching as `rew_optimize_room` validation (within 1/3 octave; the post level is read at the pre-GLM frequency when no peak is detected there, never assumed to be 0 dB):
+
+- **Success (50%+ reduction)** -- The peak was reduced by at least half. Consistent with GLM's parametric cut filter working as designed. Typical for moderate peaks (3--8 dB) at frequencies where the room mode is not too narrow.
+- **Partial improvement** -- A reduction of at least 1 dB but less than 50%. This may indicate the peak is wider than GLM's filter can fully address, or the peak is at the edge of GLM's correction range.
+- **Unchanged** -- Changed by less than 1 dB (measurement repeatability), whatever its size. The issue may be outside GLM's target frequency range, or the correction filter may have been allocated elsewhere.
+- **Moved** -- A peak of similar height now sits at a different frequency. It is not credited to GLM and not scored; the setup or microphone position may have changed, so re-measure and reassess.
+
+The effectiveness score is the mean measured reduction (percent of pre-GLM height) of the peaks that did not move. With no pre-GLM peak to score, or without a pre-GLM measurement, it is reported as `not_measurable` with a reason.
 
 ### What "Physics Limitation" Means
 

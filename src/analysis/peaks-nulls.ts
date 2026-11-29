@@ -416,13 +416,13 @@ function isNarrowerThan(q: QFactor, limit: number): boolean {
 
 /**
  * Determine if GLM can address this issue
- * GLM uses cut-only correction, so it can reduce peaks but not fill nulls
+ * GLM corrects mainly with cuts (docs/glm-context.md): it can reduce peaks but does not fill deep nulls
  */
 function isGLMAddressable(deviation: number, frequency: number): boolean {
   // GLM focuses on low frequencies (typically < 500 Hz)
   if (frequency > FREQUENCY_RANGES.glm[1]) return false;
   
-  // GLM can cut peaks but not boost nulls
+  // GLM cuts peaks; it does not boost deep nulls
   if (deviation > 0) {
     // Peak - GLM can address with cut filter
     return deviation >= SEVERITY_BANDS_DB.minor; // Only worth addressing from 'minor' up

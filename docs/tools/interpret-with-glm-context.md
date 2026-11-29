@@ -17,15 +17,15 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
     "properties": {
       "comparison_id": {
         "type": "string",
-        "description": "ID from a previous rew_compare_measurements call (for pre/post GLM analysis)"
+        "description": "ID from rew_compare_measurements: its reference is the pre-GLM measurement, its comparison the post-GLM one"
       },
       "measurement_id": {
         "type": "string",
-        "description": "ID of a single measurement to interpret (alternative to comparison_id)"
+        "description": "Post-GLM measurement to interpret (alternative to comparison_id)"
       },
-      "analysis_results": {
-        "type": "object",
-        "description": "Optional: Direct analysis results to interpret (from room_modes, decay, or impulse analysis)"
+      "pre_measurement_id": {
+        "type": "string",
+        "description": "Pre-GLM measurement; with measurement_id, runs the pre/post comparison"
       },
       "glm_version": {
         "type": "string",
@@ -34,10 +34,10 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
         "description": "GLM software version if known"
       }
     },
-    "oneOf": [
+    "additionalProperties": false,
+    "anyOf": [
       { "required": ["comparison_id"] },
-      { "required": ["measurement_id"] },
-      { "required": ["analysis_results"] }
+      { "required": ["measurement_id"] }
     ]
   },
   "outputSchema": {
@@ -45,17 +45,32 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
     "properties": {
       "interpretation_type": {
         "type": "string",
-        "enum": ["pre_post_glm_comparison", "single_measurement", "analysis_interpretation"]
+        "enum": ["pre_post_glm_comparison", "single_measurement"]
       },
       "glm_version": { "type": "string", "enum": ["glm3", "glm4", "unknown"] },
       "analysis_confidence": { "type": "string", "enum": ["high", "medium", "low", "uncertain"] },
       "glm_effectiveness_assessment": {
-        "type": "object",
-        "properties": {
-          "overall": { "type": "string", "enum": ["excellent", "good", "adequate", "limited", "poor"] },
-          "score": { "type": "number", "minimum": 0, "maximum": 1 },
-          "confidence": { "type": "string", "enum": ["high", "medium", "low"] }
-        }
+        "description": "Computed from the matched pre/post peaks, or not measurable (post-only mode, or no pre-GLM peak to score)",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "overall": { "type": "string", "enum": ["excellent", "good", "adequate", "limited", "poor"] },
+              "score": { "type": "number", "minimum": 0, "maximum": 100, "description": "Mean measured reduction of the scored peaks, % of pre-GLM height" },
+              "peaks_scored": { "type": "integer", "description": "Pre-GLM peaks the score is computed from (moved peaks are not scored)" },
+              "confidence": { "type": "string", "enum": ["high", "medium", "low"] }
+            },
+            "required": ["overall", "score", "peaks_scored", "confidence"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": { "const": "not_measurable" },
+              "reason": { "type": "string" }
+            },
+            "required": ["status", "reason"]
+          }
+        ]
       },
       "corrections_successfully_applied": {
         "type": "array",
@@ -87,7 +102,7 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
               "properties": {
                 "reason": { "type": "string" },
                 "explanation": { "type": "string" },
-                "reference": { "type": "string" }
+                "reference": { "type": "string", "description": "Only set when the source is listed in docs/references.md" }
               },
               "required": ["reason", "explanation"]
             },
@@ -209,8 +224,9 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
   
   "glm_effectiveness_assessment": {
     "overall": "good",
-    "score": 0.78,
-    "confidence": "high"
+    "score": 78,
+    "peaks_scored": 2,
+    "confidence": "medium"
   },
   
   "corrections_successfully_applied": [
@@ -220,7 +236,7 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
       "pre_deviation_db": 8.5,
       "post_severity": "minor",
       "post_deviation_db": 2.1,
-      "glm_action": "Applied cut filter",
+      "glm_action": "Reduced, consistent with a GLM cut filter",
       "effectiveness": "highly_effective",
       "explanation": "GLM effectively reduced this modal peak by 6.4 dB. This is within GLM's primary operating range and demonstrates typical good correction."
     },
@@ -230,7 +246,7 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
       "pre_deviation_db": 5.8,
       "post_severity": "minor",
       "post_deviation_db": 1.9,
-      "glm_action": "Applied broadband cut",
+      "glm_action": "Reduced, consistent with a GLM cut filter",
       "effectiveness": "effective",
       "explanation": "Broad modal region successfully smoothed. This type of correction is GLM's strength."
     }
@@ -242,9 +258,8 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
       "severity": "significant",
       "measured_depth_db": -12.4,
       "why_glm_cannot_fix": {
-        "reason": "Cancellation null",
-        "explanation": "GLM does not boost deep nulls. Boosting would require excessive gain, causing distortion, increased power consumption, and potential thermal issues. The null is caused by acoustic cancellation that EQ cannot resolve.",
-        "reference": "This is documented GLM behavior - see Genelec GLM design philosophy."
+        "reason": "deep_null_not_boosted",
+        "explanation": "GLM corrects mainly with cuts and does not boost deep nulls: filling one would need excessive boost. Move the speaker or listening position, or treat the room."
       },
       "physical_cause_assessment": {
         "likely_cause": "Speaker-boundary interference (SBIR)",
@@ -289,8 +304,8 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
       "is_expected": true
     },
     {
-      "observation": "Null at 80 Hz unchanged",
-      "explanation": "GLM's cut-only approach means nulls remain. This is by design, not a limitation - boosting nulls creates more problems than it solves.",
+      "observation": "Deep null at 80 Hz unchanged",
+      "explanation": "GLM does not boost deep nulls, so they remain. This is by design, not a limitation - boosting deep nulls creates more problems than it solves.",
       "is_expected": true
     }
   ],
@@ -326,6 +341,17 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
   }
 }
 ```
+
+## How the pre/post comparison is scored
+
+Pre- and post-GLM peaks and nulls (20–500 Hz) are paired by the shared feature matching used by `rew_optimize_room` validation (`docs/analysis-rules.md`, "Before/after feature matching"): same kind within 1/3 octave; when no post-GLM feature is detected nearby, the post level is read from the measurement at the pre-GLM frequency, never assumed to be 0 dB.
+
+- **Corrections** (`corrections_successfully_applied`): *improved* peaks reduced by at least 50% of their pre-GLM height. `effectiveness` grades the reduction: ≥ 75% highly effective, ≥ 50% effective.
+- **Behaviour notes**: partial improvements (≥ 1 dB but < 50%), *unchanged* peaks (< 1 dB change, whatever their size), *worsened* peaks, and *moved* peaks (similar height at a different frequency — not credited to GLM; re-measure and reassess).
+- **Effectiveness score**: the mean measured reduction, 0–100% of pre-GLM height, over the pre-GLM peaks that did not move. With no peak to score (none detected, or all moved), or in post-only mode, `glm_effectiveness_assessment` is `{ "status": "not_measurable", "reason": "..." }`. No fixed score is ever substituted.
+- **Beyond GLM scope**: deep (≥ 10 dB) nulls in the post-GLM measurement.
+
+Post-only mode (`measurement_id` alone) lists no corrections and reports `analysis_confidence: "medium"`.
 
 ## GLM Behavior Rules
 

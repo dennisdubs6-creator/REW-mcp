@@ -3,16 +3,22 @@
  *
  * Compares pre-GLM and post-GLM measurements to classify corrections.
  * Provides both full comparison mode and post-only heuristic mode.
+ *
+ * Callers run this only for a GLM user: one who says GLM is in use, or who
+ * supplies a pre/post pair. Statements about GLM follow docs/glm-context.md:
+ * GLM corrects mainly with cuts (boosts are rare and small) and does not
+ * boost deep nulls.
  */
 
 import { detectIssues } from '../analysis/peaks-nulls.js';
 import { bandRangeDb } from '../analysis/band-stats.js';
+import { compareFeatures } from '../analysis/feature-matching.js';
 import {
+  FEATURE_MATCHING,
   FREQUENCY_RANGES,
   SEVERITY_BANDS_DB,
   SUB_BASS_FLATNESS_DB,
-  classifySeverity,
-  getUnchangedThreshold
+  classifySeverity
 } from '../analysis/rules.js';
 import { classifySBIR } from './peaks-nulls-interpret.js';
 import type {
@@ -20,166 +26,129 @@ import type {
   ConfidenceLevel,
   GLMCorrection,
   GLMBeyondScope,
-  DetectedPeak,
+  GLMEffectiveness,
   DetectedNull
 } from '../types/index.js';
+import type { NotMeasurable } from '../types/availability.js';
+import type { FeatureChange, FeatureComparison, FeatureNotCompared } from '../types/feature-matching.js';
 
 // ============================================================================
 // Types
 // ============================================================================
 
+export interface GLMObservation {
+  observation: string;
+  explanation: string;
+  is_expected: boolean;
+}
+
 export interface GLMComparisonResult {
   glm_successes: GLMCorrection[];
   glm_persistent: GLMBeyondScope[];
-  glm_observations: Array<{
-    observation: string;
-    explanation: string;
-    is_expected: boolean;
-  }>;
+  glm_observations: GLMObservation[];
   overcorrection_indicators: {
     bass_flatness: { detected: boolean; range_db: number; threshold_db: number };
     null_revelation: { detected: boolean; contrast_increase_db: number };
   };
+  /**
+   * Effectiveness computed from the matched pre/post peaks; not measurable in
+   * post-only mode or when no pre-GLM peak could be scored.
+   */
+  effectiveness: GLMEffectiveness | NotMeasurable;
   /** Band range (max − min SPL) of the post measurement, 20-200 Hz. */
   bass_range_20_200hz_db?: number;
   mode: 'full_comparison' | 'post_only_heuristic';
   confidence: ConfidenceLevel;
 }
 
-interface IssueComparison {
-  frequency_hz: number;
-  pre_deviation_db: number;
-  post_deviation_db: number;
-  improvement_db: number;
-  improvement_percent: number;
-}
+/** Why GLM leaves a deep null: docs/glm-context.md, "What GLM Cannot Fix". */
+const DEEP_NULL_EXPLANATION =
+  'GLM corrects mainly with cuts and does not boost deep nulls: filling one would need excessive boost. ' +
+  'Move the speaker or listening position, or treat the room.';
+
+/** A peak reduced by at least this share of its pre-GLM height is listed as a correction. */
+const CORRECTION_MIN_REDUCTION_PERCENT = 50;
 
 // ============================================================================
 // Full Comparison Mode
 // ============================================================================
 
 /**
- * Compare pre-GLM and post-GLM measurements to classify corrections.
+ * Compare pre-GLM and post-GLM measurements (20–500 Hz) through the shared
+ * feature matching (`src/analysis/feature-matching.ts`).
  *
- * Classification rules:
- * - Success: 50%+ reduction in deviation (proportional threshold)
- * - Unchanged: <1/2/3 dB change based on issue size (context-dependent)
- * - Partial: Between unchanged and success
+ * Each pre-GLM peak is improved, unchanged, worsened or moved:
+ * - improved by at least 50% of its height → a correction (graded by the reduction);
+ * - improved by less → a partial improvement (observation);
+ * - unchanged (< 1 dB) or worsened → an observation, never a correction;
+ * - moved → an observation advising to re-measure; not a correction and not scored.
+ *
+ * Effectiveness is the mean measured reduction of the scored (not moved) peaks.
  */
 export function compareGLMCalibration(
   preMeasurement: StoredMeasurement,
   postMeasurement: StoredMeasurement
 ): GLMComparisonResult {
-  // Detect peaks and nulls in both measurements
-  const { peaks: prePeaks, nulls: preNulls } = detectIssues(preMeasurement.frequency_response, FREQUENCY_RANGES.glm);
-  const { peaks: postPeaks, nulls: postNulls } = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm);
+  const comparison = compareFeatures(
+    preMeasurement.frequency_response,
+    postMeasurement.frequency_response,
+    FREQUENCY_RANGES.glm
+  );
+  const postNulls = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm).nulls;
 
   const glm_successes: GLMCorrection[] = [];
-  const glm_persistent: GLMBeyondScope[] = [];
-  const glm_observations: Array<{ observation: string; explanation: string; is_expected: boolean }> = [];
+  const glm_observations: GLMObservation[] = [];
 
-  // Compare peaks (GLM can address these with cuts)
-  const matchedPeaks = matchIssuesByFrequency(prePeaks, postPeaks);
-
-  for (const match of matchedPeaks) {
-    if (!match.post) {
-      // Peak was completely eliminated
-      glm_successes.push(createGLMSuccess(
-        match.pre,
-        match.pre.deviation_db,
-        0,
-        'Peak completely eliminated'
-      ));
-      continue;
-    }
-
-    const comparison: IssueComparison = {
-      frequency_hz: match.pre.frequency_hz,
-      pre_deviation_db: match.pre.deviation_db,
-      post_deviation_db: match.post.deviation_db,
-      improvement_db: match.pre.deviation_db - match.post.deviation_db,
-      improvement_percent: ((match.pre.deviation_db - match.post.deviation_db) / match.pre.deviation_db) * 100
-    };
-
-    const classification = classifyCorrection(comparison);
-
-    if (classification === 'success') {
-      glm_successes.push(createGLMSuccess(
-        match.pre,
-        match.pre.deviation_db,
-        match.post.deviation_db,
-        `Peak reduced from ${match.pre.deviation_db.toFixed(1)} dB to ${match.post.deviation_db.toFixed(1)} dB (${comparison.improvement_percent.toFixed(0)}% improvement)`
-      ));
-    } else if (classification === 'partial') {
-      glm_observations.push({
-        observation: `Partial improvement at ${match.pre.frequency_hz.toFixed(0)} Hz`,
-        explanation: `Peak reduced by ${comparison.improvement_db.toFixed(1)} dB (${comparison.improvement_percent.toFixed(0)}%), but remains elevated`,
-        is_expected: false
-      });
-    }
-    // Unchanged peaks are noted in observations
-    else {
-      glm_observations.push({
-        observation: `Peak at ${match.pre.frequency_hz.toFixed(0)} Hz unchanged`,
-        explanation: `Less than ${getUnchangedThreshold(match.pre.deviation_db)} dB change - peak may be outside GLM target range`,
-        is_expected: true
-      });
+  const peakChanges = comparison.changes.filter(c => c.kind === 'peak');
+  for (const change of peakChanges) {
+    const percent = reductionPercent(change);
+    if (change.outcome === 'improved' && percent >= CORRECTION_MIN_REDUCTION_PERCENT) {
+      glm_successes.push(createGLMSuccess(change, percent));
+    } else {
+      glm_observations.push(observePeakChange(change, percent));
     }
   }
 
-  // Compare nulls (GLM cannot address these - cut only)
-  const matchedNulls = matchIssuesByFrequency(preNulls, postNulls);
-
-  for (const match of matchedNulls) {
-    const depth = match.post?.depth_db ?? match.pre.depth_db;
-
-    // Deep nulls should remain (expected)
-    if (depth >= SEVERITY_BANDS_DB.significant) {
-      glm_persistent.push(createGLMBeyondScope(match.post ?? match.pre));
-      glm_observations.push({
-        observation: `Deep null at ${match.pre.frequency_hz.toFixed(0)} Hz unchanged`,
-        explanation: 'GLM applies cuts only, never boosts. Deep nulls cannot be filled.',
-        is_expected: true
-      });
-    }
+  for (const change of comparison.changes) {
+    if (change.kind !== 'null' || change.before.magnitude_db < SEVERITY_BANDS_DB.significant) continue;
+    glm_observations.push(observeDeepNullChange(change));
   }
 
-  // Check for new nulls in post measurement (beyond-scope issues)
-  const newNulls = postNulls.filter(postNull =>
-    !preNulls.some(preNull => Math.abs(preNull.frequency_hz - postNull.frequency_hz) < 5)
-  );
-
-  for (const newNull of newNulls) {
-    if (newNull.depth_db >= SEVERITY_BANDS_DB.significant) {
-      glm_persistent.push(createGLMBeyondScope(newNull));
-    }
+  for (const notCompared of comparison.not_compared) {
+    glm_observations.push(observeNotCompared(notCompared));
   }
 
-  // Detect overcorrection
-  const overcorrection_indicators = detectOvercorrectionWithComparison(preMeasurement, postMeasurement);
-
-  // Generate observations about overall trends
-  if (glm_successes.length > 0) {
-    const avgImprovement = glm_successes.reduce((sum, s) => {
-      const preDb = s.pre_deviation_db ?? 0;
-      const postDb = s.post_deviation_db ?? 0;
-      return sum + (preDb > 0 ? ((preDb - postDb) / preDb) * 100 : 0);
-    }, 0) / glm_successes.length;
-
+  for (const appeared of comparison.appeared) {
+    if (appeared.kind !== 'peak' || appeared.severity !== 'significant') continue;
     glm_observations.push({
-      observation: `GLM successfully corrected ${glm_successes.length} peaks`,
-      explanation: `Average improvement: ${avgImprovement.toFixed(0)}% - GLM cut filters working as designed`,
+      observation: `Peak at ${hz(appeared.frequency_hz)} not present before GLM`,
+      explanation: `A ${db(appeared.magnitude_db)} peak appears only in the post-GLM measurement. New issues after GLM are rare; check that both measurements used the same microphone position and setup.`,
+      is_expected: false
+    });
+  }
+
+  // Deep nulls remaining in the post-GLM measurement are beyond GLM scope.
+  const glm_persistent = postNulls
+    .filter(n => n.depth_db >= SEVERITY_BANDS_DB.significant)
+    .map(createGLMBeyondScope);
+
+  const overcorrection_indicators = {
+    bass_flatness: checkBassVariance(postMeasurement),
+    null_revelation: nullRevelationOf(comparison)
+  };
+
+  if (glm_successes.length > 0) {
+    glm_observations.push({
+      observation: `${glm_successes.length} peak${plural(glm_successes.length)} reduced after GLM`,
+      explanation: `Average measured reduction ${averageReduction(glm_successes).toFixed(0)}% of the pre-GLM height - consistent with GLM cut filters`,
       is_expected: true
     });
   }
 
-  // Calculate bass range improvement
   // quick_stats.variance_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
   const preRange = preMeasurement.quick_stats.variance_20_200hz_db;
   const postRange = postMeasurement.quick_stats.variance_20_200hz_db;
-  const rangeReduction = preRange - postRange;
-
-  if (rangeReduction > 2) {
+  if (preRange - postRange > 2) {
     glm_observations.push({
       observation: 'Bass response smoothed significantly',
       explanation: `20-200 Hz range reduced from ${preRange.toFixed(1)} dB to ${postRange.toFixed(1)} dB - smoother frequency response`,
@@ -192,6 +161,7 @@ export function compareGLMCalibration(
     glm_persistent,
     glm_observations,
     overcorrection_indicators,
+    effectiveness: scoreEffectiveness(peakChanges),
     bass_range_20_200hz_db: postRange,
     mode: 'full_comparison',
     confidence: 'high'
@@ -199,77 +169,162 @@ export function compareGLMCalibration(
 }
 
 // ============================================================================
-// Classification Logic
+// Classification
 // ============================================================================
 
 /**
- * Classify correction effectiveness.
- *
- * Rules:
- * - Success: 50%+ reduction (proportional threshold)
- * - Unchanged: <1/2/3 dB based on issue size (context-dependent)
- * - Partial: Between unchanged and success
+ * Measured reduction of a feature as a percent of its pre-GLM height,
+ * clamped to 0–100 (a peak that grew counts as 0, one cut past flat as 100).
  */
-function classifyCorrection(comparison: IssueComparison): 'success' | 'partial' | 'unchanged' {
-  const { pre_deviation_db, improvement_db, improvement_percent } = comparison;
-
-  // Check proportional threshold first
-  if (improvement_percent >= 50) {
-    return 'success';
-  }
-
-  // Check context-dependent unchanged threshold
-  const unchangedThreshold = getUnchangedThreshold(pre_deviation_db);
-
-  if (improvement_db < unchangedThreshold) {
-    return 'unchanged';
-  }
-
-  // Between unchanged and success
-  return 'partial';
+function reductionPercent(change: FeatureChange): number {
+  const before = change.before.magnitude_db;
+  if (before <= 0) return 0;
+  return Math.max(0, Math.min(100, (change.change_db / before) * 100));
 }
 
-// ============================================================================
-// GLM Success/Persistent Mapping
-// ============================================================================
+function effectivenessOf(percent: number): GLMCorrection['effectiveness'] {
+  if (percent >= 75) return 'highly_effective';
+  if (percent >= 50) return 'effective';
+  if (percent >= 25) return 'partially_effective';
+  return 'minimal_effect';
+}
 
-/**
- * Create GLMCorrection object from peak improvement.
- */
-function createGLMSuccess(
-  peak: DetectedPeak,
-  pre_deviation_db: number,
-  post_deviation_db: number,
-  explanation: string
-): GLMCorrection {
-  const improvement_percent = pre_deviation_db > 0
-    ? ((pre_deviation_db - post_deviation_db) / pre_deviation_db) * 100
-    : 0;
+/** How the post-GLM level was obtained, for explanations. */
+function afterSource(change: FeatureChange): string {
+  return change.after.detected
+    ? ''
+    : ` (no peak detected there after GLM; level read from the post-GLM measurement at ${hz(change.before.frequency_hz)})`;
+}
 
-  let effectiveness: GLMCorrection['effectiveness'];
-  if (improvement_percent >= 75) {
-    effectiveness = 'highly_effective';
-  } else if (improvement_percent >= 50) {
-    effectiveness = 'effective';
-  } else if (improvement_percent >= 25) {
-    effectiveness = 'partially_effective';
-  } else {
-    effectiveness = 'minimal_effect';
-  }
-
-  const postSeverity = classifySeverity(post_deviation_db);
-
+/** A pre-GLM peak that GLM reduced by at least half. */
+function createGLMSuccess(change: FeatureChange, percent: number): GLMCorrection {
+  const pre = change.before.magnitude_db;
+  const post = change.after.magnitude_db;
   return {
-    issue: `Peak at ${peak.frequency_hz.toFixed(0)} Hz`,
-    pre_severity: peak.severity,
-    pre_deviation_db,
-    post_severity: postSeverity,
-    post_deviation_db,
-    glm_action: 'Applied parametric cut filter',
-    effectiveness,
-    explanation
+    issue: `Peak at ${hz(change.before.frequency_hz)}`,
+    pre_severity: classifySeverity(pre),
+    pre_deviation_db: round1(pre),
+    post_severity: classifySeverity(post),
+    post_deviation_db: round1(post),
+    glm_action: 'Reduced, consistent with a GLM cut filter',
+    effectiveness: effectivenessOf(percent),
+    explanation: `Peak reduced from ${db(pre)} to ${db(post)} (${percent.toFixed(0)}% of its height)${afterSource(change)}`
   };
 }
+
+/** A pre-GLM peak that was not corrected: partial, unchanged, worsened or moved. */
+function observePeakChange(change: FeatureChange, percent: number): GLMObservation {
+  const at = hz(change.before.frequency_hz);
+  const pre = db(change.before.magnitude_db);
+  const post = db(change.after.magnitude_db);
+
+  switch (change.outcome) {
+    case 'improved':
+      return {
+        observation: `Partial improvement at ${at}`,
+        explanation: `Peak reduced by ${db(change.change_db)} (${percent.toFixed(0)}%), from ${pre} to ${post}${afterSource(change)}, but remains elevated`,
+        is_expected: false
+      };
+    case 'unchanged':
+      return {
+        observation: `Peak at ${at} unchanged`,
+        explanation: `Changed by ${db(Math.abs(change.change_db))} (${pre} to ${post}), less than the ${FEATURE_MATCHING.unchanged_db} dB measurement repeatability - not counted as a correction; it may be outside what GLM targets`,
+        is_expected: true
+      };
+    case 'worsened':
+      return {
+        observation: `Peak at ${at} grew after GLM`,
+        explanation: `Grew from ${pre} to ${post}. GLM rarely makes a peak worse; check that both measurements used the same microphone position and setup`,
+        is_expected: false
+      };
+    case 'moved':
+      return {
+        observation: `Peak at ${at} moved to ${hz(change.after.frequency_hz)}`,
+        explanation: `Similar height (${pre} before, ${post} after) at a different frequency, so it is not counted as a GLM correction or scored. The setup or microphone position may have changed - re-measure and reassess`,
+        is_expected: false
+      };
+  }
+}
+
+/** What happened to a deep (significant) pre-GLM null. */
+function observeDeepNullChange(change: FeatureChange): GLMObservation {
+  const at = hz(change.before.frequency_hz);
+  switch (change.outcome) {
+    case 'unchanged':
+      return {
+        observation: `Deep null at ${at} unchanged`,
+        explanation: DEEP_NULL_EXPLANATION,
+        is_expected: true
+      };
+    case 'worsened':
+      return {
+        observation: `Null at ${at} deeper after GLM`,
+        explanation: `Deepened from ${db(change.before.magnitude_db)} to ${db(change.after.magnitude_db)} - usually revealed by cutting the surrounding peaks rather than caused by GLM`,
+        is_expected: true
+      };
+    case 'improved':
+      return {
+        observation: `Null at ${at} shallower after GLM`,
+        explanation: `Reduced from ${db(change.before.magnitude_db)} to ${db(change.after.magnitude_db)}. GLM does not boost deep nulls, so this more likely reflects a change in position or in the surrounding level`,
+        is_expected: false
+      };
+    case 'moved':
+      return {
+        observation: `Null at ${at} moved to ${hz(change.after.frequency_hz)}`,
+        explanation: 'Similar depth at a different frequency - the setup or microphone position may have changed; re-measure and reassess',
+        is_expected: false
+      };
+  }
+}
+
+function observeNotCompared(notCompared: FeatureNotCompared): GLMObservation {
+  return {
+    observation: `${notCompared.kind === 'peak' ? 'Peak' : 'Null'} at ${hz(notCompared.before.frequency_hz)} not compared`,
+    explanation: notCompared.reason,
+    is_expected: false
+  };
+}
+
+/**
+ * Effectiveness from the pre-GLM peaks whose fate is known at their own
+ * frequency (improved, unchanged or worsened); moved peaks are not scored.
+ * Score: mean measured reduction, percent of pre-GLM height.
+ */
+function scoreEffectiveness(peakChanges: FeatureChange[]): GLMEffectiveness | NotMeasurable {
+  const scored = peakChanges.filter(c => c.outcome !== 'moved');
+  if (scored.length === 0) {
+    return {
+      status: 'not_measurable',
+      reason: peakChanges.length === 0
+        ? 'No peaks were detected in the pre-GLM measurement (20-500 Hz), so there is nothing to score.'
+        : 'Every pre-GLM peak moved to a different frequency in the post-GLM measurement, so no peak can be scored; re-measure and reassess.'
+    };
+  }
+
+  const score = Math.round(scored.reduce((sum, c) => sum + reductionPercent(c), 0) / scored.length);
+  const overall: GLMEffectiveness['overall'] =
+    score >= 80 ? 'excellent'
+      : score >= 65 ? 'good'
+        : score >= 45 ? 'adequate'
+          : score >= 25 ? 'limited'
+            : 'poor';
+  const confidence: ConfidenceLevel = scored.length >= 3 ? 'high' : scored.length === 2 ? 'medium' : 'low';
+
+  return { overall, score, peaks_scored: scored.length, confidence };
+}
+
+/** Mean reduction of listed corrections, percent of their pre-GLM height. */
+function averageReduction(corrections: GLMCorrection[]): number {
+  return corrections.reduce((sum, s) => {
+    const preDb = s.pre_deviation_db ?? 0;
+    const postDb = s.post_deviation_db ?? 0;
+    return sum + (preDb > 0 ? Math.max(0, Math.min(100, ((preDb - postDb) / preDb) * 100)) : 0);
+  }, 0) / corrections.length;
+}
+
+// ============================================================================
+// GLM Beyond-Scope Mapping
+// ============================================================================
 
 /**
  * Create GLMBeyondScope object from deep null.
@@ -313,13 +368,12 @@ function createGLMBeyondScope(null_: DetectedNull): GLMBeyondScope {
   }
 
   return {
-    issue: `Deep null at ${null_.frequency_hz.toFixed(0)} Hz`,
+    issue: `Deep null at ${hz(null_.frequency_hz)}`,
     severity: null_.severity,
     measured_depth_db: null_.depth_db,
     why_glm_cannot_fix: {
-      reason: 'cut_only_correction',
-      explanation: 'GLM applies cuts only, never boosts. Deep nulls cannot be filled.',
-      reference: 'Genelec GLM User Guide: "GLM uses minimum-phase cut filters only"'
+      reason: 'deep_null_not_boosted',
+      explanation: DEEP_NULL_EXPLANATION
     },
     recommended_solutions
   };
@@ -332,32 +386,28 @@ function createGLMBeyondScope(null_: DetectedNull): GLMBeyondScope {
 /**
  * Analyze post-GLM measurement without baseline (heuristic mode).
  *
- * Uses GLM physics to infer likely behavior:
- * - Deep nulls (significant, >= 10 dB) = beyond scope (GLM doesn't boost)
- * - Flat bass regions = likely GLM success
- * - Narrow peaks remaining = GLM may not have addressed
+ * Infers what it can from the post-GLM measurement alone:
+ * - Deep nulls (significant, >= 10 dB) = beyond scope (GLM does not boost deep nulls)
+ * - Low bass range = consistent with effective correction (not attributable without a baseline)
+ * - Remaining peaks = may or may not have been addressed
+ *
+ * Lists no corrections and reports effectiveness as not measurable.
  */
 export function analyzePostOnly(postMeasurement: StoredMeasurement): GLMComparisonResult {
   const { peaks, nulls } = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm);
 
-  const glm_persistent: GLMBeyondScope[] = [];
-  const glm_observations: Array<{ observation: string; explanation: string; is_expected: boolean }> = [];
+  const glm_persistent = nulls
+    .filter(n => n.depth_db >= SEVERITY_BANDS_DB.significant)
+    .map(createGLMBeyondScope);
+  const glm_observations: GLMObservation[] = [];
 
-  // Deep nulls are beyond GLM scope
-  const deepNulls = nulls.filter(n => n.depth_db >= SEVERITY_BANDS_DB.significant);
-
-  for (const null_ of deepNulls) {
-    glm_persistent.push(createGLMBeyondScope(null_));
-  }
-
-  // Check bass range (heuristic for GLM success)
   // quick_stats.variance_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
   const bassRange = postMeasurement.quick_stats.variance_20_200hz_db;
 
   if (bassRange < 6) {
     glm_observations.push({
       observation: 'Low bass range detected',
-      explanation: `20-200 Hz range of ${bassRange.toFixed(1)} dB suggests GLM successfully addressed peaks in this region`,
+      explanation: `20-200 Hz range of ${bassRange.toFixed(1)} dB is consistent with effective correction; without a pre-GLM measurement it cannot be attributed to GLM`,
       is_expected: true
     });
   } else if (bassRange > 12) {
@@ -368,7 +418,6 @@ export function analyzePostOnly(postMeasurement: StoredMeasurement): GLMComparis
     });
   }
 
-  // Note remaining peaks (heuristic - may or may not have been addressed)
   if (peaks.length > 0) {
     glm_observations.push({
       observation: `${peaks.length} peaks detected in post-GLM measurement`,
@@ -376,9 +425,6 @@ export function analyzePostOnly(postMeasurement: StoredMeasurement): GLMComparis
       is_expected: true
     });
   }
-
-  // Detect overcorrection (post-only mode)
-  const overcorrection_indicators = detectOvercorrection(postMeasurement);
 
   glm_observations.push({
     observation: 'Post-only analysis mode',
@@ -390,7 +436,11 @@ export function analyzePostOnly(postMeasurement: StoredMeasurement): GLMComparis
     glm_successes: [], // Cannot determine without baseline
     glm_persistent,
     glm_observations,
-    overcorrection_indicators,
+    overcorrection_indicators: detectOvercorrection(postMeasurement),
+    effectiveness: {
+      status: 'not_measurable',
+      reason: 'No pre-GLM measurement: corrections cannot be scored from the post-GLM measurement alone.'
+    },
     bass_range_20_200hz_db: bassRange,
     mode: 'post_only_heuristic',
     confidence: 'medium'
@@ -402,41 +452,36 @@ export function analyzePostOnly(postMeasurement: StoredMeasurement): GLMComparis
 // ============================================================================
 
 /**
+ * Largest deepening of a null at its own frequency (outcome "worsened"),
+ * from the shared feature matching. Moved nulls are not counted.
+ */
+function nullRevelationOf(comparison: FeatureComparison): GLMComparisonResult['overcorrection_indicators']['null_revelation'] {
+  const contrast_increase_db = comparison.changes
+    .filter(c => c.kind === 'null' && c.outcome === 'worsened')
+    .reduce((max, c) => Math.max(max, -c.change_db), 0);
+  return { detected: contrast_increase_db > 3, contrast_increase_db };
+}
+
+/**
  * Detect overcorrection indicators with full comparison.
  *
  * Bass flatness: Unnaturally flat sub-bass (<2 dB range below 40 Hz)
  * Null revelation: Nulls appear deeper post-GLM due to surrounding peak reduction
+ * (pre/post nulls paired by the shared feature matching)
  */
 export function detectOvercorrectionWithComparison(
   preMeasurement: StoredMeasurement,
   postMeasurement: StoredMeasurement
 ): GLMComparisonResult['overcorrection_indicators'] {
-  // Bass flatness check
-  const bass_flatness = checkBassVariance(postMeasurement);
-
-  // Null revelation check (contrast increase)
-  const preNulls = detectIssues(preMeasurement.frequency_response, FREQUENCY_RANGES.glm).nulls;
-  const postNulls = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm).nulls;
-
-  let maxContrastIncrease = 0;
-
-  for (const postNull of postNulls) {
-    const preNull = preNulls.find(n => Math.abs(n.frequency_hz - postNull.frequency_hz) < 5);
-
-    if (preNull) {
-      const contrastIncrease = postNull.depth_db - preNull.depth_db;
-      if (contrastIncrease > maxContrastIncrease) {
-        maxContrastIncrease = contrastIncrease;
-      }
-    }
-  }
-
-  const null_revelation = {
-    detected: maxContrastIncrease > 3,
-    contrast_increase_db: maxContrastIncrease
+  const comparison = compareFeatures(
+    preMeasurement.frequency_response,
+    postMeasurement.frequency_response,
+    FREQUENCY_RANGES.glm
+  );
+  return {
+    bass_flatness: checkBassVariance(postMeasurement),
+    null_revelation: nullRevelationOf(comparison)
   };
-
-  return { bass_flatness, null_revelation };
 }
 
 /**
@@ -484,24 +529,27 @@ export function generateGLMSummary(result: GLMComparisonResult): string {
   let summary = '';
 
   if (mode === 'full_comparison') {
-    // Full comparison mode summary
     if (glm_successes.length > 0) {
-      const avgImprovement = glm_successes.reduce((sum, s) => {
-        const preDb = s.pre_deviation_db ?? 0;
-        const postDb = s.post_deviation_db ?? 0;
-        return sum + (preDb > 0 ? ((preDb - postDb) / preDb) * 100 : 0);
-      }, 0) / glm_successes.length;
+      summary += `${glm_successes.length} peak${plural(glm_successes.length)} reduced by at least half after GLM (${averageReduction(glm_successes).toFixed(0)}% average measured reduction). `;
+    }
 
-      summary += `GLM calibration successfully corrected ${glm_successes.length} peak${glm_successes.length > 1 ? 's' : ''} (${avgImprovement.toFixed(0)}% average improvement). `;
+    const moved = glm_observations.filter(o => / moved to /.test(o.observation));
+    if (moved.length > 0) {
+      summary += `${moved.length} feature${plural(moved.length)} moved to a different frequency rather than being reduced - not credited to GLM; re-measure and reassess. `;
     }
 
     if (glm_persistent.length > 0) {
-      summary += `${glm_persistent.length} deep null${glm_persistent.length > 1 ? 's' : ''} remain${glm_persistent.length === 1 ? 's' : ''} beyond GLM scope - these cannot be boosted, only avoided through repositioning. `;
+      summary += `${glm_persistent.length} deep null${plural(glm_persistent.length)} remain${glm_persistent.length === 1 ? 's' : ''} beyond GLM scope - GLM does not boost deep nulls; they can only be avoided through repositioning or reduced with treatment. `;
     }
 
-    // Note range improvement
-    const smoothedObs = glm_observations.find(o => o.observation.includes('Bass response smoothed'));
-    if (smoothedObs) {
+    const effectiveness = result.effectiveness;
+    if ('status' in effectiveness) {
+      summary += `GLM effectiveness: not measurable - ${effectiveness.reason} `;
+    } else {
+      summary += `GLM effectiveness: ${effectiveness.overall} (${effectiveness.score}% mean measured peak reduction over ${effectiveness.peaks_scored} peak${plural(effectiveness.peaks_scored)}). `;
+    }
+
+    if (glm_observations.some(o => o.observation.includes('Bass response smoothed'))) {
       summary += 'Bass response shows a good reduction in 20-200 Hz range. ';
     }
 
@@ -515,11 +563,10 @@ export function generateGLMSummary(result: GLMComparisonResult): string {
     }
 
   } else {
-    // Post-only heuristic mode summary
     summary += 'Post-GLM analysis (without baseline comparison): ';
 
     if (glm_persistent.length > 0) {
-      summary += `${glm_persistent.length} deep null${glm_persistent.length > 1 ? 's' : ''} detected that ${glm_persistent.length === 1 ? 'is' : 'are'} beyond GLM correction scope - GLM applies cuts only and cannot boost nulls. `;
+      summary += `${glm_persistent.length} deep null${plural(glm_persistent.length)} detected that ${glm_persistent.length === 1 ? 'is' : 'are'} beyond GLM correction scope - GLM does not boost deep nulls. `;
     }
 
     // Note the 20-200 Hz bass range (not the 20-40 Hz sub-bass flatness)
@@ -527,12 +574,9 @@ export function generateGLMSummary(result: GLMComparisonResult): string {
     if (rangeObs && result.bass_range_20_200hz_db !== undefined) {
       const range = result.bass_range_20_200hz_db;
       summary += `Bass range (20-200 Hz) is ${range < 6 ? 'low' : range > 12 ? 'high' : 'moderate'} (${range.toFixed(1)} dB)`;
-
-      if (range < 6) {
-        summary += ', suggesting GLM successfully addressed peaks in this region. ';
-      } else {
-        summary += '. ';
-      }
+      summary += range < 6
+        ? ', consistent with effective correction (cannot be attributed to GLM without a baseline). '
+        : '. ';
     }
 
     summary += 'For full comparison, provide pre-GLM measurement.';
@@ -542,39 +586,21 @@ export function generateGLMSummary(result: GLMComparisonResult): string {
 }
 
 // ============================================================================
-// Utility Functions
+// Formatting
 // ============================================================================
 
-/**
- * Match issues by closest unmatched frequency (within 5 Hz tolerance).
- */
-function matchIssuesByFrequency<T extends { frequency_hz: number }>(
-  pre: T[],
-  post: T[]
-): Array<{ pre: T; post: T | null }> {
-  const matches: Array<{ pre: T; post: T | null }> = [];
-  const usedPostIndices = new Set<number>();
+function hz(frequencyHz: number): string {
+  return `${frequencyHz.toFixed(0)} Hz`;
+}
 
-  for (const preIssue of pre) {
-    let bestIdx = -1;
-    let bestDiff = 5;
+function db(value: number): string {
+  return `${value.toFixed(1)} dB`;
+}
 
-    for (let j = 0; j < post.length; j++) {
-      if (usedPostIndices.has(j)) continue;
-      const diff = Math.abs(post[j].frequency_hz - preIssue.frequency_hz);
-      if (diff < bestDiff) {
-        bestDiff = diff;
-        bestIdx = j;
-      }
-    }
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
 
-    if (bestIdx !== -1) {
-      usedPostIndices.add(bestIdx);
-      matches.push({ pre: preIssue, post: post[bestIdx] });
-    } else {
-      matches.push({ pre: preIssue, post: null });
-    }
-  }
-
-  return matches;
+function plural(count: number): string {
+  return count === 1 ? '' : 's';
 }

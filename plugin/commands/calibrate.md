@@ -62,6 +62,7 @@ Call `rew_analyze_room` with the measurement IDs from the session. Provide:
 - `measurement_id`: the primary (combined or left) measurement
 - `left_measurement_id` and `right_measurement_id` for L/R symmetry analysis
 - `sub_measurement_id` if a sub was measured
+- `glm_in_use: true` only if the user calibrates with Genelec GLM (otherwise the analysis makes no GLM statements)
 
 Present the overall summary and severity to the user.
 

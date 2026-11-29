@@ -9,7 +9,6 @@ import { measurementStore } from '../store/measurement.js';
 import { getStoredComparison } from './compare.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
 import {
-  DETECTION_THRESHOLDS,
   FREQUENCY_RANGES,
   TARGET_TOLERANCE_DB,
   classifySeverity
@@ -23,34 +22,40 @@ import type {
   ToolResponse,
   GLMCorrection,
   GLMBeyondScope,
+  GLMEffectiveness,
   ConfidenceLevel,
   StoredMeasurement
 } from '../types/index.js';
+import type { NotMeasurable } from '../types/availability.js';
 import type { IssueList } from '../types/issues.js';
 
-// Input schema
+// Input schema. The tool computes everything from stored measurements, so it
+// takes measurement IDs only; unknown keys (such as the removed
+// `analysis_results`) are a validation error.
 export const GLMInterpretInputSchema = z.object({
-  comparison_id: z.string().optional(),
-  measurement_id: z.string().optional(),
-  pre_measurement_id: z.string().optional(),
-  analysis_results: z.any().optional(),
+  comparison_id: z.string().optional()
+    .describe('ID from rew_compare_measurements: its reference is the pre-GLM measurement, its comparison the post-GLM one'),
+  measurement_id: z.string().optional()
+    .describe('Post-GLM measurement to interpret'),
+  pre_measurement_id: z.string().optional()
+    .describe('Pre-GLM measurement; with measurement_id, runs the pre/post comparison'),
   glm_version: z.enum(['glm3', 'glm4', 'unknown']).default('unknown')
-}).refine(
-  data => data.comparison_id || data.measurement_id || data.analysis_results,
-  { message: 'Must provide comparison_id, measurement_id, or analysis_results' }
+}).strict().refine(
+  data => data.comparison_id || data.measurement_id,
+  { message: 'Must provide comparison_id or measurement_id' }
+).refine(
+  data => !data.pre_measurement_id || data.measurement_id,
+  { message: 'pre_measurement_id needs measurement_id (the post-GLM measurement)', path: ['pre_measurement_id'] }
 );
 
-export type GLMInterpretInput = z.infer<typeof GLMInterpretInputSchema>;
+export type GLMInterpretInput = z.input<typeof GLMInterpretInputSchema>;
 
 export interface GLMInterpretResult {
-  interpretation_type: 'pre_post_glm_comparison' | 'single_measurement' | 'analysis_interpretation';
+  interpretation_type: 'pre_post_glm_comparison' | 'single_measurement';
   glm_version: 'glm3' | 'glm4' | 'unknown';
   analysis_confidence: ConfidenceLevel;
-  glm_effectiveness_assessment?: {
-    overall: 'excellent' | 'good' | 'adequate' | 'limited' | 'poor';
-    score: number;
-    confidence: ConfidenceLevel;
-  };
+  /** Computed from the matched pre/post peaks; not measurable without a pre-GLM measurement or with nothing to score. */
+  glm_effectiveness_assessment: GLMEffectiveness | NotMeasurable;
   corrections_successfully_applied: GLMCorrection[];
   issues_beyond_glm_scope: GLMBeyondScope[];
   residual_issues_assessment: Array<{
@@ -147,19 +152,10 @@ export async function executeGLMInterpret(input: GLMInterpretInput): Promise<Too
       };
     }
 
-    // 3. Direct analysis_results interpretation
-    if (validated.analysis_results) {
-      const result = interpretAnalysisResults(validated.analysis_results, validated.glm_version);
-      return {
-        status: 'success',
-        data: result
-      };
-    }
-
     return {
       status: 'error',
       error_type: 'validation_error',
-      message: 'Must provide comparison_id, measurement_id, or analysis_results'
+      message: 'Must provide comparison_id or measurement_id'
     };
 
   } catch (error) {
@@ -219,43 +215,16 @@ function buildGLMInterpretResult(
   const behaviorNotes = [
     ...glmData.glm_observations,
     {
-      observation: 'GLM uses cut-only correction',
-      explanation: 'GLM can reduce peaks below ~500 Hz but cannot fill nulls - deep nulls require placement or treatment',
+      observation: 'GLM corrects mainly with cuts',
+      explanation: 'GLM reduces peaks below ~500 Hz and may apply a slight boost to mild dips, but does not boost deep nulls - deep nulls require placement or treatment',
       is_expected: true
     }
   ];
 
-  // Compute effectiveness assessment for pre/post comparison
-  let effectivenessAssessment: GLMInterpretResult['glm_effectiveness_assessment'];
-  if (interpretationType === 'pre_post_glm_comparison') {
-    const successes = glmData.glm_successes;
-    const avgPct = successes.length > 0
-      ? successes.reduce((sum, s) => {
-          const pre = s.pre_deviation_db ?? 0;
-          const post = s.post_deviation_db ?? 0;
-          return sum + (pre > 0 ? ((pre - post) / pre) * 100 : 0);
-        }, 0) / successes.length
-      : (bassRange < 6 ? 80 : bassRange < 10 ? 60 : 30);
-
-    const score = Math.max(0, Math.min(100, Math.round(avgPct)));
-    const overall: 'excellent' | 'good' | 'adequate' | 'limited' | 'poor' =
-      score >= 80 ? 'excellent'
-        : score >= 65 ? 'good'
-          : score >= 45 ? 'adequate'
-            : score >= 25 ? 'limited'
-              : 'poor';
-
-    effectivenessAssessment = {
-      overall,
-      score,
-      confidence: glmData.confidence
-    };
-  }
-
   const remainingIssuesSummary: string[] = [];
   if (glmData.glm_persistent.length > 0) {
     remainingIssuesSummary.push(
-      `${glmData.glm_persistent.length} deep null(s) beyond GLM cut-only scope`
+      `${glmData.glm_persistent.length} deep null(s) beyond GLM scope (GLM does not boost deep nulls)`
     );
   }
   const concerningPeaks = residualIssues.filter(r => r.assessment === 'concerning');
@@ -274,7 +243,7 @@ function buildGLMInterpretResult(
     calibrationQuality = 'excellent';
   } else if (bassRange < 10 && concerningPeaks.length === 0) {
     systemReadiness = 'ready_with_caveats';
-    calibrationQuality = glmData.glm_persistent.length > 0 ? 'good' : 'good';
+    calibrationQuality = 'good';
   } else if (bassRange < 15) {
     systemReadiness = 'needs_attention';
     calibrationQuality = 'adequate';
@@ -287,7 +256,7 @@ function buildGLMInterpretResult(
     interpretation_type: interpretationType,
     glm_version: glmVersion,
     analysis_confidence: glmData.confidence === 'high' ? postMeasurement.data_quality.confidence : glmData.confidence,
-    glm_effectiveness_assessment: effectivenessAssessment,
+    glm_effectiveness_assessment: glmData.effectiveness,
     corrections_successfully_applied: glmData.glm_successes,
     issues_beyond_glm_scope: glmData.glm_persistent,
     residual_issues_assessment: residualIssues,
@@ -300,96 +269,9 @@ function buildGLMInterpretResult(
       primary_recommendation: systemReadiness === 'ready'
         ? 'System is well calibrated'
         : glmData.glm_persistent.length > 0
-          ? 'Reposition speakers or listening position to reduce deep nulls that GLM cannot boost'
+          ? 'Reposition speakers or listening position to reduce deep nulls, which GLM does not boost'
           : 'Consider speaker repositioning or acoustic treatment for the remaining bass range',
-      acceptance_note: 'GLM performs minimum-phase cut-only correction within its capabilities; nulls require physical changes'
-    }
-  };
-}
-
-/**
- * Interpret arbitrary pre-computed analysis_results (e.g. from rew_analyze_room_modes)
- */
-function interpretAnalysisResults(
-  analysisResults: Record<string, unknown>,
-  glmVersion: 'glm3' | 'glm4' | 'unknown'
-): GLMInterpretResult {
-  const detectedPeaks = Array.isArray(analysisResults?.detected_peaks)
-    ? (analysisResults.detected_peaks as Array<{ frequency_hz: number; deviation_db: number; severity?: string; glm_addressable?: boolean }>)
-    : [];
-  const detectedNulls = Array.isArray(analysisResults?.detected_nulls)
-    ? (analysisResults.detected_nulls as Array<{ frequency_hz: number; depth_db: number; severity?: string }>)
-    : [];
-
-  const beyondScope: GLMBeyondScope[] = detectedNulls
-    .filter(n => Math.abs(n.depth_db) >= Math.abs(DETECTION_THRESHOLDS.null_db))
-    .map(n => ({
-      issue: `Null at ${n.frequency_hz.toFixed(0)} Hz`,
-      severity: n.severity ?? classifySeverity(n.depth_db),
-      measured_depth_db: n.depth_db,
-      why_glm_cannot_fix: {
-        reason: 'cut_only_correction',
-        explanation: 'GLM applies cuts only and cannot boost acoustic cancellation nulls.'
-      },
-      recommended_solutions: [{
-        type: 'placement',
-        action: 'Reposition speakers or listening position to shift modal/SBIR null',
-        confidence: 'medium'
-      }]
-    }));
-
-  const residualIssues = detectedPeaks.map(p => ({
-    issue: `Peak at ${p.frequency_hz.toFixed(0)} Hz`,
-    residual_deviation_db: Math.round(p.deviation_db * 10) / 10,
-    assessment: assessResidual(p.deviation_db),
-    within_target: p.deviation_db <= TARGET_TOLERANCE_DB,
-    explanation: p.glm_addressable || p.frequency_hz <= FREQUENCY_RANGES.glm[1]
-      ? 'Addressable with GLM parametric cut filter'
-      : 'Above typical GLM correction range - consider acoustic treatment'
-  }));
-
-  const hasSevereNulls = beyondScope.some(b => classifySeverity(b.measured_depth_db ?? 0) === 'significant');
-  const hasSeverePeaks = detectedPeaks.some(p => classifySeverity(p.deviation_db) === 'significant');
-
-  const systemReadiness: 'ready' | 'ready_with_caveats' | 'needs_attention' | 'not_ready' =
-    hasSevereNulls && hasSeverePeaks ? 'not_ready'
-      : hasSevereNulls || hasSeverePeaks ? 'needs_attention'
-        : (beyondScope.length > 0 || residualIssues.length > 0) ? 'ready_with_caveats'
-          : 'ready';
-
-  const calibrationQuality: 'excellent' | 'good' | 'adequate' | 'limited' | 'poor' =
-    systemReadiness === 'ready' ? 'excellent'
-      : systemReadiness === 'ready_with_caveats' ? 'good'
-        : systemReadiness === 'needs_attention' ? 'adequate'
-          : 'poor';
-
-  return {
-    interpretation_type: 'analysis_interpretation',
-    glm_version: glmVersion,
-    analysis_confidence: 'medium',
-    corrections_successfully_applied: [],
-    issues_beyond_glm_scope: beyondScope,
-    residual_issues_assessment: residualIssues,
-    glm_behavior_notes: [
-      {
-        observation: 'Interpreted from pre-computed analysis results',
-        explanation: 'GLM can address low-frequency peaks with cut filters; nulls require placement or acoustic treatment',
-        is_expected: true
-      }
-    ],
-    overall_verdict: {
-      glm_calibration_quality: calibrationQuality,
-      remaining_issues_summary: [
-        ...(beyondScope.length > 0 ? [`${beyondScope.length} null(s) beyond GLM scope`] : []),
-        ...(residualIssues.length > 0 ? [`${residualIssues.length} peak(s) detected`] : [])
-      ],
-      system_readiness: systemReadiness,
-      primary_recommendation: beyondScope.length > 0
-        ? 'Address deep nulls via speaker/listener placement before running GLM calibration'
-        : residualIssues.length > 0
-          ? 'Run GLM calibration to apply cut filters to low-frequency peaks'
-          : 'Response looks clean - ready for listening',
-      acceptance_note: 'Based on supplied analysis_results; provide pre and post measurements for full calibration verification'
+      acceptance_note: 'GLM applies minimum-phase correction, mainly cuts, within its capabilities; deep nulls and time-domain problems require physical changes'
     }
   };
 }

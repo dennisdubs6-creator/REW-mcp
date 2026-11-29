@@ -197,12 +197,12 @@ The `measurement_id` field is the primary measurement used for peaks/nulls analy
 
 Key output fields:
 - `overall_severity` -- significant / moderate / minor / negligible
-- `top_recommendations[]` -- up to 5, sorted by priority_score (higher is more actionable)
+- `top_recommendations[]` -- up to 5, sorted by priority_score (higher is more actionable). Each has `finding` (what was found), `action` (what to do), `expected_impact` and `severity` as the originating analysis stated them for that finding
 - `analysis_sections.peaks_nulls` -- detected peaks, nulls, SBIR boundary interference
 - `analysis_sections.room_modes` -- only populated when `room_dimensions` provided
 - `analysis_sections.sub_integration` -- only populated when `sub_measurement_id` provided
 - `analysis_sections.lr_symmetry` -- only populated when both L and R measurement IDs provided
-- `analysis_sections.glm_comparison` -- always populated (heuristic if no pre-measurement, full with pre)
+- `analysis_sections.glm_comparison` -- only for GLM users: full pre/post comparison when `pre_measurement_id` is given, post-only heuristics when `glm_in_use: true` is passed without one; absent otherwise
 
 ### GLM Interpretation (Genelec monitors)
 
@@ -215,11 +215,12 @@ rew_interpret_with_glm_context({
 })
 ```
 
-Or with pre/post comparison for higher confidence:
+Or with pre/post comparison for higher confidence (corrections and an effectiveness score computed from the matched peaks):
 
 ```
 rew_interpret_with_glm_context({
-  analysis_results: <output from analyze_room>,
+  measurement_id: "<post_glm_uuid>",
+  pre_measurement_id: "<pre_glm_uuid>",
   glm_version: "glm4"
 })
 ```
@@ -311,7 +312,9 @@ Returns a single `recommendation` with:
 - `action` -- specific instruction (e.g., "Move left speaker 6 inches from rear wall")
 - `reason` -- why this helps
 - `confidence` -- high / medium / low
-- `issue_frequency_hz` -- the specific frequency being addressed
+- `issue_frequency_hz` -- the specific frequency being addressed; absent when the finding has none (e.g. an L/R imbalance)
+- `issue_severity` -- the finding's own severity
+- `finding` -- for a peak or null, the detected issue itself (`kind`, `frequency_hz`, `magnitude_db`, `q_factor`, `severity`), the same entry as in `detected_issues`
 
 Also returns `priority_rank` (always 1 -- it is the top priority) and `total_issues` (how many remain).
 

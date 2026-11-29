@@ -164,6 +164,8 @@ This document provides example LLM interaction patterns and expected MCP server 
 {
   "glm_effectiveness_assessment": {
     "overall": "good",
+    "score": 72,
+    "peaks_scored": 3,
     "confidence": "high"
   },
   "corrections_applied": [

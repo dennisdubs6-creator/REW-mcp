@@ -34,6 +34,7 @@ Call `rew_analyze_room` with the collected measurement IDs:
 - `measurement_id`: the primary measurement
 - `left_measurement_id` and `right_measurement_id`: if L and R measurements are available
 - `sub_measurement_id`: if a subwoofer measurement is available
+- `glm_in_use: true`: only if the user calibrates with Genelec GLM (without it, or a `pre_measurement_id`, the analysis makes no GLM statements)
 - `room_dimensions`: ask the user for room dimensions (length, width, height in feet) if not previously provided. If the user declines, omit this parameter -- the analysis still works without it but skips room mode correlation.
 
 Present the analysis results:
@@ -45,10 +46,11 @@ Present the analysis results:
 ### Prioritized Recommendations
 Present each recommendation from the `top_recommendations` array as a numbered list:
 1. Priority rank
-2. Action to take
-3. Expected impact
-4. Fixability category (placement, settings, treatment, unfixable)
-5. Why this is ranked where it is (priority score context)
+2. What was found (`finding`) and its `severity`
+3. Action to take (`action`)
+4. Expected impact (`expected_impact`, as the analysis stated it; an `unfixable` item is informational and promises no improvement)
+5. Fixability category (placement, settings, treatment, unfixable)
+6. Why this is ranked where it is (priority score context)
 
 ### Section Details
 For each completed analysis section (peaks/nulls, room modes, sub integration, L/R symmetry, GLM comparison), present:

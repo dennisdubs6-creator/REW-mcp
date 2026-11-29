@@ -489,7 +489,7 @@ describe('Peaks and Nulls Interpretation', () => {
     expect(result.summary).toContain('2 SBIR');
   });
 
-  it('should note GLM addressability for peaks', () => {
+  it('should note EQ addressability for peaks without naming GLM', () => {
     const peaks: DetectedPeak[] = [
       createPeak(100, 8, true),
       createPeak(200, 7, true),
@@ -501,7 +501,8 @@ describe('Peaks and Nulls Interpretation', () => {
 
     const glmAddressable = result.data.peaks.filter(p => p.glm_addressable).length;
     expect(glmAddressable).toBe(2);
-    expect(result.summary).toContain('addressable with GLM');
+    expect(result.summary).toContain('addressable with EQ cuts');
+    expect(result.summary).not.toMatch(/GLM/);
   });
 
   it('should warn that nulls cannot be boosted', () => {
@@ -512,7 +513,8 @@ describe('Peaks and Nulls Interpretation', () => {
 
     const result = interpretPeaksNulls(peaks, nulls);
 
-    expect(result.summary).toContain('CANNOT be boosted');
+    expect(result.summary).toContain('CANNOT be fixed by EQ boost');
+    expect(result.summary).not.toMatch(/GLM/);
   });
 
   it('should generate placement recommendations for SBIR nulls', () => {

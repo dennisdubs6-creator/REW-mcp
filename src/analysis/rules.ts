@@ -160,21 +160,6 @@ export const FEATURE_MATCHING = {
   moved_depth_fraction: 0.25
 } as const;
 
-/**
- * Change below which a feature counts as unchanged, scaled by its size:
- * < 6 dB → 1 dB, 6–10 dB → 2 dB, ≥ 10 dB → 3 dB.
- *
- * Still used by the GLM pre/post comparison until it moves to the shared
- * feature matching (`src/analysis/feature-matching.ts`), whose threshold is
- * `FEATURE_MATCHING.unchanged_db`.
- */
-export function getUnchangedThreshold(deviationDb: number): number {
-  const abs = Math.abs(deviationDb);
-  if (abs < SEVERITY_BANDS_DB.moderate) return 1;
-  if (abs < SEVERITY_BANDS_DB.significant) return 2;
-  return 3;
-}
-
 // ============================================================================
 // Band smoothness and balance zones
 // ============================================================================
