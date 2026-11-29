@@ -6,7 +6,7 @@ See `.scratch/comparison-findings/spec.md`: "Solution".
 
 **Blocked by:** none
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 
 Decision for the maintainer: how the chart is delivered.
 
@@ -29,3 +29,4 @@ Acceptance criteria once decided:
 
 - No competing REW server returns a chart to the model. `daredoole/audio-calibration-mcp` writes SVG and HTML reports to disk and returns the paths.
 - Genelec's GRADE report is the reference for a later one-page room report; that is out of scope here.
+- Decided by the maintainer on 2026-11-29: the recommended option, SVG served as an MCP resource. No PNG and no rasteriser dependency.

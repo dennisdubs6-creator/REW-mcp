@@ -6,7 +6,7 @@ See `.scratch/comparison-findings/spec.md`: "Problem Statement" group 1.
 
 **Blocked by:** 03
 
-**Status:** needs-triage
+**Status:** ready-for-agent
 
 Today:
 - Sweep and generator level accept up to 0 dBFS (`src/tools/api-measure.ts:21`, `src/tools/api-generator.ts:21`).
@@ -35,3 +35,8 @@ Acceptance criteria once decided (the recommended set):
 
 - The original's unmerged branch has a commit bounding SPL calibration (`6e2f9d1`, "Verify REW sweep readback and bound SPL calibration"). Read it before choosing the cap.
 - REW has its own limits (`splLimitAbort`, `clippingAbort`, `dBSPLLimit`) that `audio-calibration-mcp` sets and reads back before a sweep. Whether to use them belongs to this decision.
+- Decided by the maintainer on 2026-11-29: the recommended options.
+  1. The cap is a server-side maximum of −12 dBFS that no tool input can exceed, raised only by an environment variable.
+  2. Confirmation is annotations only, as a first step: read-only tools carry `readOnlyHint`, the group and measurement deletes carry `destructiveHint`, and the client's own permission prompt does the asking. Asking the user through MCP and plan-then-execute are not built in this ticket.
+  3. The cap applies to every tool input that sets a sweep or generator level: sweeps, the generator, SPL calibration, the guided session and plain level changes. (The maintainer chose "the recommended options"; the ticket gave no recommendation for this question, so this is the orchestrator's reading of the first acceptance box.)
+- REW's own limits (`splLimitAbort`, `clippingAbort`, `dBSPLLimit`) are not set by this ticket; that was not part of the recommended set.
