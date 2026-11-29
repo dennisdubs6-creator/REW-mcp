@@ -34,17 +34,17 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
         "properties": {
           "peak_threshold_db": {
             "type": "number",
-            "default": 5.0,
+            "default": 3.0,
             "minimum": 1.0,
             "maximum": 20.0,
-            "description": "Minimum dB above local average to flag as peak"
+            "description": "Minimum dB above local average to flag as peak (default: the shared detection threshold, see analysis-rules.md)"
           },
           "null_threshold_db": {
             "type": "number",
-            "default": -6.0,
+            "default": -3.0,
             "minimum": -30.0,
             "maximum": -1.0,
-            "description": "Minimum dB below local average to flag as null"
+            "description": "Minimum dB below local average to flag as null (default: the shared detection threshold, see analysis-rules.md)"
           },
           "frequency_range_hz": {
             "type": "array",
@@ -52,7 +52,7 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
             "minItems": 2,
             "maxItems": 2,
             "default": [20, 300],
-            "description": "Frequency range for mode analysis [min, max]"
+            "description": "Frequency range for mode analysis [min, max] (default: the shared modal range)"
           }
         }
       }
@@ -65,6 +65,30 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
       "measurement_id": { "type": "string" },
       "analysis_type": { "type": "string", "const": "room_mode_analysis" },
       "analysis_confidence": { "type": "string", "enum": ["high", "medium", "low", "uncertain"] },
+      "detected_issues": {
+        "type": "object",
+        "description": "The shared issue list (same as rew_analyze_room and rew_optimize_room report), restricted to frequency_range_hz",
+        "properties": {
+          "frequency_range_hz": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+          "thresholds": {
+            "type": "object",
+            "properties": { "peak_db": { "type": "number" }, "null_db": { "type": "number" } }
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": { "type": "string", "enum": ["peak", "null"] },
+                "frequency_hz": { "type": "number" },
+                "magnitude_db": { "type": "number", "description": "Peak height or null depth, positive" },
+                "q_factor": { "type": "number" },
+                "severity": { "type": "string", "enum": ["significant", "moderate", "minor", "negligible"] }
+              }
+            }
+          }
+        }
+      },
       "detected_peaks": {
         "type": "array",
         "items": {
@@ -84,12 +108,28 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
             },
             "mode_correlation": {
               "type": "object",
+              "description": "Present only when the match is unlikely to be chance (status 'matched')",
               "properties": {
                 "theoretical_mode_hz": { "type": "number" },
-                "mode_type": { "type": "string", "enum": ["axial", "tangential", "oblique"] },
+                "mode_type": { "type": "string", "enum": ["axial", "tangential"] },
                 "dimension": { "type": "string" },
-                "order": { "type": "integer" },
-                "match_error_percent": { "type": "number" }
+                "order": { "type": "integer", "description": "Axial: mode number. Tangential: n1*10 + n2" },
+                "match_error_percent": { "type": "number" },
+                "chance_match_probability": { "type": "number", "description": "0-1: how often a random frequency in the octave around the peak matches this closely" },
+                "confidence": { "type": "string", "enum": ["high", "medium", "low"], "description": "From chance_match_probability: <=0.04 high, <=0.07 medium, <=0.10 low" }
+              }
+            },
+            "mode_correlation_assessment": {
+              "type": "object",
+              "description": "Present on every peak when room_dimensions_m is given",
+              "properties": {
+                "status": { "type": "string", "enum": ["matched", "not_informative", "no_mode_nearby"] },
+                "tolerance_percent": { "type": "number", "const": 3 },
+                "nearest_mode_hz": { "type": "number" },
+                "match_error_percent": { "type": "number" },
+                "chance_match_probability": { "type": "number" },
+                "candidate_modes_in_octave": { "type": "integer" },
+                "explanation": { "type": "string" }
               }
             },
             "severity": { "type": "string", "enum": ["significant", "moderate", "minor", "negligible"] },
@@ -133,10 +173,30 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
       "mode_distribution_assessment": {
         "type": "object",
         "properties": {
-          "schroeder_frequency_hz": { "type": "number" },
           "mode_spacing_quality": { "type": "string", "enum": ["good", "fair", "poor"] },
-          "problematic_clusters": { "type": "array", "items": { "type": "object" } },
-          "mode_gaps": { "type": "array", "items": { "type": "object" } }
+          "problematic_clusters": {
+            "type": "array",
+            "description": "Coincident axial modes (within 3%) from different dimensions",
+            "items": {
+              "type": "object",
+              "properties": {
+                "frequencies_hz": { "type": "array", "items": { "type": "number" } },
+                "severity": { "type": "string", "enum": ["significant", "moderate"] }
+              }
+            }
+          },
+          "mode_gaps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "range_hz": { "type": "array", "items": { "type": "number" } },
+                "severity": { "type": "string", "enum": ["significant", "moderate", "minor"] }
+              }
+            }
+          },
+          "coincident_axial_fraction": { "type": "number" },
+          "basis": { "type": "string" }
         }
       },
       "summary": {
@@ -145,6 +205,7 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
           "total_peaks_detected": { "type": "integer" },
           "total_nulls_detected": { "type": "integer" },
           "modes_correlated": { "type": "integer" },
+          "correlations_not_informative": { "type": "integer", "description": "Peaks near a mode where mode density makes a chance match likely" },
           "primary_issues": { "type": "array", "items": { "type": "string" } },
           "glm_addressable_issues": { "type": "integer" },
           "placement_sensitive_issues": { "type": "integer" },
@@ -200,39 +261,47 @@ Axial modes are typically strongest and most problematic.
       "level_db": 82.3,
       "deviation_db": 8.7,
       "q_factor": 7.2,
-      "classification": {
-        "type": "room_mode",
-        "confidence": "high",
-        "reasoning": "Narrow peak (Q=7.2) at frequency matching axial mode"
+      "mode_correlation_assessment": {
+        "status": "not_informative",
+        "tolerance_percent": 3,
+        "nearest_mode_hz": 65.96,
+        "match_error_percent": 0.06,
+        "chance_match_probability": 0.18,
+        "candidate_modes_in_octave": 8,
+        "explanation": "Near the Length mode #2 at 66.0 Hz (0.1% error), but mode correlation is not informative here: with 8 axial and low-order tangential modes in the octave around 66.0 Hz, a random frequency lands this close to one about 18% of the time."
       },
-      "mode_correlation": {
-        "theoretical_mode_hz": 65.9,
-        "mode_type": "axial",
-        "dimension": "length",
-        "order": 2,
-        "match_error_percent": 0.15
-      },
-      "severity": "significant",
+      "severity": "moderate",
       "glm_addressable": true
     },
     {
-      "frequency_hz": 132,
-      "level_db": 78.5,
-      "deviation_db": 5.4,
-      "q_factor": 5.8,
+      "frequency_hz": 33.2,
+      "level_db": 84.1,
+      "deviation_db": 10.5,
+      "q_factor": 9.4,
       "classification": {
-        "type": "room_mode",
-        "confidence": "high",
-        "reasoning": "Harmonic of 66 Hz mode (2nd harmonic)"
+        "type": "Room mode (axial)",
+        "confidence": "medium",
+        "reasoning": "Matches the Length mode #1 at 33.0 Hz (0.7% error); with 2 axial and low-order tangential modes in the octave around 33.2 Hz, a random frequency lands this close to one about 7% of the time, so a chance match is unlikely."
       },
       "mode_correlation": {
-        "theoretical_mode_hz": 131.7,
+        "theoretical_mode_hz": 32.98,
         "mode_type": "axial",
-        "dimension": "length",
-        "order": 4,
-        "match_error_percent": 0.23
+        "dimension": "Length",
+        "order": 1,
+        "match_error_percent": 0.66,
+        "chance_match_probability": 0.07,
+        "confidence": "medium"
       },
-      "severity": "moderate",
+      "mode_correlation_assessment": {
+        "status": "matched",
+        "tolerance_percent": 3,
+        "nearest_mode_hz": 32.98,
+        "match_error_percent": 0.66,
+        "chance_match_probability": 0.07,
+        "candidate_modes_in_octave": 2,
+        "explanation": "Matches the Length mode #1 at 33.0 Hz (0.7% error); with 2 axial and low-order tangential modes in the octave around 33.2 Hz, a random frequency lands this close to one about 7% of the time, so a chance match is unlikely."
+      },
+      "severity": "significant",
       "glm_addressable": true
     }
   ],
@@ -290,31 +359,22 @@ Axial modes are typically strongest and most problematic.
   ],
   
   "mode_distribution_assessment": {
-    "schroeder_frequency_hz": 185,
     "mode_spacing_quality": "poor",
     "problematic_clusters": [
-      {
-        "center_frequency_hz": 66,
-        "bandwidth_hz": 4,
-        "modes_in_cluster": 2,
-        "dimensions_involved": ["length", "height"],
-        "expected_behavior": "Strong peak with extended decay",
-        "severity": "significant"
-      }
+      { "frequencies_hz": [65.96, 65.96], "severity": "moderate" },
+      { "frequencies_hz": [131.92, 131.92, 135.39], "severity": "significant" },
+      { "frequencies_hz": [197.88, 197.88], "severity": "moderate" }
     ],
-    "mode_gaps": [
-      {
-        "frequency_range_hz": [45, 66],
-        "gap_size_hz": 21,
-        "assessment": "Large gap may cause uneven bass response"
-      }
-    ]
+    "mode_gaps": [],
+    "coincident_axial_fraction": 0.54,
+    "basis": "54% of the 13 axial modes below 200 Hz coincide (within 3%) with another dimension's axial mode (good ≤ 25%, fair ≤ 50%); widest gap between neighbouring axial modes is a ratio of 1.46."
   },
   
   "summary": {
     "total_peaks_detected": 2,
     "total_nulls_detected": 1,
-    "modes_correlated": 2,
+    "modes_correlated": 1,
+    "correlations_not_informative": 1,
     "primary_issues": [
       "Strong modal buildup at 66 Hz (length + height mode overlap)",
       "Deep SBIR null at 82 Hz"
@@ -345,7 +405,7 @@ Axial modes are typically strongest and most problematic.
 
 ```python
 def detect_peaks(frequencies: list, spl: list,
-                 threshold_db: float = 5.0,
+                 threshold_db: float = 3.0,
                  window_octaves: float = 0.5) -> list:
     """
     Detect peaks in frequency response.
@@ -396,7 +456,7 @@ def calculate_local_average(freq: list, spl: list,
 
 ```python
 def detect_nulls(frequencies: list, spl: list,
-                 threshold_db: float = -6.0,
+                 threshold_db: float = -3.0,
                  window_octaves: float = 0.5) -> list:
     """
     Detect nulls (dips) in frequency response.
@@ -468,46 +528,15 @@ def calculate_axial_modes(length_m: float, width_m: float,
 
 ### Mode Correlation
 
-```python
-def correlate_peaks_with_modes(peaks: list, modes: list,
-                                tolerance_percent: float = 5.0) -> list:
-    """Match detected peaks with theoretical room modes."""
-    
-    for peak in peaks:
-        peak_freq = peak['frequency_hz']
-        best_match = None
-        best_error = float('inf')
-        
-        for mode in modes:
-            mode_freq = mode['frequency_hz']
-            error_pct = abs(peak_freq - mode_freq) / mode_freq * 100
-            
-            if error_pct <= tolerance_percent and error_pct < best_error:
-                best_match = mode
-                best_error = error_pct
-        
-        if best_match:
-            peak['mode_correlation'] = {
-                'theoretical_mode_hz': best_match['frequency_hz'],
-                'mode_type': best_match['mode_type'],
-                'dimension': best_match['dimension'],
-                'order': best_match['order'],
-                'match_error_percent': round(best_error, 2)
-            }
-            peak['classification'] = {
-                'type': 'room_mode',
-                'confidence': 'high' if best_error < 2.0 else 'medium',
-                'reasoning': f"Matches {best_match['dimension']} {best_match['mode_type']} mode (order {best_match['order']})"
-            }
-        else:
-            peak['classification'] = {
-                'type': 'unknown',
-                'confidence': 'low',
-                'reasoning': 'No matching theoretical mode found'
-            }
-    
-    return peaks
-```
+Peaks are correlated against axial modes and the low-order tangential modes
+(1,1), (1,2), (2,1) only, within ±3% of the mode frequency. A match is reported
+(`mode_correlation`, status `matched`) only when a random frequency in the
+octave around the peak would match as closely at most 10% of the time; above
+that, the peak's `mode_correlation_assessment` has status `not_informative`
+and no `mode_correlation` is set. Confidence comes from that chance
+probability. In a typical room only the lowest two or three axial modes can
+produce a reported match. See [analysis-rules.md](../analysis-rules.md#mode-correlation)
+for the chance estimate and the mode-distribution rating.
 
 ### SBIR (Speaker-Boundary Interference Response) Detection
 

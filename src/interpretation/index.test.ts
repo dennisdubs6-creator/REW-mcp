@@ -414,9 +414,12 @@ describe('Room Modes', () => {
     expect(statuses[4]).not.toBe('matched');
     expect(result.summary).toContain('not informative');
     // Confidence is that of the strongest match, not fixed by dimensions being present
-    const best = result.data.correlated_peaks![0].mode_correlation!.confidence;
-    expect(['high', 'medium', 'low']).toContain(result.confidence);
-    expect(result.confidence === best || result.data.correlated_peaks![1].mode_correlation!.confidence === result.confidence).toBe(true);
+    const rank = { uncertain: 0, low: 1, medium: 2, high: 3 } as const;
+    const strongest = result.data.correlated_peaks!
+      .map(p => p.mode_correlation?.confidence)
+      .filter((c): c is NonNullable<typeof c> => c !== undefined)
+      .sort((a, b) => rank[b] - rank[a])[0];
+    expect(result.confidence).toBe(strongest);
   });
 
   it('should note missing dimensions with medium confidence', () => {

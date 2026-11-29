@@ -17,18 +17,24 @@ import {
   calculateTheoreticalModes,
   correlatePeaksWithModes,
   calculateSchroederFrequency,
-  assessModeDistribution
+  assessModeDistribution,
+  markDetectedModes
 } from '../analysis/room-modes.js';
 
 export interface RoomModesData {
   theoretical_modes: TheoreticalMode[];
   schroeder_frequency_hz?: number;
   mode_spacing_quality?: 'good' | 'fair' | 'poor';
+  /** How the mode-spacing rating was reached. */
+  mode_spacing_basis?: string;
   problematic_clusters?: Array<{ frequencies_hz: number[]; severity: Severity }>;
   mode_gaps?: Array<{ range_hz: [number, number]; severity: Severity }>;
+  /** Every peak, each with a `mode_correlation_assessment`; only matches unlikely to be chance carry `mode_correlation`. */
   correlated_peaks?: DetectedPeak[];
   dimensions_provided: boolean;
 }
+
+const CONFIDENCE_RANK: Record<ConfidenceLevel, number> = { uncertain: 0, low: 1, medium: 2, high: 3 };
 
 const FEET_TO_METERS = 0.3048;
 
@@ -52,6 +58,7 @@ export function interpretRoomModes(
   let theoreticalModes: TheoreticalMode[] = [];
   let schroederFreq: number | undefined;
   let modeSpacingQuality: 'good' | 'fair' | 'poor' | undefined;
+  let modeSpacingBasis: string | undefined;
   let problematicClusters: Array<{ frequencies_hz: number[]; severity: Severity }> | undefined;
   let modeGaps: Array<{ range_hz: [number, number]; severity: Severity }> | undefined;
   let correlatedPeaks: DetectedPeak[] | undefined;
@@ -67,27 +74,13 @@ export function interpretRoomModes(
 
     theoreticalModes = calculateTheoreticalModes(dimensionsMeters, 300);
     schroederFreq = calculateSchroederFrequency(dimensionsMeters, rt60 ?? 0.3);
-    const distribution = assessModeDistribution(theoreticalModes);
+    const distribution = assessModeDistribution(dimensionsMeters);
     modeSpacingQuality = distribution.mode_spacing_quality;
+    modeSpacingBasis = distribution.basis;
     problematicClusters = distribution.problematic_clusters;
     modeGaps = distribution.mode_gaps;
-    correlatedPeaks = correlatePeaksWithModes(peaks, theoreticalModes);
-
-    // Mark theoretical modes that matched detected peaks
-    for (const peak of correlatedPeaks) {
-      if (peak.mode_correlation) {
-        const mode = theoreticalModes.find(
-          m =>
-            m.mode_type === peak.mode_correlation!.mode_type &&
-            m.dimension === peak.mode_correlation!.dimension &&
-            m.order === peak.mode_correlation!.order
-        );
-        if (mode) {
-          mode.detected_in_measurement = true;
-          mode.matched_peak_hz = peak.frequency_hz;
-        }
-      }
-    }
+    correlatedPeaks = correlatePeaksWithModes(peaks, dimensionsMeters);
+    markDetectedModes(theoreticalModes, correlatedPeaks);
   }
 
   // Build data result
@@ -95,6 +88,7 @@ export function interpretRoomModes(
     theoretical_modes: theoreticalModes,
     schroeder_frequency_hz: schroederFreq,
     mode_spacing_quality: modeSpacingQuality,
+    mode_spacing_basis: modeSpacingBasis,
     problematic_clusters: problematicClusters,
     mode_gaps: modeGaps,
     correlated_peaks: correlatedPeaks,
@@ -110,8 +104,7 @@ export function interpretRoomModes(
   // Determine overall severity
   const severity = calculateSeverity(data, peaks);
 
-  // Confidence depends on whether dimensions were provided
-  const confidence: ConfidenceLevel = hasDimensions ? 'high' : 'medium';
+  const confidence = calculateConfidence(data);
 
   return {
     data,
@@ -146,7 +139,9 @@ function generateSummary(data: RoomModesData, peaks: DetectedPeak[]): string {
   const obliqueCount = theoretical_modes.filter(m => m.mode_type === 'oblique').length;
 
   const correlatedCount = correlated_peaks?.filter(p => p.mode_correlation).length ?? 0;
-  const matchPercent = correlatedCount > 0 ? Math.round((correlatedCount / theoretical_modes.length) * 100) : 0;
+  const notInformative = correlated_peaks?.filter(
+    p => p.mode_correlation_assessment?.status === 'not_informative'
+  ) ?? [];
 
   let summary = `Room has ${axialCount} axial modes, ${tangentialCount} tangential modes`;
   if (obliqueCount > 0) {
@@ -159,23 +154,35 @@ function generateSummary(data: RoomModesData, peaks: DetectedPeak[]): string {
               `(below this, room modes dominate the response). `;
   }
 
+  const peakCount = correlated_peaks?.length ?? 0;
   if (correlatedCount > 0) {
-    summary += `${correlatedCount} theoretical modes (${matchPercent}%) match detected peaks in measurement. `;
+    summary += `${correlatedCount} of ${peakCount} detected peaks match an axial or low-order tangential mode ` +
+              `closely enough that a chance match is unlikely. `;
+  }
+  if (notInformative.length > 0) {
+    const frequencies = notInformative.map(p => `${Math.round(p.frequency_hz)} Hz`).join(', ');
+    summary += `Mode correlation is not informative for ${notInformative.length} peak(s) (${frequencies}): ` +
+              `modes are so dense there that a random frequency would match one by chance. `;
   }
 
   if (mode_spacing_quality) {
+    const significantClusters = problematic_clusters?.filter(c => c.severity === 'significant').length ?? 0;
+    const coincidentClusters = problematic_clusters?.length ?? 0;
+    const wideGaps = mode_gaps?.filter(g => g.severity !== 'minor').length ?? 0;
     if (mode_spacing_quality === 'poor') {
       summary += `Mode distribution quality is POOR - `;
-      if (problematic_clusters && problematic_clusters.length > 0) {
-        summary += `${problematic_clusters.length} significant mode clusters found. `;
+      if (coincidentClusters > 0) {
+        summary += `${coincidentClusters} groups of coincident axial modes` +
+                  (significantClusters > 0 ? ` (${significantClusters} where all three dimensions coincide)` : '') +
+                  `. `;
       }
-      if (mode_gaps && mode_gaps.length > 0) {
-        summary += `${mode_gaps.length} significant gaps in mode distribution. `;
+      if (wideGaps > 0) {
+        summary += `${wideGaps} wide gaps between axial modes. `;
       }
     } else if (mode_spacing_quality === 'fair') {
-      summary += `Mode distribution quality is FAIR - some clustering and gaps present. `;
+      summary += `Mode distribution quality is FAIR - some coincident axial modes or wide gaps. `;
     } else {
-      summary += `Mode distribution quality is GOOD - relatively even spacing. `;
+      summary += `Mode distribution quality is GOOD - axial modes are spread without major coincidences. `;
     }
   }
 
@@ -251,6 +258,20 @@ function generateRecommendations(data: RoomModesData): Recommendation[] {
   }
 
   return recommendations;
+}
+
+/**
+ * Confidence of the room-mode interpretation. With dimensions it is that of
+ * the strongest mode match, or 'medium' when no peak matched (theoretical
+ * modes assume an ideal rigid rectangular room).
+ */
+function calculateConfidence(data: RoomModesData): ConfidenceLevel {
+  if (!data.dimensions_provided) return 'medium';
+  const matchConfidences = (data.correlated_peaks ?? [])
+    .map(p => p.mode_correlation?.confidence)
+    .filter((c): c is ConfidenceLevel => c !== undefined);
+  if (matchConfidences.length === 0) return 'medium';
+  return matchConfidences.reduce((best, c) => (CONFIDENCE_RANK[c] > CONFIDENCE_RANK[best] ? c : best));
 }
 
 /**

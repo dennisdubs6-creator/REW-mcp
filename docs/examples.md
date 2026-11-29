@@ -244,13 +244,11 @@ This document provides example LLM interaction patterns and expected MCP server 
       "frequency_hz": 66,
       "deviation_db": 8.7,
       "q_factor": 7.2,
-      "classification": "room_mode",
-      "mode_correlation": {
-        "theoretical_mode_hz": 65.9,
-        "mode_type": "axial",
-        "dimension": "length",
-        "order": 2,
-        "match_confidence": "high"
+      "mode_correlation_assessment": {
+        "status": "not_informative",
+        "nearest_mode_hz": 65.96,
+        "chance_match_probability": 0.18,
+        "explanation": "Near the Length mode #2 at 66.0 Hz (0.1% error), but mode correlation is not informative here: with 8 axial and low-order tangential modes in the octave around 66.0 Hz, a random frequency lands this close to one about 18% of the time."
       }
     },
     {
@@ -268,13 +266,10 @@ This document provides example LLM interaction patterns and expected MCP server 
       "frequency_hz": 132,
       "deviation_db": 5.4,
       "q_factor": 5.8,
-      "classification": "room_mode",
-      "mode_correlation": {
-        "theoretical_mode_hz": 131.7,
-        "mode_type": "axial",
-        "dimension": "length",
-        "order": 4,
-        "match_confidence": "high"
+      "mode_correlation_assessment": {
+        "status": "not_informative",
+        "nearest_mode_hz": 131.92,
+        "chance_match_probability": 0.24
       }
     }
   ],
