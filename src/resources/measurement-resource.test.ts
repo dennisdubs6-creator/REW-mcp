@@ -30,9 +30,9 @@ function createMockMeasurement(overrides: Partial<StoredMeasurement> = {}): Stor
       bass_avg_db: 75,
       midrange_avg_db: 76,
       treble_avg_db: 74,
-      variance_20_200hz_db: 5,
-      variance_200_2000hz_db: 3,
-      variance_2000_20000hz_db: 2,
+      range_20_200hz_db: 5,
+      range_200_2000hz_db: 3,
+      range_2000_20000hz_db: 2,
     },
     data_quality: {
       confidence: 'high',

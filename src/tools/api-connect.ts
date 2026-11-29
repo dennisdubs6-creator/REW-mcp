@@ -6,7 +6,7 @@
  */
 
 import { z } from 'zod';
-import { createREWApiClient, REWApiClient } from '../api/rew-client.js';
+import { createREWApiClient, REWApiClient, rewHostProblem, urlHost } from '../api/rew-client.js';
 import type { ToolResponse } from '../types/index.js';
 import { tuiEventBus } from '../events/index.js';
 
@@ -17,20 +17,23 @@ export const ApiConnectInputSchema = z.object({
   timeout_ms: z.number().int().min(1000).max(60000).default(10000)
     .describe('Connection timeout in milliseconds'),
   host: z.string().default('127.0.0.1')
-    .describe('Host address (default localhost)')
+    .superRefine((host, ctx) => {
+      const problem = rewHostProblem(host);
+      if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+    })
+    .describe('Host address: 127.0.0.1 (default), localhost or ::1. Any other host needs REW_ALLOW_REMOTE_HOST=1 in the server environment')
 });
 
 export type ApiConnectInput = z.infer<typeof ApiConnectInputSchema>;
 
 export interface ApiConnectResult {
-  status: 'connected' | 'error';
+  status: 'connected';
   rew_version?: string;
   measurements_available: number;
   api_capabilities: {
     pro_features: boolean;
     blocking_mode: boolean;
   };
-  error_message?: string;
   diagnostics?: {
     server_responding: boolean;
     openapi_available: boolean;
@@ -69,7 +72,7 @@ export async function executeApiConnect(input: ApiConnectInput): Promise<ToolRes
       timeout: validated.timeout_ms
     });
 
-    const testedUrl = `http://${validated.host}:${validated.port}`;
+    const testedUrl = `http://${urlHost(validated.host)}:${validated.port}`;
 
     // First run a health check to get diagnostics
     const healthCheck = await activeClient.healthCheck();
@@ -79,17 +82,13 @@ export async function executeApiConnect(input: ApiConnectInput): Promise<ToolRes
 
     if (!connectionStatus.connected) {
       activeClient = null;
-      
+
       return {
-        status: 'success',
-        data: {
-          status: 'error',
-          measurements_available: 0,
-          api_capabilities: {
-            pro_features: false,
-            blocking_mode: false
-          },
-          error_message: connectionStatus.error_message || 'Failed to connect to REW API',
+        status: 'error',
+        error_type: 'connection_error',
+        message: connectionStatus.error_message || 'Failed to connect to REW API',
+        suggestion: 'Start REW with its API enabled (Preferences → API → Start, or launch REW with -api), then connect again',
+        details: {
           diagnostics: {
             server_responding: healthCheck.server_responding,
             openapi_available: healthCheck.openapi_available,
@@ -131,7 +130,7 @@ export async function executeApiConnect(input: ApiConnectInput): Promise<ToolRes
         status: 'error',
         error_type: 'validation_error',
         message: `Invalid input: ${error.errors.map(e => e.message).join(', ')}`,
-        suggestion: 'Check that port and timeout values are within valid ranges'
+        suggestion: 'Check that port and timeout values are within valid ranges, and that host is 127.0.0.1, localhost or ::1 (or set REW_ALLOW_REMOTE_HOST=1 for another machine)'
       };
     }
 

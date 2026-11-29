@@ -12,6 +12,8 @@ export interface DetectedIssue {
   magnitude_db: number;
   q_factor: QFactor;
   severity: Severity;
+  /** A null whose bottom is within 10 dB of the noise in its band: at least `magnitude_db` deep. */
+  depth_is_lower_bound?: true;
 }
 
 /** The issue list for one measurement, with the rules it was detected under. */

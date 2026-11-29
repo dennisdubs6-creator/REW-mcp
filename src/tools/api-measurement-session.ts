@@ -9,8 +9,18 @@
 import { z } from 'zod';
 import { getActiveApiClient } from './api-connect.js';
 import { REWApiError } from '../api/rew-api-error.js';
+import { SWEEP_MEASURE_COMMAND } from '../api/schemas.js';
 import type { ToolResponse } from '../types/index.js';
 import { tuiEventBus } from '../events/index.js';
+import {
+  LevelCapError,
+  describeOutput,
+  describeSweepDuration,
+  levelCapDbfs,
+  levelCapErrorResponse,
+  verifyRewLevel,
+  type Playback
+} from './level-cap.js';
 import {
   createSession,
   getSession,
@@ -55,6 +65,8 @@ export interface ApiMeasurementSessionResult {
   measurements?: SessionMeasurement[];
   session?: SessionState;
   active_sessions?: SessionState[];
+  /** What measure played: level, output and duration. */
+  playback?: Playback;
 }
 
 /**
@@ -192,15 +204,23 @@ export async function executeApiMeasurementSession(
         const beforeMeasurements = await client.listMeasurements();
         const beforeCount = beforeMeasurements.length;
 
-        // Trigger measurement
-        const measureResult = await client.executeMeasureCommand('Measure');
+        // Read back the level REW will sweep at and refuse above the cap
+        const playback: Playback = {
+          level_dbfs: await verifyRewLevel('measurement', () => client.getMeasureLevel()),
+          cap_dbfs: levelCapDbfs(),
+          output: await describeOutput(client),
+          duration: await describeSweepDuration(client)
+        };
 
-        // Handle 403 status: Pro license required
-        if (measureResult.status === 403) {
+        // Trigger measurement
+        const measureResult = await client.executeMeasureCommand(SWEEP_MEASURE_COMMAND);
+
+        // REW answers 401 or 403 when the Pro licence is missing
+        if (!measureResult.success && (measureResult.pro_license_required || measureResult.status === 401 || measureResult.status === 403)) {
           return {
             status: 'error',
             error_type: 'license_error',
-            message: 'REW Pro license required for automated measurements',
+            message: `REW Pro license required for automated measurements (HTTP ${measureResult.status})${measureResult.message ? `. REW said: "${measureResult.message}"` : ''}`,
             suggestion: 'Upgrade to REW Pro: https://www.roomeqwizard.com/wizardpurchase.html'
           };
         }
@@ -267,9 +287,10 @@ export async function executeApiMeasurementSession(
             session_id: validated.session_id,
             sequence_step: newSequenceStep,
             next_step: nextStep,
-            message: `Measurement complete: ${measurementName}`,
+            message: `Measurement complete: ${measurementName} (${playback.level_dbfs} dBFS on ${playback.output}, ${playback.duration})`,
             guidance,
-            measurements: updatedMeasurements
+            measurements: updatedMeasurements,
+            playback
           }
         };
       }
@@ -378,6 +399,10 @@ export async function executeApiMeasurementSession(
     }
 
   } catch (error) {
+    if (error instanceof LevelCapError) {
+      return levelCapErrorResponse(error);
+    }
+
     if (error instanceof z.ZodError) {
       return {
         status: 'error',

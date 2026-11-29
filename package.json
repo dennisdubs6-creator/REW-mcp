@@ -1,6 +1,6 @@
 {
   "name": "rew-mcp",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "MCP server for Room EQ Wizard measurement analysis. Enables AI-assisted speaker placement decisions and validation of Genelec GLM calibration.",
   "type": "module",
   "mcpName": "io.github.koltyj/rew-mcp",
@@ -38,6 +38,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:live": "vitest run --config vitest.live.config.ts",
+    "schemas": "UPDATE_OUTPUT_SCHEMAS=1 vitest run src/tools/output-schemas.test.ts",
     "lint": "eslint src --no-warn-ignored",
     "lint:fix": "eslint src --fix --no-warn-ignored",
     "prepare": "npm run build",
@@ -72,7 +74,7 @@
     "node": ">=20.0.0"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.25.2",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "ink": "^6.8.0",
     "ink-spinner": "^5.0.0",
     "react": "^19.2.4",

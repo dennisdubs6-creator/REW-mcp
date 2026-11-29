@@ -68,7 +68,7 @@ rew_api_calibrate_spl({
 })
 ```
 
-This plays pink noise at -20 dBFS and starts the SPL meter with C-weighting, Slow response. Wait for user confirmation that they hear the pink noise before proceeding.
+This plays pink noise at -20 dBFS and starts the SPL meter with C-weighting, Slow response. Tell the user before calling it, so they can turn the monitor volume down. It refuses if the server's level cap (-12 dBFS unless `REW_MAX_LEVEL_DBFS` changes it) is below -20 dBFS or the generator level cannot be read back. Wait for user confirmation that they hear the pink noise before proceeding.
 
 ### Phase 2: Check Loop
 
@@ -356,10 +356,11 @@ rew_optimize_room({
 The `target_frequency_hz` and `target_category` must match the issue from the recommendation (pass its `issue_category`). `target_category` is one of `peak`, `null`, `sbir`, `room_modes`, `sub_integration`, `lr_symmetry`; any other value is a `validation_error`.
 
 Result classification (`improvement_type`) compares the same feature before and after (matched within 1/3 octave; when none is detected nearby, the after-level is read from the new measurement at the original frequency, never assumed to be 0 dB):
-- `improved` -- the feature is at least 1 dB smaller. Proceed to next recommendation.
-- `unchanged` -- less than 1 dB of change (measurement repeatability). Try a different direction or magnitude.
+- `improved` -- the feature is at least 1 dB smaller and resolved (under the detection threshold or a severity step lower). Proceed to next recommendation.
+- `slightly_improved` -- at least 1 dB smaller but still in the same severity band. Keep working on this issue, then validate again.
+- `unchanged` -- less than `unchanged_bound_db` of change: 1 dB assumed (`repeatability_not_measured`), or the larger of 1 dB and twice the measured repeatability when a measurement is an average of repeats (`rew_average_measurements` with `measurement_type: "repeats"`). Try a different direction or magnitude.
 - `worsened` -- at least 1 dB larger. Revert the change.
-- `moved` -- the feature is at a different frequency (`after_feature.frequency_hz`) with about the same depth. It shifted, not went away: re-measure and reassess with `get_recommendation` on the new measurement.
+- `moved` -- the feature is at a different frequency up to an octave away (`after_feature.frequency_hz`) with about the same depth. It shifted, not went away: re-measure and reassess with `get_recommendation` on the new measurement.
 - `not_measurable` -- no data at the issue frequency; see `reason`.
 
 ### Check Progress

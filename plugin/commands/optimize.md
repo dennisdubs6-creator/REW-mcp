@@ -10,7 +10,7 @@ Run the iterative room optimization loop. The core principle is: one change at a
 
 Call `rew_api_connect` with default parameters. If connection fails, stop and tell the user to launch REW with the API enabled.
 
-Check for an active measurement session by calling `rew_api_measurement_session` with action `get_status`. If a session exists, use it. If not, tell the user to run `/rew:calibrate` or `/rew:analyze` first so measurements are available, then stop.
+Check for an active measurement session by calling `rew_api_measurement_session` with action `get_status`. If a session exists, use it. If not, tell the user to run `/rew-mcp-toolkit:calibrate` or `/rew-mcp-toolkit:analyze` first so measurements are available, then stop.
 
 Call `rew_api_list_measurements` to see what measurements are available. Identify the most recent L/R/Sub measurements (their REW UUIDs, also listed in the session's `measurements`).
 
@@ -49,10 +49,11 @@ Call `rew_optimize_room` with action `validate_adjustment`. Provide:
 - `target_category`: the recommendation's `issue_category` (one of peak, null, sbir, room_modes, sub_integration, lr_symmetry; anything else is a validation error)
 
 Present the validation result (`improvement_type`), which compares the same feature before and after:
-- **Improved**: the feature is at least 1 dB smaller. Tell the user how much (`pre_value_db` → `post_value_db`) and move to the next issue.
-- **Unchanged**: less than 1 dB of change, within measurement repeatability. The adjustment may not have been large enough, or this issue may not be addressable with this approach. Suggest an alternative.
+- **Improved**: the feature is at least 1 dB smaller and resolved (under the 3 dB detection threshold, or at least one severity step lower). Tell the user how much (`pre_value_db` → `post_value_db`) and move to the next issue.
+- **Slightly improved** (`slightly_improved`): at least 1 dB smaller but still in the same severity band. A small improvement, not done: keep working on this issue (take the same adjustment further or try another) and validate again.
+- **Unchanged**: less than the unchanged bound (`unchanged_bound_db`): 1 dB assumed, or twice the measured repeatability when the pre-measurement is an average of repeats (`rew_average_measurements` with `measurement_type: "repeats"`). `repeatability_not_measured` in the limitations means the 1 dB was assumed. The adjustment may not have been large enough, or this issue may not be addressable with this approach. Suggest an alternative.
 - **Worsened**: the feature is at least 1 dB larger. Tell the user to revert to the previous position and try a different direction.
-- **Moved**: the feature is still there at about the same depth, at a different frequency (`after_feature.frequency_hz`). It has shifted, not gone. Re-measure to confirm, then go back to step 1 with the new measurement to reassess.
+- **Moved**: the feature is still there at about the same depth, at a different frequency up to an octave away (`after_feature.frequency_hz`). It has shifted, not gone. Re-measure to confirm, then go back to step 1 with the new measurement to reassess.
 - **not_measurable**: the measurements have no data at the issue frequency; give the `reason` and re-measure.
 
 When `after_feature.detected` is false, no feature is detected near the original frequency any more; `post_value_db` is the level the new measurement actually has there.
@@ -72,7 +73,7 @@ Present the progress assessment:
 
 If `should_stop` is true or the user is satisfied:
 - Present a final summary of all adjustments made and their results
-- Suggest running `/rew:analyze` for a fresh comprehensive analysis of the optimized room
+- Suggest running `/rew-mcp-toolkit:analyze` for a fresh comprehensive analysis of the optimized room
 - Congratulate the user
 
 If more recommendations remain and the user wants to continue:

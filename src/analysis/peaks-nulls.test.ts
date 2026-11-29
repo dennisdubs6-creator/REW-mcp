@@ -115,7 +115,7 @@ describe('Peak and Null Detection', () => {
       
       const stats = calculateQuickStats(fr);
       
-      expect(stats.variance_20_200hz_db).toBeGreaterThan(10);
+      expect(stats.range_20_200hz_db).toBeGreaterThan(10);
     });
 
     it('should handle missing frequency ranges', () => {

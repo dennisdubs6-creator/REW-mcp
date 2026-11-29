@@ -4,8 +4,10 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
 
 ## MCP Tool Definition
 
-> **Reference**: MCP Tools Specification (Protocol Version 2025-06-18)
-> https://modelcontextprotocol.io/specification/2025-06-18/server/tools
+> **Reference**: MCP Tools Specification (Protocol Version 2025-11-25)
+> https://modelcontextprotocol.io/specification/2025-11-25/server/tools
+>
+> The `outputSchema` below is a hand-written guide to the fields. The schema the server declares in `tools/list` is generated from `RoomModesResult` (`src/tools/room-modes.ts`); where the two differ, the declared one is right.
 
 ```json
 {
@@ -65,6 +67,17 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
   },
   "outputSchema": {
     "type": "object",
+    "$defs": {
+      "mode_shape": {
+        "type": "object",
+        "description": "A mode's pressure shape at the given positions in a rigid rectangular room, -1 to 1 (0 on a node)",
+        "properties": {
+          "at_speaker": { "type": "number" },
+          "at_listener": { "type": "number" },
+          "node_at": { "type": "array", "items": { "type": "string", "enum": ["speaker", "listener"] }, "description": "Positions with |shape| below 0.3" }
+        }
+      }
+    },
     "properties": {
       "measurement_id": { "type": "string" },
       "analysis_type": { "type": "string", "const": "room_mode_analysis" },
@@ -121,7 +134,8 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
                 "order": { "type": "integer", "description": "Axial: mode number. Tangential: n1*10 + n2" },
                 "match_error_percent": { "type": "number" },
                 "chance_match_probability": { "type": "number", "description": "0-1: how often a random frequency in the octave around the peak matches this closely" },
-                "confidence": { "type": "string", "enum": ["high", "medium", "low"], "description": "From chance_match_probability: <=0.04 high, <=0.07 medium, <=0.10 low" }
+                "confidence": { "type": "string", "enum": ["high", "medium", "low"], "description": "From chance_match_probability: <=0.04 high, <=0.07 medium, <=0.10 low" },
+                "mode_shape": { "$ref": "#/$defs/mode_shape", "description": "Only with speaker and listener positions" }
               }
             },
             "mode_correlation_assessment": {
@@ -133,7 +147,30 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
                 "nearest_mode_hz": { "type": "number" },
                 "match_error_percent": { "type": "number" },
                 "chance_match_probability": { "type": "number" },
-                "candidate_modes_in_octave": { "type": "integer" },
+                "candidate_modes_in_octave": { "type": "integer", "description": "With positions, only the modes the positions make a candidate" },
+                "nearest_mode_shape": { "$ref": "#/$defs/mode_shape", "description": "Only with positions, when a mode is within tolerance" },
+                "positions_rule": {
+                  "type": "object",
+                  "description": "Only with speaker and listener positions: peaks are compared with modes both positions couple to, nulls with modes the speaker or the listener sits near the node of (rigid rectangular room)",
+                  "properties": {
+                    "feature": { "type": "string", "enum": ["peak", "null"] },
+                    "coupling_threshold": { "type": "number", "const": 0.3 },
+                    "ruled_out_modes": {
+                      "type": "array",
+                      "description": "Modes within tolerance the positions rule out",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "frequency_hz": { "type": "number" },
+                          "mode_type": { "type": "string", "enum": ["axial", "tangential"] },
+                          "dimension": { "type": "string" },
+                          "order": { "type": "integer" },
+                          "mode_shape": { "$ref": "#/$defs/mode_shape" }
+                        }
+                      }
+                    }
+                  }
+                },
                 "explanation": { "type": "string" }
               }
             },
@@ -297,6 +334,18 @@ where:
   L = room dimension (meters)
 ```
 
+### Mode Shapes and Positions
+
+With `positions`, each candidate mode's pressure shape is computed at the
+measured speaker and at the listener, `ψ = cos(n_w·π·x/W)·cos(n_l·π·y/L)·cos(n_h·π·z/H)`
+in a rigid rectangular room (0 on a node). A peak is compared only with modes
+both positions couple to (|ψ| ≥ 0.3 at each); a null only with modes the
+speaker or the listener sits near the node of. The chance rule is unchanged,
+over the modes compared, so a true match is reported again without raising the
+chance of a false one. `mode_shape` is
+`{ "at_speaker": number, "at_listener": number, "node_at": ["speaker" | "listener"] }`.
+See [analysis-rules.md, "Mode shapes at the given positions"](../analysis-rules.md#mode-shapes-at-the-given-positions).
+
 ### Mode Types
 
 | Type | Description | Formula |
@@ -314,6 +363,8 @@ Axial modes are typically strongest and most problematic.
   "measurement_id": "meas_L_pre_glm",
   "analysis_type": "room_mode_analysis",
   "analysis_confidence": "high",
+
+  "signal_to_noise": { "status": "not_measured", "reason": "The measurement has no impulse response, ..." },
 
   "detected_issues": {
     "frequency_range_hz": [20, 300],
@@ -411,6 +462,12 @@ Axial modes are typically strongest and most problematic.
       "causes": { "...": "as above" }
     }
   ],
+
+  // With an impulse response in the measurement (rew_api_get_measurement include_ir: true),
+  // signal_to_noise is measured per octave band and a null whose bottom is within 10 dB of
+  // the noise in its band adds "depth_is_lower_bound": true and "noise_level_db": it is at
+  // least depth_db deep, the call lists low_snr, and its depth raises no cause's grade
+  // (docs/analysis-rules.md "Signal-to-noise"). Without one, snr_not_measured is listed.
   
   "theoretical_room_modes": [
     {
@@ -519,7 +576,8 @@ In short:
    below and above the candidate. The window starts at ±1/4 octave and is
    widened to 4 × the feature's half-depth half-width (up to 2 octaves), so a
    broad feature is measured at its true depth rather than against its own
-   skirts.
+   skirts. The flanks leave out the other peaks and nulls, so a neighbour does
+   not change the depth.
 3. **Acceptance.** The deviation must reach the threshold (default ≥ +3 dB for
    a peak, ≤ −3 dB for a null; overridable with `analysis_options`), and the
    candidate must stand out from each flank by at least half the threshold. A
@@ -527,6 +585,9 @@ In short:
 4. **Q** is the parametric-EQ Q from the half-depth points. When a half-depth
    point is not resolved inside the data, `q_factor` is `"undetermined"` and
    the depth is a lower bound; no bandwidth is assumed.
+5. **Frequency** (`frequency_hz`) is the extremum: the middle of the feature's
+   top (the points within 15% of its depth of the extreme level), not the
+   midpoint of the half-depth points.
 
 ### Theoretical Mode Calculation
 
@@ -586,11 +647,13 @@ derived from the inputs given. Without `room_dimensions` the transition
 frequency is 300 Hz and room modes are only `possible`; with them it is the
 room's Schroeder frequency, and a feature on a computed mode lists that mode
 alongside speaker-boundary interference with "repositioning the speaker may
-not move it". Speaker-boundary interference is `likely` only when the given
-speaker and listener positions predict a boundary null there (and the output
-then carries `room_positions_used` and the `geometry_predicted` limitation);
-otherwise it is at most `possible`. Above the transition frequency no boundary
-or modal cause is offered. The full rules are in
+not move it". With speaker and listener positions, a null a room surface
+predicts names that surface (and the output carries `room_positions_used` and
+the `geometry_predicted` limitation); speaker-boundary interference is `likely`
+only when that surface can cut the null's depth and the match is unlikely to be
+chance or the measurement's impulse response shows the surface's reflection,
+otherwise at most `possible`. Above the transition frequency no modal cause is
+offered, and a boundary cause only with positions, up to 500 Hz. The full rules are in
 [analysis-rules.md, "Cause attribution"](../analysis-rules.md#cause-attribution).
 
 ```json
@@ -604,7 +667,8 @@ or modal cause is offered. The full rules are in
     "evidence": "string - what the grade rests on and what is missing",
     "quarter_wave_distance": "{ metres, feet } - sbir only: a boundary this far from the speaker would produce the null (information, not an instruction)",
     "mode": "{ frequency_hz, mode_type, dimension, order, match_error_percent, correlation } - room_mode with dimensions",
-    "predicted_boundary_nulls": "[{ surface, speaker_id, predicted_hz, predicted_range_hz: { low_hz, high_hz }, path_difference_m }] - sbir, only when positions were used: the surfaces predicting this null (empty when none does)"
+    "predicted_boundary_nulls": "[{ surface, speaker_id, predicted_hz, predicted_range_hz: { low_hz, high_hz }, path_difference_m, deepest_null_db, explains_depth: boolean | null, confirmed_by_impulse_response: boolean | null }] - sbir, only when positions were used: the surfaces predicting this null (empty when none does)",
+    "chance_match_probability": "number 0-1 - sbir, only when positions were used: share of the ±½-octave band around the null covered by the six surfaces' predicted ranges"
   }],
   "speaker_move_may_not_move_it": "boolean - the feature falls on a computed room mode (false when the positions make SBIR likely and the mode is only possible)",
   "explanation": "string - the candidates in a sentence, worded to their grades"

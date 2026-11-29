@@ -1,6 +1,6 @@
 # Spec: Comparison findings (original, similar projects, methodology)
 
-Status: ready-for-agent, except tickets 16 (`needs-info`), 17 and 19 (`needs-triage`)
+Status: ready-for-agent, except ticket 16 (`needs-info`). Tickets 17 and 19 were decided on 2026-11-29; see their Comments.
 Source: comparison of this fork with the original (`koltyj/REW-mcp`, `upstream/main` at 1d1f754), with `daredoole/audio-calibration-mcp` and other REW servers, and an acoustics review, 2026-11-29. Builds on `.scratch/trustworthy-advice/` and `.scratch/3d-room/`.
 
 ## Problem Statement

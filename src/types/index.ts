@@ -5,6 +5,7 @@
  */
 
 import type { CauseAssessment } from './causes.js';
+import type { SignalToNoise } from './signal-to-noise.js';
 
 // ============================================================================
 // Speaker and Measurement Metadata
@@ -95,9 +96,12 @@ export interface QuickStats {
   bass_avg_db: number;
   midrange_avg_db: number;
   treble_avg_db: number;
-  variance_20_200hz_db: number;
-  variance_200_2000hz_db: number;
-  variance_2000_20000hz_db: number;
+  /** Band range (max − min SPL), 20-200 Hz, dB. */
+  range_20_200hz_db: number;
+  /** Band range (max − min SPL), 200-2000 Hz, dB. */
+  range_200_2000hz_db: number;
+  /** Band range (max − min SPL), 2000-20000 Hz, dB. */
+  range_2000_20000hz_db: number;
 }
 
 // ============================================================================
@@ -133,6 +137,68 @@ export interface StoredMeasurement {
   parsed_file_metadata: ParsedFileMetadata;
   /** REW's UUID for a measurement fetched through the REW API; accepted wherever a measurement ID is. */
   rew_uuid?: string;
+  /**
+   * How much the repeated sweeps this measurement was averaged from differ
+   * (`rew_average_measurements` with `measurement_type: "repeats"`). Absent
+   * when it was not measured; validation then assumes 1 dB.
+   */
+  repeatability?: MeasurementRepeatability;
+  /**
+   * REW's own broadband `signalToNoisedB` from its measurement summary, when
+   * REW sent one (`rew_api_get_measurement`). Recorded only: what REW measures
+   * with it is not verified, so no claim is graded from it. The per-band
+   * figure is computed from the impulse response (src/analysis/signal-to-noise.ts).
+   */
+  rew_signal_to_noise_db?: number;
+}
+
+// ============================================================================
+// Repeatability
+// ============================================================================
+
+/** Repeatability in one third-octave band. */
+export interface RepeatabilityBand {
+  /** Nominal band centre, Hz (IEC 61260 base-10 series). */
+  center_hz: number;
+  /** Band edges, Hz: the exact centre × 10^(∓1/20). */
+  low_hz: number;
+  high_hz: number;
+  /**
+   * Sample standard deviation (N − 1) of the level-aligned sweeps, dB:
+   * the per-point variances across sweeps pooled over the band's points.
+   */
+  std_dev_db: number;
+  /** Frequency points in the band. */
+  points: number;
+}
+
+/** A sweep that differs from the others by much more than they differ among themselves. */
+export interface RepeatabilityOutlier {
+  measurement_id: string;
+  /** Band where it differs most, nominal centre Hz. */
+  band_center_hz: number;
+  /** Its RMS difference from the per-point median of all sweeps in that band, dB. */
+  deviation_db: number;
+}
+
+/**
+ * Measured repeatability of repeated sweeps of one position
+ * (docs/analysis-rules.md, "Measured repeatability").
+ */
+export interface MeasurementRepeatability {
+  /** Always the sample standard deviation with N − 1. */
+  statistic: 'sample_std_dev_db';
+  /** Number of sweeps the estimate rests on. */
+  sweeps: number;
+  /** The sweeps, in input order. */
+  source_measurement_ids: string[];
+  /** Band each sweep's mean level was aligned over before the spread was taken, Hz. */
+  level_alignment_range_hz: [number, number];
+  /** Per third-octave band, low to high. */
+  bands: RepeatabilityBand[];
+  /** The band with the largest standard deviation. */
+  worst_band: { center_hz: number; std_dev_db: number };
+  outliers: RepeatabilityOutlier[];
 }
 
 // ============================================================================
@@ -161,6 +227,44 @@ export interface ModeCorrelation {
   chance_match_probability: number;
   /** Derived from `chance_match_probability`, never fixed. */
   confidence: ConfidenceLevel;
+  /** The mode's shape at the given speaker and listener positions; absent without positions. */
+  mode_shape?: ModeShapeAtPositions;
+}
+
+/** A position that can sit near a mode's node. */
+export type ModeNodePosition = 'speaker' | 'listener';
+
+/**
+ * A mode's pressure shape at the given speaker and listener positions, in a
+ * rigid rectangular room: -1 to 1, 0 on a node.
+ */
+export interface ModeShapeAtPositions {
+  at_speaker: number;
+  at_listener: number;
+  /** The positions whose |shape| is below the coupling threshold: they sit near the mode's node. */
+  node_at: ModeNodePosition[];
+}
+
+/** A mode within tolerance of a feature that the given positions rule out as its cause. */
+export interface ModeRuledOutByPositions {
+  frequency_hz: number;
+  mode_type: ModeType;
+  dimension: string;
+  order: number;
+  mode_shape: ModeShapeAtPositions;
+}
+
+/**
+ * How the given speaker and listener positions selected the candidate modes:
+ * for a peak, modes both positions couple to (|shape| at least
+ * `coupling_threshold` at each); for a null, modes the speaker or the listener
+ * sits near the node of (|shape| below it at either).
+ */
+export interface ModePositionsRule {
+  feature: 'peak' | 'null';
+  coupling_threshold: number;
+  /** Modes within tolerance of the feature that the rule ruled out, with their shapes. */
+  ruled_out_modes: ModeRuledOutByPositions[];
 }
 
 /**
@@ -180,8 +284,12 @@ export interface ModeCorrelationAssessment {
   match_error_percent?: number;
   /** See `ModeCorrelation.chance_match_probability` (absent for `no_mode_nearby`). */
   chance_match_probability?: number;
-  /** Candidate modes (axial and low-order tangential) within the octave around the feature. */
+  /** Candidate modes (axial and low-order tangential, selected by the positions when given) within the octave around the feature. */
   candidate_modes_in_octave: number;
+  /** The nearest candidate mode's shape at the given positions (absent without positions or for `no_mode_nearby`). */
+  nearest_mode_shape?: ModeShapeAtPositions;
+  /** Present only when speaker and listener positions were used. */
+  positions_rule?: ModePositionsRule;
   explanation: string;
 }
 
@@ -220,6 +328,14 @@ export interface DetectedNull {
   mode_correlation_assessment?: ModeCorrelationAssessment;
   /** Candidate causes, graded from the evidence given (set by the tools that advise on it). */
   causes?: CauseAssessment;
+  /**
+   * Present (true) when the null's bottom is within 10 dB of the noise in its
+   * octave band (src/analysis/signal-to-noise.ts): the null is at least
+   * `depth_db` deep, and its depth does not raise any cause's grade.
+   */
+  depth_is_lower_bound?: true;
+  /** The noise level in its band, in the frequency response's dB scale; present with `depth_is_lower_bound`. */
+  noise_level_db?: number;
 }
 
 // ============================================================================
@@ -447,6 +563,8 @@ export interface ToolResponse<T> {
   error_type?: string;
   message?: string;
   suggestion?: string;
+  /** On an error: what the tool knows about the failure, e.g. a connection's diagnostics. */
+  details?: unknown;
 }
 
 export interface IngestResult {
@@ -472,4 +590,6 @@ export interface IngestResult {
   quick_stats: QuickStats;
   data_quality: DataQuality;
   parsed_file_metadata: ParsedFileMetadata;
+  /** Per octave band from the impulse response's tail; `not_measured` (no figure) without an impulse response. */
+  signal_to_noise: SignalToNoise;
 }

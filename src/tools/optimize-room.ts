@@ -9,10 +9,12 @@ import { z } from 'zod';
 import { measurementStore, measurementNotFound } from '../store/measurement.js';
 import { tuiEventBus } from '../events/index.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
+import { signalToNoiseOf } from '../analysis/signal-to-noise.js';
+import type { SignalToNoise } from '../types/signal-to-noise.js';
 import { compareFeatures } from '../analysis/feature-matching.js';
 import { broadbandLevelOffset, channelDeviation, deviationAfterOffset } from '../analysis/band-stats.js';
 import { FREQUENCY_RANGES, LR_DEVIATION_DB, LR_LEVEL_TRIM_MIN_DB } from '../analysis/rules.js';
-import { assessCauses } from '../analysis/causes.js';
+import { assessCauses, causePlacement } from '../analysis/causes.js';
 import { analyzeSubIntegration, type SubIntegrationAnalysis } from '../analysis/sub-integration.js';
 import { adviseOnFeature } from '../interpretation/feature-advice.js';
 import { prioritizeIssues } from '../interpretation/prioritization.js';
@@ -20,6 +22,7 @@ import {
   generatePlacementRecommendation,
   generateSubRecommendation
 } from '../optimization/recommendations.js';
+import { measuredRepeatability } from '../analysis/repeatability.js';
 import {
   validateAdjustment,
   VALIDATION_CATEGORIES,
@@ -46,8 +49,13 @@ import {
   guardrailFields,
   limitation,
   lrNotAnalysedLimitation,
-  subNotAnalysedLimitation
+  repeatabilityNotMeasuredLimitation,
+  subNotAnalysedLimitation,
+  withinRepeatabilityLimitation
 } from '../interpretation/guardrails.js';
+import { CHART_INPUT_DESCRIPTION, featureMarker, measurementCurve, measurementLabel, publishChart } from '../charts/measurement-chart.js';
+import type { ChartReference } from '../charts/chart-store.js';
+import type { ChartMarker } from '../charts/response-chart.js';
 
 // ============================================================================
 // Input Schema
@@ -78,7 +86,10 @@ export const OptimizeRoomInputSchema = z.object({
     .describe('Subwoofer measurement (sub alone) for integration analysis; measurement_id is then the mains alone. Needs phase data in both.'),
   // For get_recommendation: the causes of each peak and null are graded
   // against the room (Schroeder transition frequency, room-mode candidates)
-  room_dimensions: RoomDimensionsInputSchema.optional()
+  room_dimensions: RoomDimensionsInputSchema.optional(),
+  // For validate_adjustment only
+  chart: z.boolean().optional()
+    .describe(`validate_adjustment only. ${CHART_INPUT_DESCRIPTION} Draws the pre-adjustment against the post-adjustment measurement, with the validated feature marked on each.`)
 }).strict();
 
 export type OptimizeRoomInput = z.infer<typeof OptimizeRoomInputSchema>;
@@ -93,6 +104,8 @@ export interface GetRecommendationResult extends GuardrailFields {
   total_issues: number;
   /** The shared peak/null issue list for the measurement. */
   detected_issues: IssueList;
+  /** The measurement's per-band signal-to-noise; null depths are checked against it. */
+  signal_to_noise: SignalToNoise;
   /** The speaker and listener positions the causes were graded with, as given. */
   room_positions_used?: RoomPositionsUsed;
   /** Max left/right deviation in the balance band, when L/R measurements were given. */
@@ -102,7 +115,10 @@ export interface GetRecommendationResult extends GuardrailFields {
   next_steps: string;
 }
 
-export type ValidateAdjustmentResult = (ValidationResult | ValidationNotMeasurable) & GuardrailFields;
+export type ValidateAdjustmentResult = (ValidationResult | ValidationNotMeasurable) & GuardrailFields & {
+  /** With `chart: true`: the SVG chart of before against after, read with resources/read. */
+  chart?: ChartReference;
+};
 
 export interface CheckProgressResult extends SuccessCriteriaResult, GuardrailFields {
   /** The shared peak/null issue list for the measurement. */
@@ -133,6 +149,15 @@ export async function executeOptimizeRoom(
 ): Promise<ToolResponse<OptimizeRoomResult>> {
   try {
     const validated = OptimizeRoomInputSchema.parse(input);
+
+    if (validated.chart === true && validated.action !== 'validate_adjustment') {
+      return {
+        status: 'error',
+        error_type: 'validation_error',
+        message: `chart is offered for action validate_adjustment only, not ${validated.action}`,
+        suggestion: 'Leave chart out, or chart the measurement with rew_analyze_room or rew_compare_measurements (chart: true)'
+      };
+    }
 
     switch (validated.action) {
       case 'get_recommendation':
@@ -193,7 +218,8 @@ async function getRecommendation(
   const featureCauses: CauseAssessment[] = [];
 
   // 1. Detect peaks and nulls (shared issue list; each keeps its own severity)
-  const detected = detectIssues(measurement.frequency_response);
+  const signalToNoise = signalToNoiseOf(measurement);
+  const detected = detectIssues(measurement.frequency_response, undefined, undefined, signalToNoise);
 
   // Each detected peak and null reaches the recommendation generator as data
   // (kind, frequency, depth, Q) with its candidate causes, graded from the
@@ -206,8 +232,18 @@ async function getRecommendation(
     ...detected.list.issues.filter(f => f.kind === 'peak'),
     ...detected.list.issues.filter(f => f.kind === 'null')
   ];
+  // With the measurement's impulse response, the surfaces it shows reflections from
+  const placed = causePlacement(placement.status === 'used' ? placement.placement : undefined, dimensionsM, measurement.impulse_response);
   features.forEach(feature => {
-    const causes = assessCauses(feature, dimensionsM, placement.status === 'used' ? placement.placement : undefined);
+    const causes = assessCauses(
+      {
+        kind: feature.kind,
+        frequency_hz: feature.frequency_hz,
+        ...(feature.kind === 'null' && { depth_db: feature.magnitude_db, depth_is_lower_bound: feature.depth_is_lower_bound })
+      },
+      dimensionsM,
+      placed
+    );
     featureCauses.push(causes);
     const advice = adviseOnFeature(feature, causes);
     allIssues.push({
@@ -315,6 +351,7 @@ async function getRecommendation(
     causes: featureCauses,
     features: detected.list.issues,
     subIntegration: subAnalysisResult,
+    nullNoise: { measurementId: measurement.id, signalToNoise, nulls: detected.nulls },
     gaps
   });
 
@@ -338,6 +375,7 @@ async function getRecommendation(
         priority_rank: 1,
         total_issues: 0,
         detected_issues: detected.list,
+        signal_to_noise: signalToNoise,
         ...positionsUsed,
         lr_deviation_db: lrDeviationDb,
         sub_integration: subNotAssessed,
@@ -384,6 +422,7 @@ async function getRecommendation(
       priority_rank: 1,
       total_issues: allIssues.length,
       detected_issues: detected.list,
+      signal_to_noise: signalToNoise,
       ...positionsUsed,
       lr_deviation_db: lrDeviationDb,
       sub_integration: subNotAssessed,
@@ -408,7 +447,9 @@ function lrSeverity(deviationDb: number): 'significant' | 'moderate' | 'minor' {
  * Validate that an adjustment improved the response.
  *
  * Compares the same feature in the pre and post measurements (shared feature
- * matching) and reports improved, unchanged (under 1 dB), worsened or moved.
+ * matching) and reports improved (resolved), slightly improved, unchanged
+ * (under the larger of 1 dB and twice the measured repeatability; 1 dB when
+ * not measured), worsened or moved (up to an octave away).
  */
 async function validateAdjustmentAction(
   input: OptimizeRoomInput
@@ -454,6 +495,8 @@ async function validateAdjustmentAction(
   const gaps: ConfidenceLimitation[] = [];
   if (validationResult.improvement_type === 'not_measurable') {
     gaps.push(limitation('not_measurable', `${validationResult.metric_name}: ${validationResult.reason}`));
+  } else {
+    gaps.push(...validationRepeatabilityLimitations(validationResult));
   }
   const proxy = proxyMetricLimitation(input.target_category);
   if (proxy) gaps.push(proxy);
@@ -462,6 +505,9 @@ async function validateAdjustmentAction(
     status: 'success',
     data: {
       ...validationResult,
+      ...(input.chart === true && {
+        chart: validationChart(preMeasurement, postMeasurement, validationResult, input.target_frequency_hz)
+      }),
       ...guardrailFields({
         frequencyResponses: [preMeasurement, postMeasurement],
         listeningPosition: postMeasurement,
@@ -469,6 +515,33 @@ async function validateAdjustmentAction(
       })
     }
   };
+}
+
+/**
+ * Before against after, with the validated feature marked on each curve at
+ * its reported frequency and height or depth, and the frequency validated as
+ * a dashed line.
+ */
+function validationChart(
+  pre: StoredMeasurement,
+  post: StoredMeasurement,
+  result: ValidationResult | ValidationNotMeasurable,
+  targetFrequencyHz: number
+): ChartReference {
+  const before = measurementCurve(pre, 'primary', `Before: ${measurementLabel(pre)}`);
+  const after = measurementCurve(post, 'secondary', `After: ${measurementLabel(post)}`);
+  const markers: ChartMarker[] = [];
+  if (result.improvement_type !== 'not_measurable') {
+    if (result.before_feature) markers.push(featureMarker(0, before, result.before_feature, 'Before: '));
+    if (result.after_feature) markers.push(featureMarker(1, after, result.after_feature, 'After: '));
+  }
+  return publishChart({
+    title: `Before vs after: ${pre.id} vs ${post.id}`,
+    subtitle: `${result.metric_name}: ${result.improvement_type.replace(/_/g, ' ')}; dashed line at ${targetFrequencyHz} Hz, the frequency validated`,
+    curves: [before, after],
+    markers,
+    frequency_lines_hz: [targetFrequencyHz]
+  });
 }
 
 // ============================================================================
@@ -529,7 +602,12 @@ async function checkProgressAction(
   tuiEventBus.emit('optimization:progress', result);
 
   const featureComparison = preMeasurement
-    ? compareFeatures(preMeasurement.frequency_response, measurement.frequency_response)
+    ? compareFeatures(
+      preMeasurement.frequency_response,
+      measurement.frequency_response,
+      undefined,
+      measuredRepeatability(preMeasurement, measurement)
+    )
     : undefined;
   const detected = detectIssues(measurement.frequency_response).list;
 
@@ -544,6 +622,7 @@ async function checkProgressAction(
         `${featureComparison.not_compared[0].reason}`
     ));
   }
+  if (featureComparison) gaps.push(...progressRepeatabilityLimitations(featureComparison.changes));
 
   return {
     status: 'success',
@@ -575,6 +654,37 @@ function criteriaNotMeasured(result: SuccessCriteriaResult): ConfidenceLimitatio
     const reason = criterion.zone === 'not_measured' ? criterion.reason : '';
     return limitation('criterion_not_measured', `${name} was not measured and is left out of overall_zone and should_stop: ${reason}`);
   });
+}
+
+/** A validation's repeatability limitations: assumed 1 dB, or unchanged within the measured figure. */
+function validationRepeatabilityLimitations(result: ValidationResult): ConfidenceLimitation[] {
+  if (result.repeatability === 'assumed') return [repeatabilityNotMeasuredLimitation()];
+  if (result.improvement_type !== 'unchanged') return [];
+  return [withinRepeatabilityLimitation([{
+    label: result.metric_name,
+    change_db: result.improvement_db,
+    bound_db: result.unchanged_bound_db
+  }])];
+}
+
+/** check_progress feature changes: which assumed 1 dB, and which were unchanged within the measured figure. */
+function progressRepeatabilityLimitations(changes: FeatureChange[]): ConfidenceLimitation[] {
+  const gaps: ConfidenceLimitation[] = [];
+  const assumed = changes.filter(c => c.repeatability_std_dev_db === null);
+  if (assumed.length === changes.length && changes.length > 0) {
+    gaps.push(repeatabilityNotMeasuredLimitation());
+  } else if (assumed.length > 0) {
+    gaps.push(repeatabilityNotMeasuredLimitation(assumed.map(c => `${c.before.frequency_hz.toFixed(0)} Hz`).join(', ')));
+  }
+  const within = changes.filter(c => c.outcome === 'unchanged' && c.repeatability_std_dev_db !== null);
+  if (within.length > 0) {
+    gaps.push(withinRepeatabilityLimitation(within.map(c => ({
+      label: `${c.kind} at ${c.before.frequency_hz.toFixed(0)} Hz`,
+      change_db: c.change_db,
+      bound_db: c.unchanged_bound_db
+    }))));
+  }
+  return gaps;
 }
 
 /** Band-range validation categories stand in for an analysis the validation does not run. */

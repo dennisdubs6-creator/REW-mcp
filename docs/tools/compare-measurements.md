@@ -4,8 +4,10 @@ Compares two or more measurements to identify improvements, regressions, and unc
 
 ## MCP Tool Definition
 
-> **Reference**: MCP Tools Specification (Protocol Version 2025-06-18)
-> https://modelcontextprotocol.io/specification/2025-06-18/server/tools
+> **Reference**: MCP Tools Specification (Protocol Version 2025-11-25)
+> https://modelcontextprotocol.io/specification/2025-11-25/server/tools
+>
+> The `outputSchema` below is a hand-written guide to the fields. The schema the server declares in `tools/list` is generated from `CompareResult` (`src/tools/compare.ts`); where the two differ, the declared one is right.
 
 ```json
 {
@@ -37,6 +39,10 @@ Compares two or more measurements to identify improvements, regressions, and unc
         "minItems": 2,
         "maxItems": 2,
         "description": "Optional: Limit analysis to frequency range [min, max] in Hz"
+      },
+      "chart": {
+        "type": "boolean",
+        "description": "Optional: also draw an SVG chart of reference against comparison (see Chart below). Off by default"
       }
     },
     "required": ["measurement_ids", "comparison_type"]
@@ -151,6 +157,18 @@ peak and null of the earlier measurement, use
 `rew_optimize_room { action: "validate_adjustment" }` or
 `rew_optimize_room { action: "check_progress", pre_measurement_id }`
 (`feature_changes`).
+
+## Chart
+
+With `chart: true` the result also carries `chart`:
+`{ uri, mime_type: "image/svg+xml", title, size_bytes, retention }`, and the
+tool response a `resource_link` content block with the same URI. Read the SVG
+with `resources/read` (docs/resources.md, `chart://{chart_id}`). It shows the
+reference and the comparison measurement (the pair the bands compare) on a log
+frequency axis, with each band's `reference_avg_db` and `comparison_avg_db`
+drawn as a bar across the band, and a ±1 standard deviation band for a
+measurement that carries measured repeatability. Without `chart` the result has
+no `chart` field.
 
 ## Output Specification
 

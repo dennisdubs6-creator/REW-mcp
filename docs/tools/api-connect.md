@@ -14,7 +14,7 @@ REW must be launched with `-api` flag or have API enabled in preferences.
 - REW version 5.30+ running
 - API enabled and started in Preferences → API
 - Default port: 4735
-- Access restricted to localhost (127.0.0.1)
+- REW on this machine: `host` is `127.0.0.1`, `localhost` or `::1` unless the server runs with `REW_ALLOW_REMOTE_HOST=1` (see below)
 
 ## Enabling the REW API
 
@@ -51,25 +51,54 @@ Alternatively, launch REW from terminal with the `-api` flag:
     "host": {
       "type": "string",
       "default": "127.0.0.1",
-      "description": "Host address"
+      "description": "Host address: 127.0.0.1 (default), localhost or ::1. Any other host needs REW_ALLOW_REMOTE_HOST=1 in the server environment"
     }
   }
 }
 ```
 
+### Host
+
+`host` is `127.0.0.1`, `localhost` or `::1` (`[::1]` is also accepted). Any
+other value is a `validation_error` whose message names
+`REW_ALLOW_REMOTE_HOST=1`, and no request is sent. To reach REW on another
+machine, start the MCP server with `REW_ALLOW_REMOTE_HOST=1` in its
+environment; the variable is read each time the tool runs. Even then `host`
+must be a plain hostname or IP address: a value with a path, `@`, port or
+spaces is refused.
+
+### Ids in REW paths
+
+Every id the server puts into a REW URL path is checked first, in the API
+client, whichever tool sends it:
+
+| Path parameter | Accepted |
+|---|---|
+| measurement (`/measurements/{id}`) | a REW UUID (`8-4-4-4-12` hex, any case) or a positive integer index from 1, no sign or leading zero, at most 9 digits |
+| group (`/groups/{id}`) | a REW UUID only, as REW documents |
+| SPL meter (`/spl-meter/{id}`) | a positive integer |
+
+Anything else, such as `../measurements`, is refused before a request is sent:
+the `measurement_uuid` and `group_id` inputs of `rew_api_get_measurement`,
+`rew_api_measurement_commands`, `rew_api_measurement_eq` and `rew_api_groups`
+answer `validation_error`. Accepted ids are still passed through
+`encodeURIComponent`.
+
 ## Output
 
-Returns connection status:
-- `status` - "connected" or "error"
-- `rew_version` - REW version string
-- `measurements_available` - Number of measurements in REW
-- `api_capabilities` - Pro features, blocking mode availability
-- `error_message` - Why the connection failed (on `status: "error"`)
+On success:
+- `status` - `"connected""
+- `rew_version` - REW version string from `GET /version` (e.g. `"5.40 Beta 153"`); absent if REW does not answer it
+- `measurements_available` - Number of measurements in REW. Both the keyed object REW 5.40 (API 0.9.9) returns from `GET /measurements` and the array older versions return are counted. Any other response fails the connection with a message saying what was received.
+- `api_capabilities` - Pro features, blocking mode availability. REW's API does not report the licence, so `pro_features` is always `false`; a Pro-only command answers with a licence error instead.
 - `diagnostics` - Connection diagnostics (see below)
+
+A failed connection is an error result (`isError: true`):
+`{ "status": "error", "error_type": "connection_error", "message": "<why it failed>", "suggestion", "details": { "diagnostics": {...} } }`.
 
 ### Diagnostics Object
 
-When connection fails, the diagnostics object provides detailed troubleshooting info:
+The diagnostics object, in a success and in a failed connection's `details`:
 - `server_responding` - Whether any server responded at the URL
 - `openapi_available` - Whether the REW OpenAPI spec was found
 - `api_version` - API version from OpenAPI spec (if available)

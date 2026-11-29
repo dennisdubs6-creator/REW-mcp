@@ -9,7 +9,19 @@ import { z } from 'zod';
 import { getActiveApiClient } from './api-connect.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
-import { type SweepConfig } from '../api/schemas.js';
+import { SWEEP_MEASURE_COMMAND, type SweepConfig } from '../api/schemas.js';
+import {
+  LevelCapError,
+  MAX_LEVEL_ENV,
+  DEFAULT_MAX_LEVEL_DBFS,
+  assertLevelWithinCap,
+  describeOutput,
+  describeSweepDuration,
+  levelCapDbfs,
+  levelCapErrorResponse,
+  verifyRewLevel,
+  type Playback
+} from './level-cap.js';
 
 // Input schema for measure commands
 export const ApiMeasureInputSchema = z.object({
@@ -19,17 +31,17 @@ export const ApiMeasureInputSchema = z.object({
   // Configuration options (for action: configure or sweep)
   config: z.object({
     level_db: z.number().min(-60).max(0).optional()
-      .describe('Measurement level in dBFS'),
+      .describe(`Measurement level in dBFS. Refused above the server's cap (${DEFAULT_MAX_LEVEL_DBFS} dBFS unless ${MAX_LEVEL_ENV} raises it)`),
     start_freq_hz: z.number().min(1).max(20000).optional()
       .describe('Sweep start frequency in Hz'),
     end_freq_hz: z.number().min(100).max(48000).optional()
       .describe('Sweep end frequency in Hz'),
-    sweep_length: z.number().optional()
-      .describe('Sweep length in samples'),
+    sweep_length: z.enum(['64k', '128k', '256k', '512k', '1M', '2M', '4M']).optional()
+      .describe('Sweep length as REW names it ("64k" … "4M" samples)'),
     notes: z.string().optional()
       .describe('Notes to attach to the measurement'),
     name_prefix: z.string().optional()
-      .describe('Prefix for measurement name')
+      .describe('Base name for new measurements (REW measurement naming title)')
   }).optional()
     .describe('Measurement configuration options'),
 
@@ -51,13 +63,15 @@ export interface ApiMeasureResult {
     level_unit?: string;
     sweep_start_hz?: number;
     sweep_end_hz?: number;
-    sweep_length?: number;
+    sweep_length?: string;
   };
   available_commands?: string[];
   pro_license_required?: boolean;
   protection_options?: unknown;
   playback_mode?: string;
   measurement_mode?: string;
+  /** What a sweep played (sweep and spl): level, output and duration. */
+  playback?: Playback;
 }
 
 /**
@@ -95,8 +109,8 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
             current_config: {
               level_db: level?.level,
               level_unit: level?.unit,
-              sweep_start_hz: sweepConfig?.startFreq,
-              sweep_end_hz: sweepConfig?.endFreq,
+              sweep_start_hz: sweepConfig?.startFrequency,
+              sweep_end_hz: sweepConfig?.endFrequency,
               sweep_length: sweepConfig?.length
             },
             available_commands: commands
@@ -120,6 +134,7 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
 
         // Set level if provided
         if (config.level_db !== undefined) {
+          assertLevelWithinCap(config.level_db, 'measurement sweep level');
           const levelSet = await client.setMeasureLevel(config.level_db, 'dBFS');
           if (!levelSet) allSucceeded = false;
           results.push(`Level: ${levelSet ? 'set' : 'failed'}`);
@@ -128,8 +143,8 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
         // Set sweep config if any freq params provided
         if (config.start_freq_hz !== undefined || config.end_freq_hz !== undefined || config.sweep_length !== undefined) {
           const sweepConfig: SweepConfig = {};
-          if (config.start_freq_hz !== undefined) sweepConfig.startFreq = config.start_freq_hz;
-          if (config.end_freq_hz !== undefined) sweepConfig.endFreq = config.end_freq_hz;
+          if (config.start_freq_hz !== undefined) sweepConfig.startFrequency = config.start_freq_hz;
+          if (config.end_freq_hz !== undefined) sweepConfig.endFrequency = config.end_freq_hz;
           if (config.sweep_length !== undefined) sweepConfig.length = config.sweep_length;
 
           const sweepSet = await client.setSweepConfig(sweepConfig);
@@ -146,7 +161,7 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
 
         // Set naming prefix if provided
         if (config.name_prefix !== undefined && typeof client.setMeasureNaming === 'function') {
-          const namingSet = await client.setMeasureNaming({ prefix: config.name_prefix });
+          const namingSet = await client.setMeasureNaming({ title: config.name_prefix });
           if (!namingSet) allSucceeded = false;
           results.push(`Name prefix: ${namingSet ? 'set' : 'failed'}`);
         }
@@ -161,76 +176,75 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
         };
       }
 
-      case 'sweep': {
-        // Apply any config first
-        if (validated.config) {
-          if (validated.config.level_db !== undefined) {
-            await client.setMeasureLevel(validated.config.level_db, 'dBFS');
+      // `spl` sends REW's "SPL" command, the same command as `sweep`
+      // (SWEEP_MEASURE_COMMAND), so it also plays a measurement sweep.
+      case 'sweep':
+      case 'spl': {
+        const action = validated.action;
+        const config = action === 'sweep' ? validated.config : undefined;
+        // Refuse a level above the cap before anything is sent to REW
+        if (config?.level_db !== undefined) {
+          assertLevelWithinCap(config.level_db, 'measurement sweep level');
+        }
+        if (config) {
+          if (config.level_db !== undefined) {
+            await client.setMeasureLevel(config.level_db, 'dBFS');
           }
           if (
-            validated.config.start_freq_hz !== undefined ||
-            validated.config.end_freq_hz !== undefined ||
-            validated.config.sweep_length !== undefined
+            config.start_freq_hz !== undefined ||
+            config.end_freq_hz !== undefined ||
+            config.sweep_length !== undefined
           ) {
             const sweepConfig: SweepConfig = {};
-            if (validated.config.start_freq_hz !== undefined) sweepConfig.startFreq = validated.config.start_freq_hz;
-            if (validated.config.end_freq_hz !== undefined) sweepConfig.endFreq = validated.config.end_freq_hz;
-            if (validated.config.sweep_length !== undefined) sweepConfig.length = validated.config.sweep_length;
+            if (config.start_freq_hz !== undefined) sweepConfig.startFrequency = config.start_freq_hz;
+            if (config.end_freq_hz !== undefined) sweepConfig.endFrequency = config.end_freq_hz;
+            if (config.sweep_length !== undefined) sweepConfig.length = config.sweep_length;
             await client.setSweepConfig(sweepConfig);
           }
-          if (validated.config.notes !== undefined) {
-            await client.setMeasureNotes(validated.config.notes);
+          if (config.notes !== undefined) {
+            await client.setMeasureNotes(config.notes);
           }
-          if (validated.config.name_prefix !== undefined && typeof client.setMeasureNaming === 'function') {
-            await client.setMeasureNaming({ prefix: validated.config.name_prefix });
+          if (config.name_prefix !== undefined && typeof client.setMeasureNaming === 'function') {
+            await client.setMeasureNaming({ title: config.name_prefix });
           }
         }
 
-        // Trigger sweep measurement
-        const result = await client.executeMeasureCommand('Measure');
+        // Read back the level REW will sweep at, whoever set it, and refuse above the cap
+        const levelDbfs = await verifyRewLevel('measurement', () => client.getMeasureLevel());
+        const playback: Playback = {
+          level_dbfs: levelDbfs,
+          cap_dbfs: levelCapDbfs(),
+          output: await describeOutput(client),
+          duration: await describeSweepDuration(client)
+        };
+
+        const result = await client.executeMeasureCommand(SWEEP_MEASURE_COMMAND);
 
         if (!result.success) {
-          // Check if it's a pro license issue
-          const isPro = result.status === 403 || 
-            (typeof result.data === 'string' && result.data.toLowerCase().includes('pro'));
-
+          const said = result.message ? ` REW said: "${result.message}"` : '';
           return {
             status: 'success',
             data: {
-              action: 'sweep',
+              action,
               success: false,
-              message: isPro 
-                ? 'Automated sweep measurements require REW Pro license'
-                : `Measurement command failed: HTTP ${result.status}`,
-              pro_license_required: isPro
+              message: result.pro_license_required
+                ? `Automated sweep measurements need a REW Pro upgrade licence; REW refused with HTTP ${result.status}.${said}`
+                : `Measurement command failed: HTTP ${result.status}.${said}`,
+              pro_license_required: result.pro_license_required
             }
           };
         }
 
+        const started = result.status === 202
+          ? 'Sweep measurement started (running asynchronously)'
+          : 'Sweep measurement completed';
         return {
           status: 'success',
           data: {
-            action: 'sweep',
+            action,
             success: true,
-            message: result.status === 202 
-              ? 'Sweep measurement started (running asynchronously)'
-              : 'Sweep measurement completed'
-          }
-        };
-      }
-
-      case 'spl': {
-        // Trigger SPL measurement
-        const result = await client.executeMeasureCommand('SPL');
-
-        return {
-          status: 'success',
-          data: {
-            action: 'spl',
-            success: result.success,
-            message: result.success 
-              ? 'SPL measurement started'
-              : `SPL measurement failed: HTTP ${result.status}`
+            message: `${started}: ${playback.level_dbfs} dBFS on ${playback.output}, ${playback.duration}.`,
+            playback
           }
         };
       }
@@ -346,6 +360,10 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
     }
 
   } catch (error) {
+    if (error instanceof LevelCapError) {
+      return levelCapErrorResponse(error);
+    }
+
     if (error instanceof z.ZodError) {
       return {
         status: 'error',

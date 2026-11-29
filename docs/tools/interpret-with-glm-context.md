@@ -4,8 +4,10 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
 
 ## MCP Tool Definition
 
-> **Reference**: MCP Tools Specification (Protocol Version 2025-06-18)
-> https://modelcontextprotocol.io/specification/2025-06-18/server/tools
+> **Reference**: MCP Tools Specification (Protocol Version 2025-11-25)
+> https://modelcontextprotocol.io/specification/2025-11-25/server/tools
+>
+> The `outputSchema` below is a hand-written guide to the fields. The schema the server declares in `tools/list` is generated from `GLMInterpretResult` (`src/tools/glm-interpret.ts`); where the two differ, the declared one is right.
 
 ```json
 {
@@ -271,7 +273,7 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
         {
           "type": "placement",
           "action": "Reposition speaker or listening position to avoid room mode null",
-          "expected_improvement": "May reduce null by 3-6 dB",
+          "expected_improvement": "Nulls cannot be boosted with EQ, only avoided through repositioning; a position change may make it shallower or move it - re-measure to see",
           "confidence": "medium",
           "reversible": true,
           "cost": "free"
@@ -332,7 +334,7 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
 Pre- and post-GLM peaks and nulls (20–500 Hz) are paired by the shared feature matching used by `rew_optimize_room` validation (`docs/analysis-rules.md`, "Before/after feature matching"): same kind within 1/3 octave; when no post-GLM feature is detected nearby, the post level is read from the measurement at the pre-GLM frequency, never assumed to be 0 dB.
 
 - **Corrections** (`corrections_successfully_applied`): *improved* peaks reduced by at least 50% of their pre-GLM height. `effectiveness` grades the reduction: ≥ 75% highly effective, ≥ 50% effective.
-- **Behaviour notes**: partial improvements (≥ 1 dB but < 50%), *unchanged* peaks (< 1 dB change, whatever their size), *worsened* peaks, and *moved* peaks (similar height at a different frequency — not credited to GLM; re-measure and reassess).
+- **Behaviour notes**: partial improvements (≥ 1 dB but < 50%), *unchanged* peaks (< 1 dB change, or twice the measured repeatability when a measurement is an average of repeats, whatever their size), *worsened* peaks, and *moved* peaks (similar height at a different frequency — not credited to GLM; re-measure and reassess).
 - **Effectiveness score**: the mean measured reduction, 0–100% of pre-GLM height, over the pre-GLM peaks that did not move. With no peak to score (none detected, or all moved), or in post-only mode, `glm_effectiveness_assessment` is `{ "status": "not_measurable", "reason": "..." }`. No fixed score is ever substituted.
 - **Beyond GLM scope**: deep (≥ 10 dB) nulls in the post-GLM measurement.
 
@@ -344,8 +346,8 @@ Post-only mode (`measurement_id` alone) lists no corrections and reports `analys
 
 | Issue | GLM Response | Typical Improvement |
 |-------|--------------|---------------------|
-| Room mode peaks | Cut filter | 3-8 dB reduction |
-| Broad bass buildup | Broadband cut | 2-5 dB smoothing |
+| Room mode peaks | Cut filter | Peak reduced; the pre/post comparison measures by how much |
+| Broad bass buildup | Broadband cut | Smoother bass; measured by the pre/post comparison |
 | Level mismatch L/R | Gain adjustment | Match to ±0.5 dB |
 | Subwoofer integration | Level + delay | Improved crossover |
 | HF roll-off (minor) | Small boost | ≤3 dB |
@@ -377,13 +379,11 @@ def interpret_glm_action(issue: dict) -> dict:
         if severity_db > 3:
             return {
                 'glm_action': 'apply_cut',
-                'expected_reduction_db': min(severity_db - 2, 8),  # Conservative
                 'confidence': 'high'
             }
         else:
             return {
                 'glm_action': 'minor_correction_or_ignore',
-                'expected_reduction_db': severity_db * 0.5,
                 'confidence': 'medium'
             }
     
@@ -397,13 +397,11 @@ def interpret_glm_action(issue: dict) -> dict:
         elif severity_db > 6:
             return {
                 'glm_action': 'minimal_boost_or_none',
-                'expected_improvement_db': 1,  # Very conservative
                 'confidence': 'medium'
             }
         else:
             return {
                 'glm_action': 'minor_boost_possible',
-                'expected_improvement_db': 2,
                 'confidence': 'low'
             }
     

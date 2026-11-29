@@ -4,14 +4,16 @@ Analyzes the impulse response of a stored measurement to identify frequencies wi
 
 ## MCP Tool Definition
 
-> **Reference**: MCP Tools Specification (Protocol Version 2025-06-18)
-> https://modelcontextprotocol.io/specification/2025-06-18/server/tools
+> **Reference**: MCP Tools Specification (Protocol Version 2025-11-25)
+> https://modelcontextprotocol.io/specification/2025-11-25/server/tools
+>
+> The `outputSchema` below is a hand-written guide to the fields. The schema the server declares in `tools/list` is generated from `DecayResult` (`src/tools/decay.ts`); where the two differ, the declared one is right.
 
 ```json
 {
   "name": "rew_analyze_decay",
   "title": "Analyze Decay Times",
-  "description": "Analyze decay characteristics from impulse response data to identify frequencies with excessive ringing or resonance. Each frequency reports ISO 3382 T30 (or T20 when less decay lies above the noise floor) from a Schroeder curve truncated at the measured noise floor, with confidence from the usable dynamic range.",
+  "description": "Analyze decay characteristics from impulse response data to identify frequencies with excessive ringing or resonance. Each frequency reports ISO 3382 T30 (or T20 when less decay lies above the noise floor) from a Schroeder curve truncated at the measured noise floor, with confidence from the usable dynamic range and the band's statistical uncertainty. A band is not measurable when no noise floor can be located, when it holds too little decay above the noise, or when its decay is under twice the band filter's own.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -104,8 +106,9 @@ Analyzes the impulse response of a stored measurement to identify frequencies wi
             "frequency_hz": { "type": "number" },
             "t60_seconds": { "type": "number" },
             "method": { "type": "string", "enum": ["t30", "t20"], "description": "Metric the decay time came from" },
-            "usable_decay_db": { "type": "number", "description": "Decay range above the band's noise floor, dB" },
-            "confidence": { "type": "string", "enum": ["high", "medium", "low"], "description": "From usable_decay_db" },
+            "usable_decay_db": { "type": "number", "description": "Measured decay range above the band's noise floor, dB" },
+            "relative_uncertainty": { "type": "number", "description": "Expected scatter of one IR's reading in this band, fraction of t60_seconds (1σ, ISO 3382-2 Annex A)" },
+            "confidence": { "type": "string", "enum": ["high", "medium", "low"], "description": "The lower of the confidence from usable_decay_db and from relative_uncertainty" },
             "severity": { "type": "string", "enum": ["significant", "moderate", "minor"] },
             "threshold_seconds": { "type": "number" },
             "excess_seconds": { "type": "number" },
@@ -135,6 +138,7 @@ Analyzes the impulse response of a stored measurement to identify frequencies wi
             "assessment": { "type": "string" },
             "method": { "type": "string", "enum": ["t30", "t20"] },
             "usable_decay_db": { "type": "number" },
+            "relative_uncertainty": { "type": "number" },
             "confidence": { "type": "string", "enum": ["high", "medium", "low"] }
           }
         }
@@ -213,27 +217,59 @@ Analyzes the impulse response of a stored measurement to identify frequencies wi
 
 ## Noise Floor and Usable Decay
 
-Each frequency is analysed in a one-octave band (zero-phase Butterworth)
-centred on it. The band's Schroeder decay curve is integrated only over the
-part of the response above its noise floor:
+Each frequency is analysed in a one-octave band centred on it. The band
+filter is a 6th-order Butterworth band-pass run three times over the
+time-reversed response ("reverse filtering"), with each pass widened so the
+cascade is 3 dB down at the octave edges. Run backwards, the filter's own
+ringing falls before the direct sound instead of adding to the decay, and its
+skirts fall 54 dB per octave: a mode one octave below the band's lower edge is
+about 79 dB down. The start of the response is padded so none of the band's
+energy is lost, and the end where the filter has not settled is dropped.
+
+The band's Schroeder decay curve is integrated only over the part of the
+response above its noise floor:
 
 1. The noise floor and the point where the decay meets it are found with
    Lundeby's iterative method (Lundeby et al., 1995): the squared response is
    averaged in intervals, the noise is estimated from the tail past the
    crossing point (at least the last 10 % of the IR), and the late decay just
-   above the noise is fitted.
+   above the noise is fitted. The fit starts at least 5 dB below the peak, so a
+   direct sound is not part of it, and its range is placed with the previous
+   iteration's line, so one dipping interval does not end it.
 2. The mean noise energy is subtracted, integration stops at the crossing
    point, and the decay beyond it is extrapolated from the late-decay fit
    (tail compensation).
-3. A floor is accepted only if the tail is stationary. An IR that is still
-   decaying at its end (noise-free or cut short) is integrated to its end, and
-   `noise_floor` says no floor was found.
+3. The search fails closed. A floor is accepted only when the late decay can
+   be fitted, meets the noise after it starts, and the region past the
+   crossing is stationary. An IR is "still decaying" (noise-free or cut short)
+   only when the fit meets the level of its last part inside that part and
+   that part keeps falling at the fitted rate, or the fit meets it only after
+   the IR ends; it is then integrated to its end. Anything else is no floor
+   found, and the band is not measurable: nothing is integrated to the end.
 
-`usable_decay_db` is the decay range the curve holds above the noise floor.
-The band's decay time is T30 when it is at least 35 dB, otherwise T20 when it
-is at least 25 dB; below 25 dB the frequency is not measurable. Confidence
-follows the same range: `high` from 45 dB (ISO 3382-1's 10 dB margin below
-T30's -35 dB limit), `medium` from 35 dB, `low` from 25 dB.
+`usable_decay_db` is the measured drop of the decay from its start to the
+crossing point (or to the end of an IR still decaying there). It leaves out
+the energy of a direct sound standing more than 3 dB above the extended late
+decay, and is at most 3 dB above the fit's own range (the fitted level at the
+peak minus the noise level). When the noise level rests on fewer than 20
+independent samples (band width × duration of the noise region, as in a narrow
+low band of a short IR), `usable_decay_db` is lowered by two standard
+deviations of that level.
+
+The band's decay time is T30 when the usable decay is at least 35 dB, otherwise
+T20 when it is at least 25 dB; below 25 dB the frequency is not measurable.
+
+Confidence is the lower of two:
+
+- from the usable decay: `high` from 45 dB (ISO 3382-1's 10 dB margin below
+  T30's -35 dB limit), `medium` from 35 dB, `low` from 25 dB;
+- from `relative_uncertainty`, how far one IR's reading scatters in the band
+  (ISO 3382-2:2008 Annex A, one IR counted as 10 averaged decays):
+  σ(T30)/T = 0.55·√(1.052/(B·T)), σ(T20)/T = 0.88·√(1.19/(B·T)), with B the
+  band width in Hz. `high` up to 7.5 %, `medium` up to 10 % (a reading 30 % off
+  is then a three-sigma event), otherwise `low`. A 0.3 s room is `low` at
+  125 Hz and below, however quiet the measurement.
+
 `analysis_confidence` is the lowest of the measurement's data-quality
 confidence and every measured frequency's confidence.
 
@@ -243,9 +279,19 @@ peak). It is the measured floor, not the Schroeder curve's tail.
 **Accuracy.** On synthetic diffuse decays, octave bands from 250 Hz up read
 within 5 % on average, and one IR within 5 % at 1 kHz and above. Low bands are
 limited by the band's bandwidth × T60 (ISO 3382-2 Annex A): at 31.5 Hz a 0.3 s
-room has B·T ≈ 7, so a single IR scatters by roughly ±35 % and the band
-filter's ringing adds a +5–15 % bias; the mean over several IRs is within
-20 % at 31.5 Hz and 15 % at 63 Hz.
+room has B·T ≈ 7, so a single IR scatters by roughly ±35 %; the mean over
+several IRs is within 20 % at 31.5 Hz and 15 % at 63 Hz. Over 0.3 and 0.6 s
+decays with the tail 10–30 dB below the direct sound and noise 25–60 dB below
+the peak, no T20 or T30 at `high` or `medium` confidence is more than 30 % from
+the true decay. With a 0.20 s decay and a 45 Hz mode ringing for 1.0 s, the
+125 and 250 Hz bands read the 0.20 s decay, not the mode.
+
+**Usable decay in narrow bands.** The broadband `usable_decay_db` stays within
+1 dB of the true range on those decays. A narrow band's reading scatters by a
+few dB around it; where the tail is 30 dB below the direct sound, the direct
+sound cannot always be told apart from the start of the decay, and a band can
+read up to about 9 dB over the true range. Those readings are T20 at `low`
+confidence.
 
 ## Modal Ringing
 
@@ -265,8 +311,16 @@ substituted. This happens when:
 
 - the frequency is below 20 Hz or above 90% of Nyquist;
 - the impulse response is silent (every sample zero, or nothing in the band);
+- no noise floor can be located and the decay is not still falling at the
+  end of the IR (the reason says so and why: the decay holds less than 10 dB,
+  or its fit meets the noise before it starts); nothing is integrated to the
+  end and no usable decay is reported;
 - the band has less than 25 dB of decay above its noise floor (the reason
   gives the usable range);
+- the band's decay is under twice the decay its own filter shows on a
+  single-sample pulse (the reason names the band filter and both times): the
+  band would read the filter, not the room. A 31.5 Hz band filter reads about
+  0.08 s, a 125 Hz one about 0.02 s;
 - no decay fit falls between 0.01 s and 10 s (for example an anechoic impulse
   with no room decay).
 
@@ -301,7 +355,8 @@ from the impulse response. `decay_data.source` is always `impulse_response`.
       "t60_seconds": 0.72,
       "method": "t30",
       "usable_decay_db": 47.3,
-      "confidence": "high",
+      "relative_uncertainty": 0.1,
+      "confidence": "medium",
       "severity": "moderate",
       "threshold_seconds": 0.4,
       "excess_seconds": 0.32,
@@ -319,6 +374,7 @@ from the impulse response. `decay_data.source` is always `impulse_response`.
       "t60_seconds": 0.52,
       "method": "t20",
       "usable_decay_db": 31.0,
+      "relative_uncertainty": 0.142,
       "confidence": "low",
       "severity": "minor",
       "threshold_seconds": 0.4,
@@ -341,7 +397,8 @@ from the impulse response. `decay_data.source` is always `impulse_response`.
       "assessment": "Acceptable",
       "method": "t30",
       "usable_decay_db": 41.2,
-      "confidence": "medium"
+      "relative_uncertainty": 0.172,
+      "confidence": "low"
     },
     {
       "frequency_hz": 200,
@@ -349,7 +406,8 @@ from the impulse response. `decay_data.source` is always `impulse_response`.
       "assessment": "Well controlled",
       "method": "t30",
       "usable_decay_db": 52.6,
-      "confidence": "high"
+      "relative_uncertainty": 0.09,
+      "confidence": "medium"
     }
   ],
 
@@ -398,7 +456,7 @@ from the impulse response. `decay_data.source` is always `impulse_response`.
       "action": "Add bass trapping or repositioning",
       "type": "acoustic_treatment",
       "expected_improvement": "Reduce T60 from 0.72s to ~0.40s",
-      "confidence": "high",
+      "confidence": "medium",
       "note": "Room mode resonance"
     },
     {
@@ -420,6 +478,10 @@ from the impulse response. `decay_data.source` is always `impulse_response`.
     {
       "code": "decay_low_confidence",
       "detail": "Decay at 125 Hz rests on less than 35 dB of usable decay above the noise floor (T20, low confidence); a louder sweep or a quieter room gives more usable range."
+    },
+    {
+      "code": "decay_band_scatter",
+      "detail": "Decay at 40 Hz, 125 Hz is low confidence: one impulse response's reading in so narrow a band scatters by more than 10 % (1σ, ISO 3382-2 Annex A); averaging decays from several measurements narrows it."
     }
   ]
 }

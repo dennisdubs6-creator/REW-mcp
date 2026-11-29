@@ -41,11 +41,15 @@ describe('executeApiMeasureWorkflow', () => {
     executeMeasureCommand: vi.fn(),
     setMeasureNotes: vi.fn(),
     setSweepConfig: vi.fn(),
-    getSPLMeterLevels: vi.fn()
+    getSPLMeterLevels: vi.fn(),
+    getGeneratorLevel: vi.fn()
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // Every audible action reads back the level REW will play at (ticket cf-17)
+    mockClient.getMeasureLevel.mockResolvedValue({ level: -12, value: -12, unit: 'dBFS' });
+    mockClient.getGeneratorLevel.mockResolvedValue({ level: -12, value: -12, unit: 'dBFS' });
     vi.useFakeTimers();
   });
 
@@ -457,7 +461,7 @@ describe('executeApiMeasureWorkflow', () => {
         action: 'check_levels'
       });
 
-      expect(mockClient.setGeneratorSignal).toHaveBeenCalledWith('Pink noise');
+      expect(mockClient.setGeneratorSignal).toHaveBeenCalledWith('pinknoise');
       expect(mockClient.setGeneratorLevel).toHaveBeenCalledWith(-12, 'dBFS');
       expect(mockClient.executeMeasureCommand).toHaveBeenCalledWith('Check levels');
       expect(mockClient.executeGeneratorCommand).toHaveBeenCalledWith('Stop');
@@ -487,12 +491,17 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
 
+      // Above the default cap; the recommendation applies once REW_MAX_LEVEL_DBFS raises it
+      vi.stubEnv('REW_MAX_LEVEL_DBFS', '0');
+      mockClient.getMeasureLevel.mockResolvedValue({ level: -2, value: -2, unit: 'dBFS' });
+      mockClient.getGeneratorLevel.mockResolvedValue({ level: -2, value: -2, unit: 'dBFS' });
       const result = await executeApiMeasureWorkflow({
         action: 'check_levels',
         measurement: {
           level_dbfs: -2
         }
       });
+      vi.unstubAllEnvs();
 
       expect(result.data?.levels?.clipping).toBe(true);
       expect(result.data?.levels?.recommendation).toContain('Level too high');
@@ -523,12 +532,17 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
 
+      // Above the default cap; the recommendation applies once REW_MAX_LEVEL_DBFS raises it
+      vi.stubEnv('REW_MAX_LEVEL_DBFS', '0');
+      mockClient.getMeasureLevel.mockResolvedValue({ level: -5, value: -5, unit: 'dBFS' });
+      mockClient.getGeneratorLevel.mockResolvedValue({ level: -5, value: -5, unit: 'dBFS' });
       const result = await executeApiMeasureWorkflow({
         action: 'check_levels',
         measurement: {
           level_dbfs: -5
         }
       });
+      vi.unstubAllEnvs();
 
       expect(result.data?.levels?.clipping).toBe(false);
       expect(result.data?.levels?.recommendation).toContain('Level is high');
@@ -572,7 +586,7 @@ describe('executeApiMeasureWorkflow', () => {
 
       const result = await promise;
 
-      expect(mockClient.setGeneratorSignal).toHaveBeenCalledWith('Pink noise');
+      expect(mockClient.setGeneratorSignal).toHaveBeenCalledWith('pinknoise');
       expect(mockClient.setGeneratorLevel).toHaveBeenCalledWith(-20, 'dBFS');
       expect(mockClient.executeGeneratorCommand).toHaveBeenCalledWith('Play');
       expect(mockClient.getSPLMeterLevels).toHaveBeenCalledWith(1);
@@ -623,7 +637,7 @@ describe('executeApiMeasureWorkflow', () => {
       expect(mockClient.setGeneratorLevel).toHaveBeenCalledWith(-40, 'dBFS');
     });
 
-    it('should clamp adjustment to 0 dBFS maximum', async () => {
+    it('should clamp adjustment to the -12 dBFS cap and say the target needs more', async () => {
       mockClient.setGeneratorSignal.mockResolvedValue(true);
       mockClient.setGeneratorLevel.mockResolvedValue(true);
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
@@ -640,8 +654,10 @@ describe('executeApiMeasureWorkflow', () => {
 
       const result = await promise;
 
-      // Adjustment: 75 - 50 = 25 dB, new level = -20 + 25 = 5, clamped to 0
-      expect(mockClient.setGeneratorLevel).toHaveBeenCalledWith(0, 'dBFS');
+      // Adjustment: 75 - 50 = 25 dB, new level = -20 + 25 = 5, clamped to the cap
+      expect(mockClient.setGeneratorLevel).toHaveBeenCalledWith(-12, 'dBFS');
+      expect(mockClient.setGeneratorLevel).not.toHaveBeenCalledWith(0, 'dBFS');
+      expect(result.data?.levels?.recommendation).toContain('above this server\'s cap of -12 dBFS');
     });
 
     it('should handle missing SPL meter gracefully', async () => {
@@ -750,8 +766,8 @@ describe('executeApiMeasureWorkflow', () => {
       });
 
       expect(mockClient.setSweepConfig).toHaveBeenCalledWith({
-        startFreq: 10,
-        endFreq: 24000
+        startFrequency: 10,
+        endFrequency: 24000
       });
     });
 
@@ -948,7 +964,7 @@ describe('executeApiMeasureWorkflow', () => {
       expect(mockClient.executeMeasureCommand).toHaveBeenCalledTimes(1);
       expect(result.data?.measurements).toHaveLength(1);
       expect(result.data?.measurements?.[0].error).toBe('PRO_LICENSE_REQUIRED');
-      expect(result.data?.warnings).toContain('REW Pro license required');
+      expect(result.data?.warnings).toContain('REW Pro license required (HTTP 403)');
     });
 
     it('should return array of MeasurementResult with UUIDs', async () => {

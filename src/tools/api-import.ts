@@ -19,7 +19,10 @@ export const ApiImportInputSchema = z.object({
   ]).describe('Import action to perform'),
 
   file_path: z.string().optional()
-    .describe('File path for file-based imports'),
+    .describe('File path for file-based imports; for sweep_recording, the recorded response file'),
+
+  stimulus_path: z.string().optional()
+    .describe('For sweep_recording: the stimulus file the recording was made with (REW 0.9.9 needs both)'),
 
   data: z.object({
     frequencies: z.array(z.number()).optional()
@@ -81,7 +84,7 @@ export async function executeApiImport(input: ApiImportInput): Promise<ToolRespo
             action: 'frequency_response_file',
             success: result.success,
             message: result.success
-              ? `Frequency response imported${result.uuid ? ` (UUID: ${result.uuid})` : ''}`
+              ? `REW accepted the frequency response file${result.message ? `: ${result.message}` : ''}. REW does not return the new measurement's UUID; list measurements to find it.`
               : 'Failed to import frequency response file',
             uuid: result.uuid
           }
@@ -135,7 +138,7 @@ export async function executeApiImport(input: ApiImportInput): Promise<ToolRespo
             action: 'impulse_response_file',
             success: result.success,
             message: result.success
-              ? `Impulse response imported${result.uuid ? ` (UUID: ${result.uuid})` : ''}`
+              ? `REW accepted the impulse response file${result.message ? `: ${result.message}` : ''}. REW does not return the new measurement's UUID; list measurements to find it.`
               : 'Failed to import impulse response file',
             uuid: result.uuid
           }
@@ -195,16 +198,16 @@ export async function executeApiImport(input: ApiImportInput): Promise<ToolRespo
       }
 
       case 'sweep_recording': {
-        if (!validated.file_path) {
+        if (!validated.file_path || !validated.stimulus_path) {
           return {
             status: 'error',
             error_type: 'validation_error',
-            message: 'file_path required for sweep_recording action',
-            suggestion: 'Provide the path to a sweep recording file'
+            message: 'stimulus_path and file_path required for sweep_recording action',
+            suggestion: 'Provide the stimulus file and the recorded response file'
           };
         }
 
-        const result = await client.importSweepRecording(validated.file_path);
+        const result = await client.importSweepRecording(validated.stimulus_path, validated.file_path);
 
         return {
           status: 'success',
@@ -212,7 +215,7 @@ export async function executeApiImport(input: ApiImportInput): Promise<ToolRespo
             action: 'sweep_recording',
             success: result.success,
             message: result.success
-              ? `Sweep recording imported${result.uuid ? ` (UUID: ${result.uuid})` : ''}`
+              ? `REW accepted the sweep recording${result.message ? `: ${result.message}` : ''}. REW does not return the new measurement's UUID; list measurements to find it.`
               : 'Failed to import sweep recording',
             uuid: result.uuid
           }

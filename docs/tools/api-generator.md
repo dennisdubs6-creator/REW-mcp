@@ -30,7 +30,7 @@ Generate test signals including sine tones, pink noise, white noise, sweeps, and
       "type": "number",
       "minimum": -60,
       "maximum": 0,
-      "description": "Output level in dBFS"
+      "description": "Output level in dBFS. Refused above the server's cap (-12 dBFS unless REW_MAX_LEVEL_DBFS raises it)"
     },
     "frequency_hz": {
       "type": "number",
@@ -52,27 +52,56 @@ Get current generator status including signal type, level, and playing state.
 List all available signal types.
 
 ### start
-Start the signal generator.
+Read back the generator level, refuse above the cap, then play the current
+signal until `stop`. The result carries `playback`.
 
 ### stop
 Stop the signal generator.
 
 ### set_signal
-Change the signal type (e.g., "Pink noise", "Sine", "White noise").
+Change the signal. `signal` is one of REW's signal ids from `list_signals` (e.g. `pinknoise`, `sine`, `whitenoise`); use the id, not a display name such as "Pink noise". If REW refuses a signal, the error carries REW's text.
 
 ### set_level
-Set the output level in dBFS.
+Set the output level in dBFS. A level above the cap is refused before it is
+sent; if the generator is playing, the new level applies at once.
 
 ### set_frequency
 Set the frequency for tone signals.
 
+## Level cap
+
+This tool plays sound through the speakers. The server never plays above its
+level cap: **-12 dBFS**, unless `REW_MAX_LEVEL_DBFS` in the MCP server's
+environment sets another value (a number at or below 0; it is read on every
+call). `set_level` refuses a `level_db` above the cap before anything is sent to REW.
+
+Before any sound starts, the tool reads back the level REW will use
+(`GET /generator/level`) and refuses to play when it is above the cap, cannot be read, has
+no value, or is in a unit other than dBFS (REW's dBu, dBV and V levels depend
+on the output calibration, so they cannot be compared with a dBFS cap). A
+level set in REW by hand is checked the same way. A refusal has
+`error_type: "level_cap"` (or `"configuration_error"` when
+`REW_MAX_LEVEL_DBFS` is not a number at or below 0) and a message naming the
+cap and the variable; nothing was played.
+
+A result that played something carries `playback`: `level_dbfs` (as REW
+reported it), `cap_dbfs`, `output` (REW's driver, output device and channel,
+as REW reports them) and `duration`.
+
+The tool is annotated `readOnlyHint: false`, `openWorldHint: true`, so an MCP
+client that asks before running a tool that is not read-only asks before this
+one. The client's permission prompt is the confirmation; the server does not
+ask on its own.
+
 ## Common Signals
 
+REW 0.9.9's ids (`GET /generator/signals`):
+
 - `sine` - Pure sine wave tone
-- `Pink noise` - Pink noise (equal energy per octave)
-- `White noise` - White noise (equal energy per Hz)
+- `pinknoise` - Pink noise (equal energy per octave)
+- `whitenoise` - White noise (equal energy per Hz)
 - `square` - Square wave
-- `sweep` - Log sweep
+- `logsweep` - Log sweep
 
 ## Examples
 
@@ -87,7 +116,7 @@ Set the frequency for tone signals.
 ```json
 {
   "action": "set_signal",
-  "signal": "Pink noise"
+  "signal": "pinknoise"
 }
 ```
 ```json

@@ -6,7 +6,7 @@ See `.scratch/comparison-findings/spec.md`: "Problem Statement" group 3.
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Where:**
 - `src/optimization/recommendations.ts`: `:115`, `:119`, `:129`, `:164`, `:168`.
@@ -15,11 +15,11 @@ See `.scratch/comparison-findings/spec.md`: "Problem Statement" group 3.
 - The doc comments in `src/interpretation/types.ts:40` and `src/optimization/types.ts:36`.
 - Docs: `docs/analysis-rules.md`, `docs/tools/`.
 
-- [ ] The boundary sentence no longer says "+3 dB per boundary (corner = +9 dB)". It says low-frequency level can rise by up to 6 dB for each nearby boundary, up to 18 dB in a corner, and less in a real room.
-- [ ] "3-6 dB" and "6-10 dB" no longer appear as an expected improvement or reduction in any tool output, unless the number comes from that measurement.
-- [ ] Where a figure was derived from the measurement (for example the phase-flip improvement), it is kept and its source is stated. Where it was a fallback string, the output says the size of the improvement cannot be predicted from this measurement.
-- [ ] The docs carry no fixed improvement figures.
-- [ ] The full suite and lint pass.
+- [x] The boundary sentence no longer says "+3 dB per boundary (corner = +9 dB)". It says low-frequency level can rise by up to 6 dB for each nearby boundary, up to 18 dB in a corner, and less in a real room.
+- [x] "3-6 dB" and "6-10 dB" no longer appear as an expected improvement or reduction in any tool output, unless the number comes from that measurement.
+- [x] Where a figure was derived from the measurement (for example the phase-flip improvement), it is kept and its source is stated. Where it was a fallback string, the output says the size of the improvement cannot be predicted from this measurement.
+- [x] The docs carry no fixed improvement figures.
+- [x] The full suite and lint pass.
 
 ## Comments
 

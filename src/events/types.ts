@@ -6,6 +6,7 @@
  */
 
 import type { SequenceStep, SessionMeasurement } from '../session/index.js';
+import type { REWApiErrorCode } from '../api/rew-api-error.js';
 
 // ---------------------------------------------------------------------------
 // Event Envelope
@@ -109,9 +110,9 @@ export interface WorkflowMeasurementIngestedPayload {
     bass_avg_db: number;
     midrange_avg_db: number;
     treble_avg_db: number;
-    variance_20_200hz_db: number;
-    variance_200_2000hz_db: number;
-    variance_2000_20000hz_db: number;
+    range_20_200hz_db: number;
+    range_200_2000hz_db: number;
+    range_2000_20000hz_db: number;
   };
   data_quality: {
     confidence: Confidence;
@@ -151,7 +152,7 @@ export interface HealthHeartbeatPayload {
 
 // 8. Health: API error
 export interface HealthApiErrorPayload {
-  code: 'NOT_FOUND' | 'CONNECTION_REFUSED' | 'TIMEOUT' | 'INTERNAL_ERROR' | 'INVALID_RESPONSE';
+  code: REWApiErrorCode;
   httpStatus: number;
   message: string;
   endpoint?: string;
@@ -263,7 +264,7 @@ export interface OptimizationRecommendationPayload {
 // 15. Optimization: validated
 export type OptimizationValidatedPayload =
   | {
-      improvement_type: 'improved' | 'unchanged' | 'worsened' | 'moved';
+      improvement_type: 'improved' | 'slightly_improved' | 'unchanged' | 'worsened' | 'moved';
       metric_name: string;
       pre_value_db: number;
       post_value_db: number;

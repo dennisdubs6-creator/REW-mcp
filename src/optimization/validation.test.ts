@@ -50,7 +50,7 @@ function createMockMeasurement(
     timestamp: new Date().toISOString(),
     frequency_response: createMockFrequencyResponse(variance, targetFreq),
     quick_stats: {
-      variance_20_200hz_db: variance,
+      range_20_200hz_db: variance,
       peak_deviation_db: variance,
       worst_null_db: -variance
     },

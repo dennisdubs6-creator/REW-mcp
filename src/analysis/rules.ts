@@ -69,7 +69,11 @@ export const DETECTION_THRESHOLDS = {
  * - A half-depth point is resolved when the baseline on its side lies at
  *   least `resolved_half_widths` feature half-widths away. Otherwise (the data
  *   end too close to the feature, or never return to half depth) the Q is
- *   'undetermined' and the frequency is the extremum's.
+ *   'undetermined'.
+ * - The flanks leave out every other peak and null's own exclusion window
+ *   (found at the default thresholds), so a neighbour does not move the baseline.
+ * - The reported frequency is the extremum: the midpoint of the feature's top,
+ *   the points within `top_depth_fraction` of its depth of the extreme level.
  * - Near either end of the data the exclusion shrinks to leave a twelfth of
  *   an octave of flank; candidates within a sixth of an octave of an end are
  *   not assessed.
@@ -82,7 +86,8 @@ export const DETECTION_BASELINE = {
   exclusion_feature_widths: 4,
   baseline_iterations: 3,
   max_baseline_slope_db_per_octave: 3,
-  resolved_half_widths: 1.5
+  resolved_half_widths: 1.5,
+  top_depth_fraction: 0.15
 } as const;
 
 /**
@@ -169,18 +174,56 @@ export type FrequencyRange = readonly [number, number];
  *   before-feature (about what a placement change shifts a feature by) is the
  *   same feature; the nearest one wins.
  * - At the same frequency (within `same_frequency_octaves`), a change in
- *   depth under `unchanged_db` (measurement repeatability) is "unchanged",
- *   whatever the size of the feature; otherwise improved or worsened.
+ *   depth under the unchanged bound is "unchanged", whatever the size of
+ *   the feature; otherwise improved or worsened. The bound is the larger of
+ *   `unchanged_db` and `repeatability_factor` times the measured standard
+ *   deviation at the feature's frequency (`REPEATABILITY`); `unchanged_db`
+ *   (an assumed repeatability) when none was measured.
  * - Further away with a similar depth it has "moved". Similar is a change
  *   under `unchanged_db` or `moved_depth_fraction` of the before depth,
  *   whichever is larger: a feature's measured depth shifts by more than
  *   repeatability when its baseline flanks move with it.
+ * - A before-feature with no after-feature in the match window, that is gone
+ *   at its own frequency, has also "moved" when a new after-feature of the
+ *   same kind and similar depth lies within `moved_window_octaves` (a new
+ *   feature has no before-feature of its kind within the match window, so a
+ *   feature that was already there is never taken for a moved one).
+ * - Only a feature that is now under the detection threshold, or at least
+ *   one severity step lower, is resolved ("ready for the next issue"); a
+ *   smaller one in the same severity band is a small improvement.
  */
 export const FEATURE_MATCHING = {
   match_window_octaves: 1 / 3,
+  moved_window_octaves: 1,
   same_frequency_octaves: 1 / 12,
   unchanged_db: 1,
-  moved_depth_fraction: 0.25
+  moved_depth_fraction: 0.25,
+  /**
+   * With measured repeatability, the unchanged bound at a feature's frequency
+   * is the larger of `unchanged_db` and this many standard deviations there.
+   */
+  repeatability_factor: 2
+} as const;
+
+/**
+ * Measured repeatability of repeated sweeps (docs/analysis-rules.md,
+ * "Measured repeatability"):
+ *
+ * - third-octave bands from `lowest_band_hz` to `highest_band_hz` (nominal
+ *   centres), each holding at least `min_points_per_band` points of the
+ *   sweeps' common grid;
+ * - a sweep is an outlier in a band when its RMS difference from the
+ *   per-point median of all sweeps exceeds both `outlier_min_db` and
+ *   `outlier_factor` times the median of the other sweeps' differences;
+ *   needs at least `outlier_min_sweeps` sweeps.
+ */
+export const REPEATABILITY = {
+  lowest_band_hz: 20,
+  highest_band_hz: 20000,
+  min_points_per_band: 3,
+  outlier_min_db: 1.5,
+  outlier_factor: 3,
+  outlier_min_sweeps: 3
 } as const;
 
 // ============================================================================
@@ -234,6 +277,38 @@ export const CAUSE_ATTRIBUTION = {
   schroeder_rt60_s: 0.3,
   sbir_max_quarter_wave_m: 2
 } as const;
+
+/**
+ * How a null the speaker and listener positions predict from a room boundary
+ * is graded (docs/analysis-rules.md, "Boundary nulls from positions").
+ *
+ * - `depth_margin_db`: a null may be this much deeper than the deepest the
+ *   surface's reflection can produce, -20·log10(1 − direct / reflected path),
+ *   and still be explained by it.
+ * - `max_chance_for_likely`: largest chance (0–1) that a random frequency
+ *   falls in a surface's predicted range, over the ±½-octave band around the
+ *   null, for a position match alone to grade `likely`; the mode test's
+ *   `high` bound.
+ * - `max_frequency_hz`: boundary nulls are considered up to this frequency,
+ *   whatever the transition frequency.
+ */
+export const BOUNDARY_NULL_GRADING = {
+  depth_margin_db: 3,
+  max_chance_for_likely: 0.04,
+  max_frequency_hz: 500
+} as const;
+
+/**
+ * Smallest magnitude (0–1) of a mode's pressure shape at a position for that
+ * position to couple to the mode (docs/analysis-rules.md, "Mode shapes at the
+ * given positions"). Below it the position sits near the mode's node. With
+ * speaker and listener positions, a peak is compared only with modes both
+ * positions couple to, a null only with modes the speaker or the listener sits
+ * near the node of. 0.3 is about -10 dB from the antinode; the four layouts of
+ * the comparison-findings spec keep a chance match at or below
+ * `MODE_MATCH_MAX_CHANCE` with it.
+ */
+export const MODE_COUPLING_THRESHOLD = 0.3;
 
 // ============================================================================
 // Room geometry (speaker and listener positions)

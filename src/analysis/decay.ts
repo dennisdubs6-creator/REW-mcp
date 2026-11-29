@@ -43,35 +43,15 @@ export interface RT60Result {
   t30_seconds: number | null;   // -5 to -35 dB slope
   topt_seconds: number | null;  // REW's adaptive method
   edt_seconds: number | null;   // Early Decay Time (0 to -10 dB)
-  /** From the usable decay range ({@link decayConfidence}). */
+  /** From the usable decay range ({@link decayConfidence}); 'uncertain' when there is none. */
   confidence: ConfidenceLevel;
-  /** Decay range above the noise floor, dB. */
-  usable_decay_db: number;
+  /**
+   * Measured decay range above the noise floor, dB; null when no floor was
+   * located and the decay is not still falling at the end (every metric is then null).
+   */
+  usable_decay_db: number | null;
   /** The measured noise floor, or why none was found. */
   noise_floor: NoiseFloorEstimate;
-}
-
-/**
- * RT60 band summary
- */
-export interface RT60BandResult {
-  center_frequency_hz: number;
-  bandwidth: string;
-  t20_seconds: number | null;
-  t30_seconds: number | null;
-  topt_seconds: number | null;
-  edt_seconds: number | null;
-  /** Decay range above the band's noise floor, dB; null when the band could not be analysed. */
-  usable_decay_db: number | null;
-  /** From the usable decay range; 'uncertain' when not measurable. */
-  confidence: ConfidenceLevel;
-  /** 'not_measurable' when no plausible decay could be fitted in the band. */
-  assessment: 'excellent' | 'good' | 'acceptable' | 'problematic' | 'severe' | 'not_measurable';
-  target_seconds: number;
-  /** Measured minus target; null when not measurable. */
-  deviation_seconds: number | null;
-  /** Why the band is not measurable, when it is not. */
-  not_measurable_reason?: string;
 }
 
 /**
@@ -155,6 +135,12 @@ export const DECAY_CONFIDENCE_RANGE_DB = {
   low: DECAY_RANGE_REQUIRED_DB.t20
 } as const;
 
+const CONFIDENCE_ORDER: readonly ConfidenceLevel[] = ['uncertain', 'low', 'medium', 'high'];
+
+function lowerConfidence(a: ConfidenceLevel, b: ConfidenceLevel): ConfidenceLevel {
+  return CONFIDENCE_ORDER.indexOf(a) <= CONFIDENCE_ORDER.indexOf(b) ? a : b;
+}
+
 /** Confidence in a decay time measured with `usableDecayDb` of decay above the noise floor. */
 export function decayConfidence(usableDecayDb: number): ConfidenceLevel {
   if (usableDecayDb >= DECAY_CONFIDENCE_RANGE_DB.high) return 'high';
@@ -184,8 +170,14 @@ export type NoiseFloorEstimate =
 export interface DecayCurve {
   /** Backward-integrated decay, 0 dB at the peak, ending at -`usable_decay_db`. */
   schroeder: SchroederCurve;
-  /** Decay range above the noise floor (or to the end of the IR when it has none), dB. */
-  usable_decay_db: number;
+  /**
+   * Measured drop of the decay from its start to the truncation point (the
+   * noise floor, or the end of an IR still decaying there), dB, leaving out
+   * the energy of a direct sound that stands above the extended late decay.
+   * Null when no noise floor was located and the decay is not still falling
+   * at the end.
+   */
+  usable_decay_db: number | null;
   noise_floor: NoiseFloorEstimate;
 }
 
@@ -203,9 +195,27 @@ const LUNDEBY_FIT_FLOOR_MARGIN_DB = 5;
  * narrow low-frequency bands whose envelope fluctuates by several dB.
  */
 const LUNDEBY_FIT_SPAN_DB = 30;
+/** ... and starts at least this far below the peak, so a direct sound is not part of the late decay. */
+const LUNDEBY_FIT_PEAK_MARGIN_DB = 5;
 const LUNDEBY_MAX_ITERATIONS = 5;
 /** The noise floor is estimated from at least this fraction of the response. */
 const LUNDEBY_MIN_NOISE_FRACTION = 0.1;
+/**
+ * Independent samples (bandwidth × duration) of the noise region above which
+ * its mean level is taken as measured (about ±1 dB, 1σ). With fewer, as in a
+ * narrow low band with a short noise region, the usable decay is lowered by
+ * two standard deviations of the noise level.
+ */
+const NOISE_MIN_INDEPENDENT_SAMPLES = 20;
+/** A block counts as a direct sound only this far above the extended decay line, dB (not band fluctuation). */
+const DIRECT_SOUND_EXCESS_DB = 3;
+/**
+ * The curve's drop may exceed the late-decay fit's own range above the noise
+ * ({@link NoiseFloorSearch} `fittedRangeDb`) by at most this much, dB. In a
+ * narrow band a direct sound cannot be told apart from the start of the decay,
+ * and the two estimates of the range then disagree; the lower one is kept.
+ */
+const DECAY_RANGE_FIT_MARGIN_DB = 3;
 
 interface Line {
   /** dB per sample */
@@ -261,16 +271,58 @@ function fitBlocks(centres: number[], levels: number[], from: number, to: number
   return { slope, intercept: (sy - slope * sx) / n };
 }
 
-interface NoiseFloorSearch {
-  /** Mean noise energy per sample; 0 when the decay never reaches a floor. */
-  noiseEnergy: number;
-  /** True when a stationary floor was found. */
-  found: boolean;
-  /** Integration stops at this sample. */
-  truncation: number;
-  /** Energy of the decay beyond `truncation`, extrapolated from the late-decay fit. */
-  compensation: number;
-}
+/**
+ * Where a decay meets the noise floor, from {@link searchNoiseFloor}. Sample
+ * positions count from the start of the `energy` array passed in; energies are
+ * in the same units as that array (squared samples).
+ */
+export type NoiseFloorSearch =
+  | {
+      /** A stationary noise floor was found below the decay. */
+      status: 'found';
+      /** Mean noise energy per sample. Level re the peak: `10·log10(noiseEnergy / peakEnergy)`. */
+      noiseEnergy: number;
+      /** Where the late-decay fit crosses the noise; integration stops here. */
+      truncation: number;
+      /** Energy of the decay beyond `truncation`, extrapolated from the late-decay fit. */
+      compensation: number;
+      /** Energy standing above the extended late-decay line before the fit starts (a direct sound). */
+      aboveDecayEnergy: number;
+      /**
+       * dB the usable decay is lowered by because the noise level rests on
+       * fewer than {@link NOISE_MIN_INDEPENDENT_SAMPLES} independent samples
+       * (two standard deviations of the level); 0 otherwise.
+       */
+      noiseMarginDb: number;
+      /**
+       * Level of the late-decay fit where the response peaks, minus the noise
+       * level, dB (energy per sample): the decay's range read from the fit alone.
+       */
+      fittedRangeDb: number;
+    }
+  | {
+      /**
+       * The decay is still falling at the end of the response as the late-decay
+       * fit predicts, so it reaches no floor (noise-free or cut short). It is
+       * integrated to its end.
+       */
+      status: 'still_decaying';
+      /** The end of the response. */
+      truncation: number;
+      /** Energy of the decay beyond the end, extrapolated from the late-decay fit. */
+      compensation: number;
+      /** Energy standing above the extended late-decay line before the fit starts (a direct sound). */
+      aboveDecayEnergy: number;
+    }
+  | {
+      /** No floor was located and the decay is not still falling: nothing can be integrated. */
+      status: 'not_found';
+      reason: string;
+    };
+
+/** Why decay is not measurable when the noise-floor search fails. */
+const NOISE_FLOOR_NOT_FOUND = 'No noise floor could be located and the decay is not still falling at the end of ' +
+  'the impulse response, so how far it decays above the noise is unknown';
 
 /**
  * Find where a decay meets the stationary noise floor, after Lundeby et al.
@@ -280,18 +332,30 @@ interface NoiseFloorSearch {
  * the noise re-estimated from past the crossing point. The decay energy beyond
  * the crossing point is extrapolated from the late-decay fit (tail compensation).
  *
- * A floor is accepted only if the noise region is stationary; an IR that is
- * still decaying at its end (noise-free or cut short) has no floor, and is
- * integrated to its end with the remaining tail extrapolated the same way.
+ * The search fails closed. A floor is accepted only when the late decay could
+ * be fitted, crosses the noise after the start, and the region past the
+ * crossing is stationary. A response is "still decaying" only when the fit
+ * meets the level of its last part inside that part, not before it, and that
+ * part keeps falling at the fitted rate (between its two halves, at least half
+ * the fall the fit predicts and at least 3 dB predicted) or the fit meets it
+ * only after the response ends. A floor lies above the extended decay line
+ * throughout the noise region, so the fit meets it before. Anything else is
+ * `not_found`; it is never integrated to the end.
  *
- * Returns null when no decay can be fitted at all.
+ * @param energy - Squared samples from the response's peak onwards.
+ * @param sampleRateHz - Sample rate of the response.
  */
-function searchNoiseFloor(energy: Float64Array, sampleRateHz: number): NoiseFloorSearch | null {
+export function searchNoiseFloor(
+  energy: Float64Array,
+  sampleRateHz: number,
+  bandwidthHz: number = sampleRateHz / 2
+): NoiseFloorSearch {
   const length = energy.length;
   const minNoiseStart = Math.floor(length * (1 - LUNDEBY_MIN_NOISE_FRACTION));
   let interval = Math.max(1, Math.round((LUNDEBY_INITIAL_INTERVAL_MS / 1000) * sampleRateHz));
   if (length < 4 * interval) interval = Math.max(1, Math.floor(length / 4));
-  if (length < 4) return null;
+  const notFound = (detail: string): NoiseFloorSearch => ({ status: 'not_found', reason: `${NOISE_FLOOR_NOT_FOUND} (${detail})` });
+  if (length < 4) return notFound('the response is too short');
 
   let noiseStart = minNoiseStart;
   let noise = meanEnergy(energy, noiseStart, length);
@@ -304,8 +368,10 @@ function searchNoiseFloor(energy: Float64Array, sampleRateHz: number): NoiseFloo
     return levels.length;
   };
   let line = fitBlocks(centres, levels, startBlock, firstBelow(startBlock, toDb(noise) + 10) - 1);
-  if (line === null) return null;
+  if (line === null) return notFound('the decay holds less than 10 dB above the level at the end of the response');
   let crossing = (toDb(noise) - line.intercept) / line.slope;
+  /** First sample of the blocks the accepted fit ran over. */
+  let fitStartSample = Math.round(centres[startBlock] - (interval - 1) / 2);
 
   for (let iteration = 0; iteration < LUNDEBY_MAX_ITERATIONS; iteration++) {
     const samplesPer10Db = 10 / -line.slope;
@@ -320,16 +386,25 @@ function searchNoiseFloor(energy: Float64Array, sampleRateHz: number): NoiseFloo
     const noiseDb = toDb(noise);
 
     const peak = argMax(levels);
-    const upper = noiseDb + LUNDEBY_FIT_FLOOR_MARGIN_DB + LUNDEBY_FIT_SPAN_DB;
+    // The late decay only: below the peak (a direct sound) by LUNDEBY_FIT_PEAK_MARGIN_DB
+    const upper = Math.min(noiseDb + LUNDEBY_FIT_FLOOR_MARGIN_DB + LUNDEBY_FIT_SPAN_DB, levels[peak] - LUNDEBY_FIT_PEAK_MARGIN_DB);
+    // Place the fit range with the previous regression line, not the raw
+    // levels, so one block dipping in a fluctuating band does not end it
+    const previous: Line = line;
+    const sampleAt = (db: number): number => (db - previous.intercept) / previous.slope;
+    const fromSample = Math.max(centres[peak], sampleAt(upper));
+    const toSample = sampleAt(noiseDb + LUNDEBY_FIT_FLOOR_MARGIN_DB);
     let from = peak;
-    while (from < levels.length && levels[from] > upper) from++;
-    const to = firstBelow(from, noiseDb + LUNDEBY_FIT_FLOOR_MARGIN_DB) - 1;
+    while (from < levels.length && (centres[from] < fromSample || levels[from] > upper)) from++;
+    let to = from;
+    while (to + 1 < levels.length && centres[to + 1] <= toSample) to++;
     const next = fitBlocks(centres, levels, Math.min(from, to - 1), to);
     if (next === null) break;
     const nextCrossing = (noiseDb - next.intercept) / next.slope;
     const converged = Math.abs(nextCrossing - crossing) < interval;
     line = next;
     crossing = nextCrossing;
+    fitStartSample = Math.round(centres[Math.min(from, to - 1)] - (interval - 1) / 2);
     if (converged) break;
   }
 
@@ -338,6 +413,15 @@ function searchNoiseFloor(energy: Float64Array, sampleRateHz: number): NoiseFloo
   const perSampleRatio = Math.pow(10, fit.slope / 10);
   const tailSum = (sample: number): number =>
     Math.pow(10, (fit.intercept + fit.slope * sample) / 10) / (1 - perSampleRatio);
+  // Energy above the extended decay line (and the noise) in blocks before the fit
+  let aboveDecayEnergy = 0;
+  for (let start = 0; start < fitStartSample; start += interval) {
+    const end = Math.min(fitStartSample, start + interval);
+    let sum = 0;
+    for (let i = start; i < end; i++) sum += energy[i];
+    const expected = tailSum(start) - tailSum(end) + noise * (end - start);
+    if (sum > expected * Math.pow(10, DIRECT_SOUND_EXCESS_DB / 10)) aboveDecayEnergy += sum - expected;
+  }
 
   // Stationarity: a still-decaying tail falls between the halves of the noise region as the fit predicts
   const half = Math.floor((length - noiseStart) / 2);
@@ -345,13 +429,29 @@ function searchNoiseFloor(energy: Float64Array, sampleRateHz: number): NoiseFloo
   const actualFallDb = half > 0
     ? toDb(meanEnergy(energy, noiseStart, noiseStart + half)) - toDb(meanEnergy(energy, noiseStart + half, length))
     : 0;
-  const stillDecaying = predictedFallDb >= 3 && actualFallDb > predictedFallDb / 2;
-
-  if (stillDecaying || !(crossing > 0)) {
-    return { noiseEnergy: 0, found: false, truncation: length, compensation: tailSum(length) };
+  const fallsAsFitted = predictedFallDb >= 3 && actualFallDb > predictedFallDb / 2;
+  // In a decay that is still falling, the fit meets the level of the last part
+  // inside that part (or past the end). A floor is met before it: the floor
+  // lies above the extended decay line throughout the noise region.
+  const meetsInsideNoiseRegion = crossing >= noiseStart;
+  if (meetsInsideNoiseRegion && (fallsAsFitted || crossing >= length)) {
+    return { status: 'still_decaying', truncation: length, compensation: tailSum(length), aboveDecayEnergy };
   }
-  const truncation = Math.min(length, Math.max(1, Math.round(crossing)));
-  return { noiseEnergy: noise, found: true, truncation, compensation: tailSum(truncation) };
+  if (!(crossing > 0)) return notFound('the late-decay fit meets the noise before the decay starts');
+  const independentSamples = Math.max(1, ((length - noiseStart) / sampleRateHz) * bandwidthHz);
+  const noiseMarginDb = independentSamples < NOISE_MIN_INDEPENDENT_SAMPLES
+    ? 2 * 10 * Math.log10(1 + 1 / Math.sqrt(independentSamples))
+    : 0;
+  const truncation = Math.max(1, Math.round(crossing));
+  return {
+    status: 'found',
+    noiseEnergy: noise,
+    truncation,
+    compensation: tailSum(truncation),
+    aboveDecayEnergy,
+    noiseMarginDb,
+    fittedRangeDb: fit.intercept + fit.slope * centres[argMax(levels)] - toDb(noise)
+  };
 }
 
 /**
@@ -359,29 +459,30 @@ function searchNoiseFloor(energy: Float64Array, sampleRateHz: number): NoiseFloo
  * backward integral of the squared response, truncated where the decay meets
  * the noise floor, with the mean noise energy subtracted before integration
  * and the extrapolated decay beyond the truncation point added back.
+ *
+ * When no noise floor is located and the decay is not still falling at the
+ * end, there is no curve: `schroeder` is empty and `usable_decay_db` is null.
  */
-export function analyzeDecayCurve(ir: ImpulseResponseData): DecayCurve {
+export function analyzeDecayCurve(ir: ImpulseResponseData, bandwidthHz?: number): DecayCurve {
   const { samples, sample_rate_hz, peak_index } = ir;
-  const empty: DecayCurve = {
+  const empty = (reason: string): DecayCurve => ({
     schroeder: { time_ms: [], energy_db: [], sample_rate_hz },
-    usable_decay_db: 0,
-    noise_floor: { status: 'not_measurable', reason: 'Impulse response has no samples after its peak' }
-  };
-  if (!samples || samples.length === 0 || sample_rate_hz <= 0) return empty;
+    usable_decay_db: null,
+    noise_floor: { status: 'not_measurable', reason }
+  });
+  if (!samples || samples.length === 0 || sample_rate_hz <= 0) return empty('Impulse response has no samples after its peak');
 
   const start = Math.max(0, Math.min(peak_index, samples.length - 1));
   const energy = new Float64Array(samples.length - start);
   for (let i = 0; i < energy.length; i++) energy[i] = samples[start + i] * samples[start + i];
   let peakEnergy = 0;
   for (const e of energy) if (e > peakEnergy) peakEnergy = e;
-  if (peakEnergy <= 0) {
-    return { ...empty, noise_floor: { status: 'not_measurable', reason: 'Impulse response is silent' } };
-  }
+  if (peakEnergy <= 0) return empty('Impulse response is silent');
 
-  const search = searchNoiseFloor(energy, sample_rate_hz);
-  const truncation = search?.truncation ?? energy.length;
-  const noiseEnergy = search?.noiseEnergy ?? 0;
-  const compensation = search?.compensation ?? 0;
+  const search = searchNoiseFloor(energy, sample_rate_hz, bandwidthHz);
+  if (search.status === 'not_found') return empty(search.reason);
+  const { truncation, compensation } = search;
+  const noiseEnergy = search.status === 'found' ? search.noiseEnergy : 0;
 
   // Backward integration, kept non-increasing so noise subtraction cannot make it rise
   const edc = new Float64Array(truncation + 1);
@@ -392,30 +493,40 @@ export function analyzeDecayCurve(ir: ImpulseResponseData): DecayCurve {
     edc[i] = Math.max(acc, edc[i + 1]);
   }
   const total = edc[0];
+  if (!(total > 0) || !(edc[truncation] > 0)) {
+    return empty('The decay could not be integrated above the noise floor');
+  }
   const time_ms: number[] = new Array(truncation + 1);
   const energy_db: number[] = new Array(truncation + 1);
   for (let i = 0; i <= truncation; i++) {
     time_ms[i] = (i / sample_rate_hz) * 1000;
-    energy_db[i] = total > 0 ? 10 * Math.log10(Math.max(edc[i] / total, 1e-30)) : -300;
+    energy_db[i] = 10 * Math.log10(edc[i] / total);
   }
 
-  const noise_floor: NoiseFloorEstimate = search === null
-    ? { status: 'not_measurable', reason: 'No decay could be fitted, so no noise floor could be located' }
-    : search.found
-      ? {
-          status: 'measured',
-          level_db: toDb(search.noiseEnergy / peakEnergy),
-          truncation_time_ms: (search.truncation / sample_rate_hz) * 1000
-        }
-      : {
-          status: 'not_measurable',
-          reason: 'The decay is still falling at the end of the impulse response, so it reaches no noise floor ' +
-            '(the IR is noise-free or was cut short); it is integrated to its end'
-        };
+  const noise_floor: NoiseFloorEstimate = search.status === 'found'
+    ? {
+        status: 'measured',
+        level_db: toDb(search.noiseEnergy / peakEnergy),
+        truncation_time_ms: (search.truncation / sample_rate_hz) * 1000
+      }
+    : {
+        status: 'not_measurable',
+        reason: 'The decay is still falling at the end of the impulse response, so it reaches no noise floor ' +
+          '(the IR is noise-free or was cut short); it is integrated to its end'
+      };
 
+  // The decay's drop to the truncation point. A direct sound standing above the
+  // extended decay adds to the curve's drop without adding decay to fit, so its
+  // excess energy is left out of the starting level.
+  const decayTotal = Math.max(edc[truncation], total - search.aboveDecayEnergy);
   return {
     schroeder: { time_ms, energy_db, sample_rate_hz },
-    usable_decay_db: Math.max(0, -energy_db[truncation]),
+    usable_decay_db: search.status === 'found'
+      ? Math.max(0, Math.min(
+          10 * Math.log10(decayTotal / edc[truncation]),
+          search.fittedRangeDb + DECAY_RANGE_FIT_MARGIN_DB
+        ) - search.noiseMarginDb)
+      : 10 * Math.log10(decayTotal / edc[truncation]),
     noise_floor
   };
 }
@@ -664,7 +775,7 @@ export function calculateRT60Full(
     t30_seconds: metrics.t30,
     topt_seconds: metrics.topt,
     edt_seconds: metrics.edt,
-    confidence: decayConfidence(curve.usable_decay_db),
+    confidence: curve.usable_decay_db === null ? 'uncertain' : decayConfidence(curve.usable_decay_db),
     usable_decay_db: curve.usable_decay_db,
     noise_floor: curve.noise_floor
   };
@@ -672,7 +783,8 @@ export function calculateRT60Full(
 
 /** The ISO 3382 metrics a decay curve supports, each null without enough usable decay. */
 function gatedMetrics(curve: DecayCurve): Record<DecayMetric, number | null> {
-  const { schroeder, usable_decay_db: range } = curve;
+  const { schroeder } = curve;
+  const range = curve.usable_decay_db ?? 0;
   return {
     t30: range >= DECAY_RANGE_REQUIRED_DB.t30 ? calculateT30(schroeder) : null,
     t20: range >= DECAY_RANGE_REQUIRED_DB.t20 ? calculateT20(schroeder) : null,
@@ -736,74 +848,178 @@ export function assessRT60Quality(
   return 'severe';
 }
 
+/** Prototype order of the Butterworth band filter (the band-pass has twice this order). */
+const BAND_FILTER_ORDER = 3;
+/** Passes of the band filter over the time-reversed response (each pass multiplies the attenuation in dB). */
+const BAND_FILTER_PASSES = 3;
+
+interface Biquad { b0: number; b1: number; b2: number; a1: number; a2: number }
+
 /**
- * Apply a zero-phase 2nd-order bilinear Butterworth bandpass filter (4th-order effective)
- * to the samples for octave / fractional-octave RT60 analysis per ISO 3382.
- *
- * Uses exact bilinear prewarping w = tan(pi * f / fs), which is unconditionally
- * stable across the full Nyquist range (0 < f < fs/2) with unity passband gain.
+ * Second-order sections of a digital Butterworth band-pass of prototype order
+ * {@link BAND_FILTER_ORDER} between `lowHz` and `highHz` (bilinear transform
+ * with prewarped edges), normalised to unity gain at the geometric centre.
+ */
+function butterworthBandpassSections(sampleRate: number, lowHz: number, highHz: number): Biquad[] {
+  const w1 = Math.tan((Math.PI * lowHz) / sampleRate);
+  const w2 = Math.tan((Math.PI * highHz) / sampleRate);
+  const n = BAND_FILTER_ORDER;
+  // Each pass is designed wider so the cascade of passes is 3 dB down at the band edges
+  const edge = Math.pow(Math.pow(2, 1 / BAND_FILTER_PASSES) - 1, 1 / (2 * n));
+  const bw = (w2 - w1) / edge;
+  const w02 = w1 * w2;
+  // Analog band-pass sections s·bw / (s² + c1·s + c0), one per conjugate pole pair
+  const analog: Array<{ c1: number; c0: number }> = [];
+  for (let k = 1; k <= n; k++) {
+    const theta = ((2 * k - 1) * Math.PI) / (2 * n);
+    const pr = -Math.sin(theta);
+    const pi = Math.cos(theta);
+    if (pi < -1e-12) continue; // the conjugate of a pole already handled
+    if (Math.abs(pi) <= 1e-12) {
+      analog.push({ c1: -pr * bw, c0: w02 });
+      continue;
+    }
+    // Roots of s² − p·bw·s + w0² = 0 for complex p: s = (p·bw ± √((p·bw)² − 4w0²)) / 2
+    const qr = pr * bw;
+    const qi = pi * bw;
+    const dr = qr * qr - qi * qi - 4 * w02;
+    const di = 2 * qr * qi;
+    const mag = Math.sqrt(Math.hypot(dr, di));
+    const ang = Math.atan2(di, dr) / 2;
+    const sr = mag * Math.cos(ang);
+    const si = mag * Math.sin(ang);
+    for (const sign of [1, -1]) {
+      const re = (qr + sign * sr) / 2;
+      const im = (qi + sign * si) / 2;
+      analog.push({ c1: -2 * re, c0: re * re + im * im });
+    }
+  }
+  // Bilinear transform s = (1 − z⁻¹)/(1 + z⁻¹) of each section
+  const sections = analog.map(({ c1, c0 }) => {
+    const a0 = 1 + c1 + c0;
+    return { b0: bw / a0, b1: 0, b2: -bw / a0, a1: (2 * (c0 - 1)) / a0, a2: (1 - c1 + c0) / a0 };
+  });
+  // Normalise the cascade to unity gain at the centre
+  const wc = 2 * Math.atan(Math.sqrt(w02));
+  let gain = 1;
+  for (const s of sections) {
+    const re1 = Math.cos(wc), im1 = -Math.sin(wc), re2 = Math.cos(2 * wc), im2 = -Math.sin(2 * wc);
+    const nr = s.b0 + s.b1 * re1 + s.b2 * re2, ni = s.b1 * im1 + s.b2 * im2;
+    const dr = 1 + s.a1 * re1 + s.a2 * re2, di = s.a1 * im1 + s.a2 * im2;
+    gain *= Math.hypot(nr, ni) / Math.hypot(dr, di);
+  }
+  const scale = Math.pow(gain, -1 / sections.length);
+  return sections.map(s => ({ ...s, b0: s.b0 * scale, b1: s.b1 * scale, b2: s.b2 * scale }));
+}
+
+function runSections(samples: Float64Array, sections: Biquad[]): void {
+  for (const { b0, b1, b2, a1, a2 } of sections) {
+    let z1 = 0;
+    let z2 = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const x = samples[i];
+      const y = b0 * x + z1;
+      z1 = b1 * x - a1 * y + z2;
+      z2 = b2 * x - a2 * y;
+      samples[i] = y;
+    }
+  }
+}
+
+/** Band edges of a `bandwidth`-octave band at `centerFreq`, kept inside (0, Nyquist). */
+function bandEdges(sampleRate: number, centerFreq: number, bandwidth: number): [number, number] {
+  const ratio = Math.pow(2, bandwidth / 2);
+  const nyquist = sampleRate / 2;
+  const low = Math.max(1, Math.min(nyquist * 0.95, centerFreq / ratio));
+  const high = Math.max(low * 1.02, Math.min(nyquist * 0.98, centerFreq * ratio));
+  return [low, high];
+}
+
+/**
+ * Band-filter an impulse response for decay analysis: a Butterworth band-pass
+ * of order 2·{@link BAND_FILTER_ORDER} ({@link BAND_FILTER_ORDER}×6 dB per
+ * octave on each skirt) run {@link BAND_FILTER_PASSES} times over the
+ * time-reversed response ("reverse filtering"). Run backwards in time, the
+ * filter's own ringing falls before the direct sound instead of adding to the
+ * decay after it, and each pass multiplies the out-of-band attenuation, so a
+ * mode one octave below the band's lower edge is attenuated by about 64 dB.
  *
  * @param samples - Input samples to filter
  * @param sampleRate - Sample rate in Hz
- * @param centerFreq - Center frequency of the bandpass filter
+ * @param centerFreq - Centre frequency of the band
  * @param bandwidth - Bandwidth in octaves (default: 1 for octave bands)
  */
-function applyBandpassFilter(
-  samples: number[],
+export function bandpassFilter(
+  samples: ArrayLike<number>,
   sampleRate: number,
   centerFreq: number,
   bandwidth: number = 1
-): number[] {
-  if (samples.length === 0 || sampleRate <= 0) {
-    return [];
+): Float64Array {
+  if (samples.length === 0 || sampleRate <= 0) return new Float64Array(0);
+  const [low, high] = bandEdges(sampleRate, centerFreq, bandwidth);
+  const sections = butterworthBandpassSections(sampleRate, low, high);
+  const reversed = new Float64Array(samples.length);
+  for (let i = 0; i < samples.length; i++) reversed[i] = samples[samples.length - 1 - i];
+  for (let pass = 0; pass < BAND_FILTER_PASSES; pass++) runSections(reversed, sections);
+  return reversed.reverse();
+}
+
+/** What the band filter itself does to a single-sample pulse. */
+export interface FilterResponse {
+  /** Decay times the analysis reads on the filter's own pulse response, seconds (null when it reads none). */
+  t30_seconds: number | null;
+  t20_seconds: number | null;
+  /**
+   * Samples at the end of a filtered response that the filter has not settled
+   * over (run backwards, it starts from rest at the response's end).
+   */
+  settle_samples: number;
+}
+
+const filterResponses = new Map<string, FilterResponse>();
+/** Energy fraction of the filter's pulse response that counts as settled. */
+const FILTER_SETTLED_FRACTION = 1e-6;
+
+/**
+ * Run the band filter on a single-sample pulse and read its decay with the
+ * same Schroeder fit used for the band, and how long it takes to settle.
+ * Cached per sample rate, centre and bandwidth.
+ */
+export function bandFilterResponse(sampleRate: number, centerFreq: number, bandwidth: number = 1): FilterResponse {
+  const key = `${sampleRate}:${centerFreq}:${bandwidth}`;
+  const cached = filterResponses.get(key);
+  if (cached) return cached;
+  const [low] = bandEdges(sampleRate, centerFreq, bandwidth);
+  // Long enough for 200 cycles at the lower band edge, and at least 0.25 s
+  const length = Math.ceil(Math.max(0.25, 200 / low) * sampleRate);
+  const pulse = new Float64Array(length);
+  pulse[length - 1] = 1;
+  const response = bandpassFilter(pulse, sampleRate, centerFreq, bandwidth);
+
+  let total = 0;
+  for (const v of response) total += v * v;
+  let settle = 0;
+  let acc = 0;
+  for (let i = length - 1; i >= 0 && acc < total * (1 - FILTER_SETTLED_FRACTION); i--) {
+    acc += response[i] * response[i];
+    settle++;
   }
-
-  // Calculate lower and upper cutoff frequencies for the bandpass
-  const ratio = Math.pow(2, bandwidth / 2);
-  const nyquist = sampleRate / 2;
-  const lowCutoff = Math.max(1, Math.min(nyquist * 0.95, centerFreq / ratio));
-  const highCutoff = Math.max(lowCutoff * 1.02, Math.min(nyquist * 0.98, centerFreq * ratio));
-
-  // Exact bilinear prewarping: w = tan(pi * f / fs), strictly positive on (0, fs/2)
-  const w1 = Math.tan((Math.PI * lowCutoff) / sampleRate);
-  const w2 = Math.tan((Math.PI * highCutoff) / sampleRate);
-  const bw = w2 - w1;
-  const w02 = w1 * w2;
-
-  // Bilinear transform of H(s) = (s * bw) / (s^2 + s * bw + w0^2)
-  // H(z) = [bw * (1 - z^-2)] / [(1 + bw + w0^2) + 2*(w0^2 - 1)*z^-1 + (1 - bw + w0^2)*z^-2]
-  const a0 = 1 + bw + w02;
-  const b0 = bw / a0;
-  const b1 = 0;
-  const b2 = -bw / a0;
-  const a1 = (2 * (w02 - 1)) / a0;
-  const a2 = (1 - bw + w02) / a0;
-
-  // Forward pass (direct form II transposed)
-  const output: number[] = new Array(samples.length);
-  let z1 = 0;
-  let z2 = 0;
-
-  for (let i = 0; i < samples.length; i++) {
-    const x = samples[i];
-    const y = b0 * x + z1;
-    z1 = b1 * x - a1 * y + z2;
-    z2 = b2 * x - a2 * y;
-    output[i] = y;
-  }
-
-  // Reverse pass for zero-phase filtering (4th-order effective bandpass)
-  z1 = 0;
-  z2 = 0;
-  for (let i = samples.length - 1; i >= 0; i--) {
-    const x = output[i];
-    const y = b0 * x + z1;
-    z1 = b1 * x - a1 * y + z2;
-    z2 = b2 * x - a2 * y;
-    output[i] = y;
-  }
-
-  return output;
+  // Integrated from the start of the filter's reach before the pulse, as a band is
+  const peak = Math.max(0, length - 1 - settle);
+  const schroeder = { ...generateETC({
+    samples: Array.from(response),
+    sample_rate_hz: sampleRate,
+    peak_index: peak,
+    start_time_s: 0,
+    duration_s: length / sampleRate
+  }), sample_rate_hz: sampleRate };
+  const result: FilterResponse = {
+    t30_seconds: calculateT30(schroeder),
+    t20_seconds: calculateT20(schroeder),
+    settle_samples: settle
+  };
+  filterResponses.set(key, result);
+  return result;
 }
 
 /** The ISO 3382 decay metrics. */
@@ -829,10 +1045,53 @@ export type DecayEstimate =
       method: DecayMethod;
       /** Decay range above the band's noise floor, dB. */
       usable_decay_db: number;
-      /** From the usable decay range ({@link decayConfidence}). */
+      /**
+       * Expected scatter of one impulse response's reading in this band, as a
+       * fraction of the decay time (1 standard deviation; {@link decayUncertainty}).
+       */
+      relative_uncertainty: number;
+      /**
+       * The lower of the confidence from the usable decay range
+       * ({@link decayConfidence}) and from the relative uncertainty
+       * ({@link DECAY_UNCERTAINTY_FOR_CONFIDENCE}).
+       */
       confidence: ConfidenceLevel;
     }
   | NotMeasurable;
+
+/**
+ * Largest relative uncertainty (1σ) for each confidence level. At `medium`
+ * a reading 30% from the true decay is a three-sigma event.
+ */
+export const DECAY_UNCERTAINTY_FOR_CONFIDENCE = {
+  high: 0.075,
+  medium: 0.1
+} as const;
+
+/**
+ * Decays averaged that one integrated impulse response is equivalent to, for
+ * the statistical uncertainty (ISO 3382-2:2008, Annex A).
+ */
+const DECAYS_EQUIVALENT_TO_ONE_IR = 10;
+
+/**
+ * Expected relative standard deviation of a decay time read from one impulse
+ * response in a band `bandwidthHz` wide, after ISO 3382-2:2008 Annex A:
+ * σ(T20)/T = 0.88·√((1 + 1.90/n)/(B·T)), σ(T30)/T = 0.55·√((1 + 0.52/n)/(B·T)),
+ * with n = {@link DECAYS_EQUIVALENT_TO_ONE_IR}. A narrow low band holds few
+ * independent samples of the decay, so one IR's reading scatters widely there.
+ */
+export function decayUncertainty(method: DecayMethod, t60Seconds: number, bandwidthHz: number): number {
+  const n = DECAYS_EQUIVALENT_TO_ONE_IR;
+  const bt = bandwidthHz * t60Seconds;
+  return method === 't30' ? 0.55 * Math.sqrt((1 + 0.52 / n) / bt) : 0.88 * Math.sqrt((1 + 1.9 / n) / bt);
+}
+
+function uncertaintyConfidence(relativeUncertainty: number): ConfidenceLevel {
+  if (relativeUncertainty <= DECAY_UNCERTAINTY_FOR_CONFIDENCE.high) return 'high';
+  if (relativeUncertainty <= DECAY_UNCERTAINTY_FOR_CONFIDENCE.medium) return 'medium';
+  return 'low';
+}
 
 /** Lowest band centre frequency decay analysis accepts, Hz. */
 export const DECAY_MIN_FREQUENCY_HZ = 20;
@@ -841,34 +1100,30 @@ const DECAY_MAX_NYQUIST_FRACTION = 0.9;
 /** Plausible decay times, seconds (exclusive). */
 const PLAUSIBLE_DECAY_S: readonly [number, number] = [0.01, 10];
 
-interface BandDecay extends Record<DecayMetric, number | null> {
-  /** Null when the band could not be analysed at all. */
-  usable_decay_db: number | null;
-  best: DecayEstimate;
-}
-
-function notMeasurable(reason: string): BandDecay {
-  return {
-    t20: null, t30: null, topt: null, edt: null, usable_decay_db: null,
-    best: { status: 'not_measurable', reason }
-  };
-}
+/**
+ * A band's measured decay must be at least this many times the decay the band
+ * filter itself shows on a single-sample pulse, or the band reads the filter.
+ */
+export const DECAY_MIN_FILTER_DECAY_RATIO = 2;
 
 /**
- * Filter IR at a specific frequency band and compute all ISO 3382 decay metrics
+ * An impulse response filtered to one band for decay analysis, or why it
+ * cannot be. The filter is {@link bandpassFilter}; the last
+ * `settle_samples` of the filtered response (where the reverse-run filter has
+ * not settled) are dropped, and `peak_index` is the band's own peak near the
+ * direct sound.
  */
-function analyzeBandDecay(
+export function bandImpulseResponse(
   ir: ImpulseResponseData,
   frequency_hz: number,
   bandwidth: number = 1
-): BandDecay {
+): ({ status: 'filtered'; ir: ImpulseResponseData; filter: FilterResponse }) | NotMeasurable {
   const { samples, sample_rate_hz, peak_index } = ir;
   const nyquist = sample_rate_hz / 2;
   const freqLabel = `${Math.round(frequency_hz)} Hz`;
+  const notMeasurable = (reason: string): NotMeasurable => ({ status: 'not_measurable', reason });
 
-  if (samples.length === 0 || sample_rate_hz <= 0) {
-    return notMeasurable('Impulse response has no samples');
-  }
+  if (samples.length === 0 || sample_rate_hz <= 0) return notMeasurable('Impulse response has no samples');
   if (frequency_hz < DECAY_MIN_FREQUENCY_HZ) {
     return notMeasurable(`${freqLabel} is below the ${DECAY_MIN_FREQUENCY_HZ} Hz lower limit of decay analysis`);
   }
@@ -878,99 +1133,50 @@ function analyzeBandDecay(
       `${freqLabel} is above the ${Math.round(maxFrequency)} Hz upper limit of decay analysis at ${sample_rate_hz} Hz sample rate`
     );
   }
-  if (samples.every(s => s === 0)) {
-    return notMeasurable('Impulse response is silent (every sample is zero)');
+  if (samples.every(s => s === 0)) return notMeasurable('Impulse response is silent (every sample is zero)');
+
+  // Run backwards in time, the filter spreads the band's energy up to
+  // `settle_samples` before where it arrives, and starts from rest at the end.
+  // Pad the start by that reach so nothing is cut off, and drop the unsettled end.
+  const filter = bandFilterResponse(sample_rate_hz, frequency_hz, bandwidth);
+  const reach = filter.settle_samples;
+  const safePeak = Math.max(0, Math.min(peak_index, samples.length - 1));
+  const settledLength = reach + samples.length - reach;
+  if (samples.length - reach <= safePeak + 1) {
+    return notMeasurable(`Impulse response is too short for the ${freqLabel} band filter to settle`);
   }
+  const padded = new Float64Array(reach + samples.length);
+  for (let i = 0; i < samples.length; i++) padded[reach + i] = samples[i];
+  const filtered = bandpassFilter(padded, sample_rate_hz, frequency_hz, bandwidth).subarray(0, settledLength);
+  if (filtered.every(s => s === 0)) return notMeasurable(`Impulse response is silent in the ${freqLabel} band`);
 
-  const filteredSamples = applyBandpassFilter(
-    samples,
-    sample_rate_hz,
-    frequency_hz,
-    bandwidth
-  );
-  if (filteredSamples.every(s => s === 0)) {
-    return notMeasurable(`Impulse response is silent in the ${freqLabel} band`);
-  }
-
-  // Find peak in filtered data around direct sound arrival
-  let filteredPeakIndex = Math.max(0, Math.min(peak_index, filteredSamples.length - 1));
-  let maxVal = 0;
-  const searchWindow = Math.floor(sample_rate_hz * 0.01); // 10ms search window
-  const searchStart = Math.max(0, filteredPeakIndex - searchWindow);
-  const searchEnd = Math.min(filteredSamples.length - 1, filteredPeakIndex + searchWindow);
-
-  for (let i = searchStart; i <= searchEnd; i++) {
-    const absVal = Math.abs(filteredSamples[i]);
-    if (absVal > maxVal) {
-      maxVal = absVal;
-      filteredPeakIndex = i;
+  return {
+    status: 'filtered',
+    filter,
+    ir: {
+      samples: Array.from(filtered),
+      sample_rate_hz,
+      // The band's decay is integrated from the start of the filter's reach before the direct sound
+      peak_index: safePeak,
+      start_time_s: 0,
+      duration_s: filtered.length / sample_rate_hz
     }
-  }
-
-  const curve = analyzeDecayCurve({
-    samples: filteredSamples,
-    sample_rate_hz,
-    peak_index: filteredPeakIndex,
-    start_time_s: 0,
-    duration_s: filteredSamples.length / sample_rate_hz
-  });
-  const usable = curve.usable_decay_db;
-  const raw = gatedMetrics(curve);
-  const plausible = (v: number | null): number | null =>
-    v !== null && isFinite(v) && v > PLAUSIBLE_DECAY_S[0] && v < PLAUSIBLE_DECAY_S[1] ? v : null;
-  const metrics = {
-    t30: plausible(raw.t30),
-    t20: plausible(raw.t20),
-    edt: plausible(raw.edt),
-    topt: plausible(raw.topt),
-    usable_decay_db: usable
   };
-
-  if (usable < DECAY_RANGE_REQUIRED_DB.t20) {
-    return {
-      ...metrics,
-      best: {
-        status: 'not_measurable',
-        reason: `Only ${usable.toFixed(1)} dB of decay above the noise floor at ${freqLabel}; ` +
-          `T20 needs ${DECAY_RANGE_REQUIRED_DB.t20} dB and T30 ${DECAY_RANGE_REQUIRED_DB.t30} dB`
-      }
-    };
-  }
-
-  const order: DecayMethod[] = ['t30', 't20'];
-  const method = order.find(m => metrics[m] !== null);
-  if (method !== undefined) {
-    return {
-      ...metrics,
-      best: {
-        status: 'measured',
-        t60_seconds: metrics[method]!,
-        method,
-        usable_decay_db: usable,
-        confidence: decayConfidence(usable)
-      }
-    };
-  }
-
-  const implausible = order.map(m => raw[m]).find((v): v is number => v !== null && isFinite(v) && v > 0);
-  const reason = implausible !== undefined
-    ? `Decay fit at ${freqLabel} gave an implausible ${implausible.toFixed(3)} s ` +
-      `(outside ${PLAUSIBLE_DECAY_S[0]}–${PLAUSIBLE_DECAY_S[1]} s); there is no room decay to measure in this band`
-    : `Decay at ${freqLabel} does not fall the ${DECAY_RANGE_REQUIRED_DB.t20} dB needed for a T20 fit`;
-  return { ...metrics, best: { status: 'not_measurable', reason } };
 }
 
 /**
- * Estimate the decay time for a specific frequency band using bandpass filtering
+ * Estimate the decay time for a specific frequency band
  *
- * Per ISO 3382-1 and REW methodology:
- * 1. Apply bandpass filter centered at the target frequency
+ * 1. Filter the IR to the band ({@link bandImpulseResponse})
  * 2. Build the Schroeder curve from the filtered impulse response, truncated
  *    at the band's noise floor ({@link analyzeDecayCurve})
  * 3. Take T30 (with >= 35 dB of usable decay), else T20 (>= 25 dB)
  *
- * Returns 'not_measurable' with a reason when the band has too little decay
- * above its noise floor or no plausible decay can be fitted.
+ * Returns 'not_measurable' with a reason when no noise floor can be located
+ * (and the decay is not still falling at the end), the band has too little
+ * decay above its noise floor, no plausible decay can be fitted, or the
+ * measured decay is under {@link DECAY_MIN_FILTER_DECAY_RATIO} times the band
+ * filter's own decay.
  *
  * @param ir - Impulse response data
  * @param frequency_hz - Center frequency for analysis
@@ -981,58 +1187,61 @@ export function estimateDecayAtFrequency(
   frequency_hz: number,
   bandwidth: number = 1
 ): DecayEstimate {
-  return analyzeBandDecay(ir, frequency_hz, bandwidth).best;
-}
+  const freqLabel = `${Math.round(frequency_hz)} Hz`;
+  const band = bandImpulseResponse(ir, frequency_hz, bandwidth);
+  if (band.status === 'not_measurable') return band;
 
-/**
- * Calculate RT60 results for standard octave or third-octave bands
- */
-export function calculateRT60Bands(
-  ir: ImpulseResponseData,
-  resolution: 'octave' | 'third_octave' | 'sixth_octave' = 'third_octave',
-  frequencyRange: [number, number] = [20, 500],
-  targetRT60?: number
-): RT60BandResult[] {
-  const target = targetRT60 ?? getTargetRT60();
-
-  // Generate center frequencies and matching filter bandwidth based on resolution
-  let octaveFraction: number;
-  switch (resolution) {
-    case 'octave': octaveFraction = 1; break;
-    case 'third_octave': octaveFraction = 1 / 3; break;
-    case 'sixth_octave': octaveFraction = 1 / 6; break;
+  const [bandLow, bandHigh] = bandEdges(band.ir.sample_rate_hz, frequency_hz, bandwidth);
+  const curve = analyzeDecayCurve(band.ir, bandHigh - bandLow);
+  const usable = curve.usable_decay_db;
+  if (usable === null) {
+    const why = curve.noise_floor.status === 'not_measurable' ? curve.noise_floor.reason : 'no decay curve';
+    return { status: 'not_measurable', reason: `Decay at ${freqLabel} is not measurable: ${why}` };
+  }
+  if (usable < DECAY_RANGE_REQUIRED_DB.t20) {
+    return {
+      status: 'not_measurable',
+      reason: `Only ${usable.toFixed(1)} dB of decay above the noise floor at ${freqLabel}; ` +
+        `T20 needs ${DECAY_RANGE_REQUIRED_DB.t20} dB and T30 ${DECAY_RANGE_REQUIRED_DB.t30} dB`
+    };
   }
 
-  const results: RT60BandResult[] = [];
-  if (frequencyRange[0] <= 0 || frequencyRange[1] < frequencyRange[0]) {
-    return results;
+  const raw = gatedMetrics(curve);
+  const plausible = (v: number | null): number | null =>
+    v !== null && isFinite(v) && v > PLAUSIBLE_DECAY_S[0] && v < PLAUSIBLE_DECAY_S[1] ? v : null;
+  const order: DecayMethod[] = ['t30', 't20'];
+  const method = order.find(m => plausible(raw[m]) !== null);
+  if (method === undefined) {
+    const implausible = order.map(m => raw[m]).find((v): v is number => v !== null && isFinite(v) && v > 0);
+    return {
+      status: 'not_measurable',
+      reason: implausible !== undefined
+        ? `Decay fit at ${freqLabel} gave an implausible ${implausible.toFixed(3)} s ` +
+          `(outside ${PLAUSIBLE_DECAY_S[0]}–${PLAUSIBLE_DECAY_S[1]} s); there is no room decay to measure in this band`
+        : `Decay at ${freqLabel} does not fall the ${DECAY_RANGE_REQUIRED_DB.t20} dB needed for a T20 fit`
+    };
+  }
+  const t60 = raw[method]!;
+
+  const filterDecay = method === 't30' ? band.filter.t30_seconds : band.filter.t20_seconds;
+  if (filterDecay !== null && t60 < DECAY_MIN_FILTER_DECAY_RATIO * filterDecay) {
+    return {
+      status: 'not_measurable',
+      reason: `Decay at ${freqLabel} (${t60.toFixed(3)} s by ${method.toUpperCase()}) is under ` +
+        `${DECAY_MIN_FILTER_DECAY_RATIO}× the ${filterDecay.toFixed(3)} s the ${freqLabel} band filter itself ` +
+        'shows on a single-sample pulse, so it would read the band filter, not the room'
+    };
   }
 
-  let freq = frequencyRange[0];
-
-  while (freq <= frequencyRange[1] * 1.0001) {
-    const decay = analyzeBandDecay(ir, freq, octaveFraction);
-    const measured = decay.best.status === 'measured' ? decay.best.t60_seconds : null;
-
-    results.push({
-      center_frequency_hz: Math.round(freq),
-      bandwidth: resolution,
-      t20_seconds: decay.t20,
-      t30_seconds: decay.t30,
-      topt_seconds: decay.topt,
-      edt_seconds: decay.edt,
-      usable_decay_db: decay.usable_decay_db,
-      confidence: decay.best.status === 'measured' ? decay.best.confidence : 'uncertain',
-      assessment: measured !== null ? assessRT60Quality(measured, target) : 'not_measurable',
-      target_seconds: target,
-      deviation_seconds: measured !== null ? measured - target : null,
-      ...(decay.best.status === 'not_measurable' ? { not_measurable_reason: decay.best.reason } : {})
-    });
-
-    freq = freq * Math.pow(2, octaveFraction);
-  }
-
-  return results;
+  const relativeUncertainty = decayUncertainty(method, t60, bandHigh - bandLow);
+  return {
+    status: 'measured',
+    t60_seconds: t60,
+    method,
+    usable_decay_db: usable,
+    relative_uncertainty: relativeUncertainty,
+    confidence: lowerConfidence(decayConfidence(usable), uncertaintyConfidence(relativeUncertainty))
+  };
 }
 
 /**

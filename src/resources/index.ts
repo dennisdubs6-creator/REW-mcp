@@ -17,6 +17,7 @@ import { readSessionResource, listSessionResources } from './session-resource.js
 import { readMeasurementResource } from './measurement-resource.js';
 import { readRecommendationsResource } from './recommendations-resource.js';
 import { readHistoryResource } from './history-resource.js';
+import { readChartResource, listChartResources } from './chart-resource.js';
 
 /**
  * Register all resources with the MCP server
@@ -26,7 +27,7 @@ export function registerResources(server: Server): void {
   server.setRequestHandler(ListResourcesRequestSchema, async () => {
     const sessionResources = listSessionResources();
     return {
-      resources: sessionResources,
+      resources: [...sessionResources, ...listChartResources()],
     };
   });
 
@@ -57,6 +58,12 @@ export function registerResources(server: Server): void {
           name: 'Measurement History',
           description: 'Access measurement history and summaries for a session',
           mimeType: 'application/json',
+        },
+        {
+          uriTemplate: 'chart://{chart_id}',
+          name: 'Response Chart',
+          description: 'An SVG chart drawn by an analysis tool called with chart: true (the result names its URI). Kept in memory, the 20 most recent only.',
+          mimeType: 'image/svg+xml',
         },
       ],
     };
@@ -113,6 +120,11 @@ export function registerResources(server: Server): void {
           mimeType: 'application/json',
           text: JSON.stringify(data, null, 2),
         };
+        break;
+      }
+
+      case 'chart': {
+        contents = { uri, ...readChartResource(path) };
         break;
       }
 

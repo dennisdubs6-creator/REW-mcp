@@ -9,11 +9,10 @@ import { describe, it, expect, beforeAll, afterEach, afterAll, beforeEach } from
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
-import { registerTools } from './tools/index.js';
-import { registerResources } from './resources/index.js';
-import { registerPrompts } from './prompts/index.js';
+import { createServer } from './server.js';
 import { createSession, updateSession, clearAllSessions } from './session/index.js';
 
 // MSW server for mocking REW API
@@ -31,16 +30,7 @@ describe('MCP Server Integration', () => {
     // Create fresh server and client for each test
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 
-    mcpServer = new Server(
-      { name: 'rew-mcp', version: '1.0.0' },
-      {
-        capabilities: {
-          tools: { listChanged: true },
-          logging: {}
-        }
-      }
-    );
-    registerTools(mcpServer);
+    mcpServer = createServer();
     await mcpServer.connect(serverTransport);
 
     mcpClient = new Client({ name: 'test-client', version: '1.0.0' }, {});
@@ -107,23 +97,15 @@ describe('MCP Server Integration', () => {
   });
 
   describe('MCP Capabilities', () => {
-    it('should not declare resources capability', async () => {
-      // Server capabilities are set during construction
-      // This test verifies the server doesn't have resources/prompts handlers
-      // that would indicate unused capability declarations
-      const { tools } = await mcpClient.listTools();
-
-      // If we can list tools successfully, the server is working
-      expect(tools.length).toBeGreaterThan(0);
-
-      // The server constructor in index.ts should NOT include resources: {} or prompts: {}
-      // This is verified by code inspection, not runtime check
+    it('declares tools, prompts and resources, and nothing it does not implement', async () => {
+      // No list_changed notification, resources/subscribe handler or log message exists
+      expect(mcpClient.getServerCapabilities()).toEqual({ tools: {}, prompts: {}, resources: {} });
     });
   });
 
   describe('Error Propagation', () => {
-    it('should set isError: false when API connection fails gracefully', async () => {
-      // Connection failure is handled as successful tool execution with error status in data
+    it('should set isError: true when the API connection fails', async () => {
+      // A failed connect is a tool execution error, with the diagnostics in details
       mswServer.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
           return HttpResponse.error();  // Network error
@@ -135,14 +117,15 @@ describe('MCP Server Integration', () => {
         arguments: {}
       });
 
-      // Tool executed successfully, but connection failed
-      expect(response.isError).toBe(false);
+      expect(response.isError).toBe(true);
       expect(response.content).toHaveLength(1);
       expect(response.content[0].type).toBe('text');
 
       const result = JSON.parse(response.content[0].text as string);
       expect(result.status).toBe('error');
-      expect(result.error_message).toBeDefined();
+      expect(result.error_type).toBe('connection_error');
+      expect(result.message).toBeDefined();
+      expect(result.details.diagnostics.tested_url).toBe('http://127.0.0.1:4735');
     });
 
     it('should set isError: true when tool receives invalid input', async () => {
@@ -158,18 +141,12 @@ describe('MCP Server Integration', () => {
       expect(result.status).toBe('error');
     });
 
-    it('should set isError: true for unknown tool', async () => {
-      // Unknown tools are caught by the error handler and return isError: true
-      const response = await mcpClient.callTool({
-        name: 'rew_nonexistent_tool',
-        arguments: {}
-      });
+    it('answers an unknown tool with a JSON-RPC error, not a tool result', async () => {
+      const call = mcpClient.callTool({ name: 'rew_nonexistent_tool', arguments: {} });
 
-      expect(response.isError).toBe(true);
-      const result = JSON.parse(response.content[0].text as string);
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toContain('Unknown tool');
+      await expect(call).rejects.toBeInstanceOf(McpError);
+      await expect(call).rejects.toMatchObject({ code: ErrorCode.InvalidParams });
+      await expect(call).rejects.toThrow(/Unknown tool: rew_nonexistent_tool/);
     });
 
     it('should set isError: false when tool succeeds', async () => {
@@ -177,15 +154,16 @@ describe('MCP Server Integration', () => {
       mswServer.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
           return HttpResponse.json({
-            info: { version: '5.30.9' },
-            openapi: '3.0.0'
+            swagger: '2.0',
+            info: { version: '0.9.9' },
+            paths: {}
           });
         }),
         http.get('http://127.0.0.1:4735/measurements', () => {
           return HttpResponse.json([]);
         }),
-        http.get('http://127.0.0.1:4735/application', () => {
-          return new HttpResponse(null, { status: 404 });
+        http.get('http://127.0.0.1:4735/version', () => {
+          return HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' });
         }),
         http.get('http://127.0.0.1:4735/application/blocking', () => {
           return new HttpResponse(null, { status: 404 });
@@ -348,18 +326,20 @@ describe('MCP Server Integration', () => {
       mswServer.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
           return HttpResponse.json({
-            info: { version: '5.30.9' },
-            openapi: '3.0.0'
+            swagger: '2.0',
+            info: { version: '0.9.9' },
+            paths: {}
           });
         }),
         http.get('http://127.0.0.1:4735/measurements', () => {
-          return HttpResponse.json([
-            { uuid: 'uuid-1', name: 'Left Main', type: 'SPL', index: 0 },
-            { uuid: 'uuid-2', name: 'Right Main', type: 'SPL', index: 1 }
-          ]);
+          // REW 0.9.9 shape: an object keyed by measurement index
+          return HttpResponse.json({
+            '1': { title: 'Left Main', notes: '', date: '2026-01-02T10:00:00Z', uuid: 'uuid-1' },
+            '2': { title: 'Right Main', notes: '', date: '2026-01-02T10:05:00Z', uuid: 'uuid-2' }
+          });
         }),
-        http.get('http://127.0.0.1:4735/application', () => {
-          return HttpResponse.json({ version: '5.30.9', proFeatures: false });
+        http.get('http://127.0.0.1:4735/version', () => {
+          return HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' });
         }),
         http.get('http://127.0.0.1:4735/application/blocking', () => {
           return new HttpResponse(null, { status: 200 });
@@ -394,13 +374,13 @@ describe('MCP Server Integration', () => {
       // Setup connection first
       mswServer.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
-          return HttpResponse.json({ info: { version: '5.30.9' }, openapi: '3.0.0' });
+          return HttpResponse.json({ swagger: '2.0', info: { version: '0.9.9' }, paths: {} });
         }),
         http.get('http://127.0.0.1:4735/measurements', () => {
           return HttpResponse.json([{ uuid: 'uuid-1', name: 'Test' }]);
         }),
-        http.get('http://127.0.0.1:4735/application', () => {
-          return new HttpResponse(null, { status: 404 });
+        http.get('http://127.0.0.1:4735/version', () => {
+          return HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' });
         }),
         http.get('http://127.0.0.1:4735/application/blocking', () => {
           return new HttpResponse(null, { status: 404 });
@@ -419,7 +399,7 @@ describe('MCP Server Integration', () => {
       // Try to get nonexistent measurement
       const response = await mcpClient.callTool({
         name: 'rew_api_get_measurement',
-        arguments: { measurement_uuid: 'nonexistent' }
+        arguments: { measurement_uuid: '3ab0a79b-0000-4000-8000-000000000404' }
       });
 
       expect(response.isError).toBe(true);
@@ -433,13 +413,13 @@ describe('MCP Server Integration', () => {
     it('should return content as array with text type', async () => {
       mswServer.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
-          return HttpResponse.json({ info: { version: '5.30.9' }, openapi: '3.0.0' });
+          return HttpResponse.json({ swagger: '2.0', info: { version: '0.9.9' }, paths: {} });
         }),
         http.get('http://127.0.0.1:4735/measurements', () => {
           return HttpResponse.json([]);
         }),
-        http.get('http://127.0.0.1:4735/application', () => {
-          return new HttpResponse(null, { status: 404 });
+        http.get('http://127.0.0.1:4735/version', () => {
+          return HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' });
         }),
         http.get('http://127.0.0.1:4735/application/blocking', () => {
           return new HttpResponse(null, { status: 404 });
@@ -460,13 +440,13 @@ describe('MCP Server Integration', () => {
     it('should return valid JSON in text content', async () => {
       mswServer.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
-          return HttpResponse.json({ info: { version: '5.30.9' }, openapi: '3.0.0' });
+          return HttpResponse.json({ swagger: '2.0', info: { version: '0.9.9' }, paths: {} });
         }),
         http.get('http://127.0.0.1:4735/measurements', () => {
           return HttpResponse.json([]);
         }),
-        http.get('http://127.0.0.1:4735/application', () => {
-          return new HttpResponse(null, { status: 404 });
+        http.get('http://127.0.0.1:4735/version', () => {
+          return HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' });
         }),
         http.get('http://127.0.0.1:4735/application/blocking', () => {
           return new HttpResponse(null, { status: 404 });
@@ -566,23 +546,10 @@ describe('MCP Prompts and Resources Integration', () => {
   beforeEach(async () => {
     clearAllSessions();
 
-    // Create server with full capabilities (matching index.ts)
+    // The server index.ts runs
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 
-    mcpServer = new Server(
-      { name: 'rew-mcp', version: '1.0.0' },
-      {
-        capabilities: {
-          tools: { listChanged: true },
-          prompts: { listChanged: true },
-          resources: { subscribe: true, listChanged: true },
-          logging: {}
-        }
-      }
-    );
-    registerTools(mcpServer);
-    registerResources(mcpServer);
-    registerPrompts(mcpServer);
+    mcpServer = createServer();
     await mcpServer.connect(serverTransport);
 
     mcpClient = new Client({ name: 'test-client', version: '1.0.0' }, {});
@@ -687,15 +654,16 @@ describe('MCP Prompts and Resources Integration', () => {
       expect(resources).toHaveLength(0);
     });
 
-    it('ListResourceTemplatesRequest returns all 4 templates', async () => {
+    it('ListResourceTemplatesRequest returns all 5 templates', async () => {
       const { resourceTemplates } = await mcpClient.listResourceTemplates();
 
-      expect(resourceTemplates).toHaveLength(4);
+      expect(resourceTemplates).toHaveLength(5);
       const templates = resourceTemplates.map(t => t.uriTemplate);
       expect(templates).toContain('session://{session_id}');
       expect(templates).toContain('measurement://{measurement_id}');
       expect(templates).toContain('recommendations://{session_id}');
       expect(templates).toContain('history://{session_id}');
+      expect(templates).toContain('chart://{chart_id}');
     });
 
     it('ReadResourceRequest returns session data', async () => {

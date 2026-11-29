@@ -25,11 +25,14 @@ describe('executeApiMeasurementSession', () => {
     setMeasureNotes: vi.fn(),
     setBlockingMode: vi.fn(),
     listMeasurements: vi.fn(),
-    executeMeasureCommand: vi.fn()
+    executeMeasureCommand: vi.fn(),
+    getMeasureLevel: vi.fn()
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // Every audible action reads back the level REW will play at (ticket cf-17)
+    mockClient.getMeasureLevel.mockResolvedValue({ level: -12, value: -12, unit: 'dBFS' });
     clearAllSessions();
   });
 
@@ -207,7 +210,7 @@ describe('executeApiMeasurementSession', () => {
       expect(mockClient.setBlockingMode).toHaveBeenCalledWith(true);
     });
 
-    it('should execute Measure command', async () => {
+    it('should execute the sweep command REW lists (SPL)', async () => {
       mockClient.setMeasureNotes.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.listMeasurements.mockResolvedValue([]);
@@ -225,7 +228,7 @@ describe('executeApiMeasurementSession', () => {
         channel: 'left'
       });
 
-      expect(mockClient.executeMeasureCommand).toHaveBeenCalledWith('Measure');
+      expect(mockClient.executeMeasureCommand).toHaveBeenCalledWith('SPL');
     });
 
     it('should update session state on success', async () => {

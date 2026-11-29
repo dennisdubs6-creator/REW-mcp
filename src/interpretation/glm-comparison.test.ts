@@ -43,9 +43,9 @@ function createMockMeasurement(overrides: Partial<StoredMeasurement> = {}): Stor
       bass_avg_db: 78,
       midrange_avg_db: 77,
       treble_avg_db: 75,
-      variance_20_200hz_db: 4,
-      variance_200_2000hz_db: 3,
-      variance_2000_20000hz_db: 2
+      range_20_200hz_db: 4,
+      range_200_2000hz_db: 3,
+      range_2000_20000hz_db: 2
     },
     data_quality: { confidence: 'high', warnings: [] },
     parsed_file_metadata: { measurement_name: 'Test' },
@@ -258,9 +258,9 @@ describe('analyzePostOnly - heuristic mode', () => {
         bass_avg_db: 78,
         midrange_avg_db: 77,
         treble_avg_db: 75,
-        variance_20_200hz_db: 3, // Low variance
-        variance_200_2000hz_db: 3,
-        variance_2000_20000hz_db: 2
+        range_20_200hz_db: 3, // Low variance
+        range_200_2000hz_db: 3,
+        range_2000_20000hz_db: 2
       }
     });
 

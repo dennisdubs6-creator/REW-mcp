@@ -52,6 +52,10 @@ Supports built-in curves and custom house curves.
       "type": "array",
       "default": [20, 20000],
       "description": "Frequency range for evaluation [min, max]. A range holding no measurement points returns a cannot-evaluate error."
+    },
+    "chart": {
+      "type": "boolean",
+      "description": "Optional: also draw an SVG chart (see Chart below). Off by default"
     }
   },
   "required": ["measurement_id"]
@@ -77,6 +81,7 @@ Returns deviation analysis:
 - `worst_deviations` - `frequency_hz`, `deviation_db`, `type` (`peak`/`null`); up to 5 distinct features (one entry per contiguous run deviating at least 1 dB in the same direction, at its most extreme point), largest first
 - `overall_grade` - excellent/good/acceptable/needs_work/poor
 - `recommendations` - Suggested improvements
+- `chart` - Only with `chart: true`: `{ uri, mime_type, title, size_bytes, retention }` (see Chart below)
 - `human_judgment_required` - Always `true` (docs/guardrails.md)
 - `confidence_limitations` - `{ code, detail }` entries for what was missing or weak in this call: low resolution, one microphone position, `alignment_fallback` (no measurement points in `alignment_range_hz`, so the whole measurement was used), `partial_range` (the measurement covers less of `evaluation_range_hz` than asked, by more than a sixth of an octave at either end). Derived from the call; an averaged, high-resolution measurement covering the range gives an empty list.
 
@@ -98,6 +103,18 @@ If no measurement point falls inside `evaluation_range_hz` (a range outside
 the measurement, or min above max), there is nothing to grade: the tool returns
 an error with `error_type: "insufficient_data"` and a "Cannot evaluate against
 the target" message naming the range, never a grade.
+
+## Chart
+
+With `chart: true` the tool also draws an SVG chart and returns its URI in
+`chart.uri` (and as a `resource_link` content block); read it with
+`resources/read` (docs/resources.md, `chart://{chart_id}`). The chart shows the
+measurement shifted by the reported `alignment_offset_db` against the target
+(dashed) over `evaluation_range_hz`, on a log frequency axis. Each
+`worst_deviations` entry is marked at its `frequency_hz`, `deviation_db` from
+the target, with a stem to the target. A measurement that carries measured
+repeatability (`rew_average_measurements`, `measurement_type: "repeats"`) gets
+a ±1 standard deviation band.
 
 ## Reference
 

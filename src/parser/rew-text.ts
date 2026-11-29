@@ -251,7 +251,31 @@ export function parseFrequencyResponse(content: string): ParseResult {
     }
   }
   
-  // Validate data quality
+  const checked = frequencyResponseQuality(frequencies, phase, hasPhase);
+
+  return {
+    frequency_response: {
+      frequencies_hz: frequencies,
+      spl_db: spl,
+      phase_degrees: phase
+    },
+    parsed_metadata: parseMetadata(content),
+    data_quality: {
+      confidence: checked.confidence,
+      warnings: [...warnings, ...checked.warnings]
+    }
+  };
+}
+
+/**
+ * The data-quality checks on a frequency response: point count, range,
+ * monotonic frequencies and phase. Ingest runs them on a parsed export and
+ * `rew_api_get_measurement` on a response fetched from REW.
+ *
+ * @param hasPhase - Whether the data carried a phase column.
+ */
+export function frequencyResponseQuality(frequencies: number[], phase: number[], hasPhase: boolean): DataQuality {
+  const warnings: DataQualityWarning[] = [];
   let confidence: ConfidenceLevel = 'high';
   
   if (frequencies.length < 10) {
@@ -314,18 +338,7 @@ export function parseFrequencyResponse(content: string): ParseResult {
     });
   }
   
-  return {
-    frequency_response: {
-      frequencies_hz: frequencies,
-      spl_db: spl,
-      phase_degrees: phase
-    },
-    parsed_metadata: parseMetadata(content),
-    data_quality: {
-      confidence,
-      warnings
-    }
-  };
+  return { confidence, warnings };
 }
 
 /** Standard audio sample rates the parser snaps a derived rate to. */
@@ -517,16 +530,9 @@ export function parseImpulseResponse(content: string): {
     ? samples.map(s => s / maxAbs)
     : samples;
 
-  let confidence: ConfidenceLevel = 'high';
-
-  if (samples.length < 1000) {
-    warnings.push({
-      type: 'short_ir',
-      message: `Impulse response is short (${samples.length} samples)`,
-      severity: 'warning'
-    });
-    confidence = 'medium';
-  }
+  const checked = impulseResponseQuality(samples.length);
+  warnings.push(...checked.warnings);
+  const confidence = checked.confidence;
 
   return {
     impulse_response: {
@@ -543,6 +549,29 @@ export function parseImpulseResponse(content: string): {
       warnings
     }
   };
+}
+
+/**
+ * The data-quality check on an impulse response's length. Ingest runs it on a
+ * parsed export and `rew_api_get_measurement` on a response fetched from REW.
+ */
+export function impulseResponseQuality(sampleCount: number): DataQuality {
+  if (sampleCount < 1000) {
+    return {
+      confidence: 'medium',
+      warnings: [{ type: 'short_ir', message: `Impulse response is short (${sampleCount} samples)`, severity: 'warning' }]
+    };
+  }
+  return { confidence: 'high', warnings: [] };
+}
+
+/** Several checks' results as one: every warning, and the lowest confidence. */
+export function combineDataQuality(...qualities: DataQuality[]): DataQuality {
+  const order: ConfidenceLevel[] = ['uncertain', 'low', 'medium', 'high'];
+  const confidence = qualities
+    .map(q => q.confidence)
+    .reduce((lowest, c) => (order.indexOf(c) < order.indexOf(lowest) ? c : lowest), 'high' as ConfidenceLevel);
+  return { confidence, warnings: qualities.flatMap(q => q.warnings) };
 }
 
 /**

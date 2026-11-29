@@ -44,9 +44,9 @@ This document provides example LLM interaction patterns and expected MCP server 
     "bass_avg_db": 76.1,
     "midrange_avg_db": 75.1,
     "treble_avg_db": 75.0,
-    "variance_20_200hz_db": 16.3,
-    "variance_200_2000hz_db": 0.4,
-    "variance_2000_20000hz_db": 0.0
+    "range_20_200hz_db": 16.3,
+    "range_200_2000hz_db": 0.4,
+    "range_2000_20000hz_db": 0.0
   },
   "data_quality": { "confidence": "high", "warnings": [] },
   "parsed_file_metadata": { "measurement_name": "Measurement 1" }
@@ -493,7 +493,7 @@ Illustrative values for a response with two strong early reflections (the second
       },
       "suggested_treatment": {
         "action": "Add absorption/diffusion on Desktop or nearby object",
-        "expected_reduction_db": "3-6 dB",
+        "expected_reduction_db": "The reduction cannot be predicted from this measurement: it depends on the treatment's absorption at these frequencies; re-measure after treating",
         "confidence": "medium"
       }
     },
@@ -670,23 +670,26 @@ Illustrative values; abridged (cause and GLM text fields such as `likely_cause`,
 
 ## Response Structure Summary
 
-A successful tool call returns the tool's result object as JSON text (the shapes above). Analysis tools carry `analysis_type` and `analysis_confidence`, and most carry a `recommendations` or `summary` block.
+A successful tool call returns the tool's result object as JSON text (the shapes above). The analysis tools also return it as `structuredContent` and declare its `outputSchema` in `tools/list` (docs/architecture.md, "Protocol"). Analysis tools carry `analysis_type` and `analysis_confidence`, and most carry a `recommendations` or `summary` block.
 
 Every advice-producing tool (`rew_analyze_room`, `rew_optimize_room` in all three actions, `rew_analyze_room_modes`, `rew_analyze_decay`, `rew_analyze_impulse`, `rew_interpret_with_glm_context`, `rew_compare_to_target`, `rew_compare_measurements`) also carries two guardrail fields (docs/guardrails.md):
 
 - `human_judgment_required: true`: the output is advice for a person to weigh, never a decision;
 - `confidence_limitations`: `{ code, detail }` entries for what was missing or weak in this call (resolution below 24 points per octave, one microphone position, no room dimensions, causes graded only `possible`, no phase data, criteria not measured, an assumed sample rate, decay not measurable, GLM post-only heuristics, and so on). They are derived from the call, not a fixed list: a fully specified call lists few or none, a sparse one more. Relay them with the advice.
 
-A failed call is marked `isError: true` and returns:
+A failed call is marked `isError: true`, has no `structuredContent`, and returns:
 
 ```json
 {
   "status": "error",
   "error_type": "measurement_not_found",
   "message": "string",
-  "suggestion": "string (optional)"
+  "suggestion": "string (optional)",
+  "details": "object (optional): e.g. a failed connect's diagnostics, or a REW action's own report"
 }
 ```
+
+A REW action that did not succeed (a refused sweep, a setting REW would not take) is an error too: `error_type` is `action_failed`, or `license_error` when REW asks for a Pro licence, and `details` holds the tool's report with `success: false`. A tool name the server does not have is a JSON-RPC error, not a result.
 
 The LLM is responsible for:
 1. Explaining these results in natural language

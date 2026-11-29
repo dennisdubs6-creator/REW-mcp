@@ -1,0 +1,200 @@
+{
+  "room-size": {
+    "unit": "metres",
+    "length": 5,
+    "width": 4,
+    "height": 2.4
+  },
+  "absorptions": {
+    "front": 0.1,
+    "back": 0.1,
+    "left": 0.1,
+    "right": 0.1,
+    "ceiling": 0.1,
+    "floor": 0.05
+  },
+  "options": {
+    "showAnechoicResponses": false,
+    "timeAlignSpeakersAndSubs": true,
+    "alignSubsIndividually": false,
+    "useCrossoverFilter": true,
+    "crossoverFrequencyHz": 80,
+    "subsHaveSameDelay": false,
+    "subsDelayms": 0
+  },
+  "head-position": {
+    "unit": "metres",
+    "fromRear": 1.9,
+    "fromLeft": 2,
+    "fromFloor": 1
+  },
+  "mic-posn-offsets": {
+    "unit": "metres",
+    "inFront": 0.3,
+    "behind": 0.3,
+    "left": 0.3,
+    "right": 0.3,
+    "above": 0.3,
+    "below": 0.3
+  },
+  "room-is-sealed": false,
+  "sources": {
+    "sources": [
+      "Sub1",
+      "Left",
+      "Right"
+    ]
+  },
+  "perSource": {
+    "Left": {
+      "position": {
+        "unit": "metres",
+        "fromRear": 4,
+        "fromLeft": 1,
+        "fromFloor": 1
+      },
+      "configuration": {
+        "lfMinus3dBHz": 80,
+        "enclosureType": "Sealed",
+        "invert": false,
+        "delayms": 0,
+        "gaindB": 0
+      }
+    },
+    "Right": {
+      "position": {
+        "unit": "metres",
+        "fromRear": 4,
+        "fromLeft": 3,
+        "fromFloor": 1
+      },
+      "configuration": {
+        "lfMinus3dBHz": 80,
+        "enclosureType": "Sealed",
+        "invert": false,
+        "delayms": 0,
+        "gaindB": 0
+      }
+    },
+    "Sub1": {
+      "position": {
+        "unit": "metres",
+        "fromRear": 4.7,
+        "fromLeft": 0.15,
+        "fromFloor": 0.15
+      },
+      "configuration": {
+        "lfMinus3dBHz": 30,
+        "enclosureType": "Ported",
+        "invert": false,
+        "delayms": 0,
+        "gaindB": 0
+      }
+    },
+    "Sub2": {
+      "position": {
+        "unit": "metres",
+        "fromRear": 4.7,
+        "fromLeft": 3.85,
+        "fromFloor": 0.15
+      },
+      "configuration": {
+        "lfMinus3dBHz": 30,
+        "enclosureType": "Ported",
+        "invert": false,
+        "delayms": 0,
+        "gaindB": 0
+      }
+    },
+    "Sub3": {
+      "position": {
+        "unit": "metres",
+        "fromRear": 0.3,
+        "fromLeft": 3.85,
+        "fromFloor": 0.15
+      },
+      "configuration": {
+        "lfMinus3dBHz": 30,
+        "enclosureType": "Ported",
+        "invert": false,
+        "delayms": 0,
+        "gaindB": 0
+      }
+    },
+    "Sub4": {
+      "position": {
+        "unit": "metres",
+        "fromRear": 0.3,
+        "fromLeft": 0.15,
+        "fromFloor": 0.15
+      },
+      "configuration": {
+        "lfMinus3dBHz": 30,
+        "enclosureType": "Ported",
+        "invert": false,
+        "delayms": 0,
+        "gaindB": 0
+      }
+    },
+    "Sub5": {
+      "position": {
+        "unit": "metres",
+        "fromRear": 4.7,
+        "fromLeft": 2,
+        "fromFloor": 0.15
+      },
+      "configuration": {
+        "lfMinus3dBHz": 30,
+        "enclosureType": "Ported",
+        "invert": false,
+        "delayms": 0,
+        "gaindB": 0
+      }
+    },
+    "Sub6": {
+      "position": {
+        "unit": "metres",
+        "fromRear": 0.3,
+        "fromLeft": 2,
+        "fromFloor": 0.15
+      },
+      "configuration": {
+        "lfMinus3dBHz": 30,
+        "enclosureType": "Ported",
+        "invert": false,
+        "delayms": 0,
+        "gaindB": 0
+      }
+    },
+    "Sub7": {
+      "position": {
+        "unit": "metres",
+        "fromRear": 2.5,
+        "fromLeft": 0.3,
+        "fromFloor": 0.15
+      },
+      "configuration": {
+        "lfMinus3dBHz": 30,
+        "enclosureType": "Ported",
+        "invert": false,
+        "delayms": 0,
+        "gaindB": 0
+      }
+    },
+    "Sub8": {
+      "position": {
+        "unit": "metres",
+        "fromRear": 2.5,
+        "fromLeft": 3.7,
+        "fromFloor": 0.15
+      },
+      "configuration": {
+        "lfMinus3dBHz": 30,
+        "enclosureType": "Ported",
+        "invert": false,
+        "delayms": 0,
+        "gaindB": 0
+      }
+    }
+  }
+}

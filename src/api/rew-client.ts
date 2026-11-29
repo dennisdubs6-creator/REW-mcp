@@ -9,18 +9,24 @@ import { decodeREWFloatArray } from './base64-decoder.js';
 import type { FrequencyResponseData, ImpulseResponseData, GroupDelayData, DistortionData } from '../types/index.js';
 import { REWApiError } from './rew-api-error.js';
 import {
-  MeasurementInfoSchema,
+  MeasurementSummarySchema,
+  type MeasurementSummary,
   InputCalibrationSchema,
   ImpulseResponseSchema,
-  WaterfallSchema,
   RT60Schema,
   FrequencyResponseSchema,
   GroupDelaySchema,
   DistortionSchema,
   InputLevelsSchema,
   validateApiResponse,
+  REW_UUID_PATTERN,
+  REW_INDEX_PATTERN,
+  REW_MEASUREMENT_ID_PATTERN,
+  MEASUREMENT_ID_MESSAGE,
+  GROUP_ID_MESSAGE,
   type InputCalibration,
-  type InputLevels
+  type InputLevels,
+  type SweepConfig
 } from './schemas.js';
 
 export interface REWApiConfig {
@@ -59,6 +65,12 @@ export interface MeasurementData {
     start_time?: string;
     notes?: string;
   };
+  /**
+   * REW's `signalToNoisedB` from the measurement summary, when it sends a
+   * finite number. REW's own broadband figure; what it measures is not
+   * documented, so it is recorded, not graded from.
+   */
+  signal_to_noise_db?: number;
 }
 
 export interface FrequencyResponseOptions {
@@ -71,10 +83,71 @@ export interface ImpulseResponseOptions {
   windowed?: boolean;
 }
 
-export interface WaterfallData {
-  frequencies_hz: number[];
-  time_slices_ms: number[];
-  magnitude_db: number[][]; // [time_index][freq_index]
+/** What {@link REWApiClient.executeMeasureCommand} reports. */
+export interface MeasureCommandResult {
+  success: boolean;
+  status: number;
+  /** "Measurement started (async)" on 202, otherwise REW's own text when it sent any. */
+  message?: string;
+  /** REW refused because the command needs a Pro upgrade licence. */
+  pro_license_required: boolean;
+  data?: unknown;
+}
+
+/** REW's `MeasurementNaming`; every field optional for a partial PUT. */
+export interface MeasurementNaming {
+  title?: string;
+  namingOption?: string;
+  nextNumber?: number;
+  numberIncrement?: number;
+  dateTimeFormat?: string;
+  prefixMeasNameWithOutput?: boolean;
+  appendLevelToMeasName?: boolean;
+}
+
+/** `GET /generator/status`, renamed for callers. */
+export interface GeneratorStatus {
+  enabled: boolean;
+  playing: boolean;
+  signal: string;
+  level?: number;
+  level_unit?: string;
+}
+
+/** `GET /spl-meter/{id}/levels`, renamed for callers. A missing reading is NaN. */
+export interface SPLMeterLevels {
+  spl: number;
+  leq: number;
+  sel: number;
+  /** REW's `splWeighting` */
+  weighting: string;
+  filter: string;
+  elapsed_time_s?: number;
+}
+
+/** SPL meter settings a caller may change; see {@link REWApiClient.setSPLMeterConfig}. */
+export interface SPLMeterConfigInput {
+  mode?: 'SPL' | 'Leq' | 'SEL';
+  weighting?: string;
+  filter?: string;
+}
+
+/** REW's EQ defaults, each read from or written to its own endpoint. */
+export interface EQDefaults {
+  /** `/eq/default-equaliser`: `{ manufacturer, model }` */
+  equaliser?: unknown;
+  /** `/eq/default-target-settings`: `TargetSettings` */
+  target_settings?: unknown;
+  /** `/eq/default-target-level`: a number in dB */
+  target_level?: number;
+  /** `/eq/default-room-curve-settings`: `RoomCurveSettings` */
+  room_curve_settings?: unknown;
+}
+
+/** `value` of a REW `Value` (`{ value, unit }`), or undefined. */
+function valueOf(data: unknown): number | undefined {
+  const value = (data as { value?: unknown } | null | undefined)?.value;
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 export interface RT60Data {
@@ -93,6 +166,221 @@ interface REWApiResponse {
   error?: string;
 }
 
+/** Words REW uses when an action needs its Pro upgrade licence. */
+const PRO_LICENCE_TEXT = /pro upgrade licen[cs]e|requires? (?:a )?pro\b/i;
+
+/**
+ * REW's own text from an answer body, for error messages.
+ *
+ * REW answers with an `APIResponse` (`{"message": …, "validValues": [...]}`)
+ * or, for some refusals, plain text. Returns undefined when there is none.
+ */
+export function rewErrorText(data: unknown): string | undefined {
+  let text: string | undefined;
+  if (typeof data === 'string') {
+    text = data.trim();
+  } else if (typeof data === 'object' && data !== null) {
+    const { message, validValues } = data as { message?: unknown; validValues?: unknown };
+    const parts: string[] = [];
+    if (typeof message === 'string' && message.trim() !== '') parts.push(message.trim());
+    if (Array.isArray(validValues) && validValues.length > 0) {
+      parts.push(`Valid values: ${validValues.map(String).join(', ')}`);
+    }
+    text = parts.join('. ');
+  }
+  if (!text) return undefined;
+  return text.length > 300 ? `${text.slice(0, 300)}…` : text;
+}
+
+/** Whether an answer is REW refusing an action for want of a Pro licence. */
+export function isProLicenceRefusal(status: number, data: unknown): boolean {
+  if (status === 401 || status === 403) return true;
+  const text = rewErrorText(data);
+  return status >= 400 && text !== undefined && PRO_LICENCE_TEXT.test(text);
+}
+
+/** Short description of an unrecognised response body, for error messages. */
+function describeReceived(data: unknown): string {
+  if (data === null) return 'null';
+  if (typeof data === 'string') {
+    return `the text ${JSON.stringify(data.length > 120 ? `${data.slice(0, 120)}…` : data)}`;
+  }
+  if (typeof data !== 'object') return `${typeof data} ${JSON.stringify(data)}`;
+  const keys = Object.keys(data);
+  const shown = keys.slice(0, 5).map(k => JSON.stringify(k)).join(', ');
+  return `an object with keys ${shown}${keys.length > 5 ? `, … (${keys.length} keys)` : ''}`;
+}
+
+/** The kinds of id REW takes as a path parameter. */
+export type RewPathIdKind = 'measurement' | 'group' | 'spl-meter';
+
+declare const rewPathSegmentBrand: unique symbol;
+/** A validated, encoded id, made only by {@link rewPathId}. */
+export type RewPathSegment = string & { readonly [rewPathSegmentBrand]: true };
+
+/**
+ * Validate an id for a REW URL path and return it encoded.
+ *
+ * - `measurement`: a REW UUID or a positive integer index (REW counts from 1);
+ * - `group`: a REW UUID;
+ * - `spl-meter`: a positive integer.
+ *
+ * Throws `REWApiError` with code `INVALID_ID` for anything else, so no
+ * request is sent. The accepted id is still passed through `encodeURIComponent`.
+ */
+export function rewPathId(kind: RewPathIdKind, id: string | number): RewPathSegment {
+  const text = typeof id === 'number' ? String(id) : id;
+  const valid = typeof text === 'string' && (
+    kind === 'measurement' ? REW_MEASUREMENT_ID_PATTERN.test(text)
+      : kind === 'group' ? REW_UUID_PATTERN.test(text)
+        : REW_INDEX_PATTERN.test(text)
+  );
+  if (!valid) {
+    const rule = kind === 'measurement' ? MEASUREMENT_ID_MESSAGE
+      : kind === 'group' ? GROUP_ID_MESSAGE
+        : 'must be a positive integer';
+    throw new REWApiError(
+      `Invalid ${kind} id ${JSON.stringify(id)}: ${rule}. No request was sent.`,
+      'INVALID_ID',
+      0
+    );
+  }
+  return encodeURIComponent(text) as RewPathSegment;
+}
+
+/**
+ * Build a REW path whose every interpolation is an id from {@link rewPathId}:
+ *
+ *     rewPath`/measurements/${rewPathId('measurement', id)}/frequency-response`
+ *
+ * The type system refuses a raw string in the template.
+ */
+export function rewPath(strings: TemplateStringsArray, ...segments: RewPathSegment[]): string {
+  return strings.reduce((path, literal, i) => path + literal + (i < segments.length ? segments[i] : ''), '');
+}
+
+/** Hosts the client talks to without an override. */
+export const LOOPBACK_HOSTS: readonly string[] = ['127.0.0.1', 'localhost', '::1'];
+
+const HOSTNAME = /^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+const IPV6 = /^[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*$/;
+
+/**
+ * Why `host` may not be used, or undefined when it may.
+ *
+ * `127.0.0.1`, `localhost` and `::1` (also as `[::1]`) are always allowed.
+ * Any other host needs `REW_ALLOW_REMOTE_HOST=1` in the server's environment,
+ * read on every call, and must still be a plain hostname or IP address.
+ */
+export function rewHostProblem(host: string): string | undefined {
+  const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  if (LOOPBACK_HOSTS.includes(bare.toLowerCase())) return undefined;
+  if (process.env.REW_ALLOW_REMOTE_HOST !== '1') {
+    return `host ${JSON.stringify(host)} is not this machine. Only 127.0.0.1, localhost and ::1 are allowed unless the server runs with REW_ALLOW_REMOTE_HOST=1`;
+  }
+  if (!HOSTNAME.test(bare) && !IPV6.test(bare)) {
+    return `host ${JSON.stringify(host)} is not a hostname or IP address`;
+  }
+  return undefined;
+}
+
+/** `host` as it goes into a URL: an IPv6 literal is bracketed. */
+export function urlHost(host: string): string {
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+}
+
+/** Segments the REW API uses: letters, digits, `-`, `_` and `.`, never a dot segment. */
+const SAFE_PATH_SEGMENT = /^(?!\.+$)[A-Za-z0-9_.-]+$/;
+
+/**
+ * Last check before a request goes out: the path (before any query) is
+ * absolute and made only of plain segments, so no dot segment, encoded
+ * character, empty segment or host can redirect it.
+ */
+function assertSafePath(path: string): void {
+  const queryAt = path.search(/[?#]/);
+  const pathname = queryAt === -1 ? path : path.slice(0, queryAt);
+  const fragment = path.includes('#');
+  const segments = pathname.split('/').slice(1);
+  if (!pathname.startsWith('/') || fragment || segments.length === 0 || !segments.every(s => SAFE_PATH_SEGMENT.test(s))) {
+    throw new REWApiError(
+      `Refusing to send a request to ${JSON.stringify(path)}: the path may only contain plain segments. No request was sent.`,
+      'INVALID_ID',
+      0
+    );
+  }
+}
+
+function toMeasurementInfo(entry: MeasurementSummary, fallbackIndex: number, fallbackUuid: string): MeasurementInfo {
+  return {
+    uuid: entry.uuid || entry.id || fallbackUuid,
+    name: entry.name || entry.title || `Measurement ${fallbackIndex}`,
+    index: entry.index ?? fallbackIndex,
+    type: entry.type || 'unknown',
+    has_ir: entry.has_ir ?? (entry.hasImpulse !== false),
+    has_fr: entry.has_fr ?? (entry.hasFrequencyResponse !== false)
+  };
+}
+
+/**
+ * Parse the body of `GET /measurements`.
+ *
+ * REW 0.9.9 returns an object keyed by measurement index
+ * (`{"1": {"title": …, "uuid": …}}`); older versions return an array. The
+ * keyed form is returned in index order. Any other body throws
+ * `INVALID_RESPONSE` naming what was received; it is never read as an empty list.
+ */
+export function parseMeasurementList(data: unknown): MeasurementInfo[] {
+  const invalid = (): never => {
+    throw new REWApiError(
+      `Unrecognised response from GET /measurements: expected an array or an object keyed by measurement index, received ${describeReceived(data)}`,
+      'INVALID_RESPONSE',
+      200
+    );
+  };
+
+  if (Array.isArray(data)) {
+    return data.map((m: unknown, index: number) => {
+      const parsed = MeasurementSummarySchema.safeParse(m);
+      if (!parsed.success) {
+        // Malformed entry: keep what can be read, claim no data
+        const raw = (typeof m === 'object' && m !== null ? m : {}) as Record<string, unknown>;
+        return {
+          uuid: String(raw.uuid ?? raw.id ?? `measurement-${index}`),
+          name: String(raw.name ?? raw.title ?? `Measurement ${index + 1}`),
+          index,
+          type: 'unknown',
+          has_ir: false,
+          has_fr: false
+        };
+      }
+      return toMeasurementInfo({ ...parsed.data, index: parsed.data.index ?? index }, index + 1, `measurement_${index}`);
+    });
+  }
+
+  if (typeof data !== 'object' || data === null) {
+    return invalid();
+  }
+
+  const entries = Object.entries(data as Record<string, unknown>);
+  const measurements = entries.map(([key, value]) => {
+    const parsed = MeasurementSummarySchema.safeParse(value);
+    if (!/^[1-9]\d*$/.test(key) || !parsed.success) {
+      return invalid();
+    }
+    const index = Number(key);
+    return toMeasurementInfo({ ...parsed.data, index }, index, key);
+  });
+  return measurements.sort((a, b) => a.index - b.index);
+}
+
+/** REW version from `GET /version` (`{"message": "5.40 Beta 153 API 0.9.9"}`), without the API part. */
+function parseRewVersion(data: unknown): string | undefined {
+  const message = (data as Record<string, unknown> | undefined)?.message;
+  if (typeof message !== 'string' || message.trim() === '') return undefined;
+  return message.replace(/\s+API\s+\S+\s*$/, '').trim();
+}
+
 /**
  * REW API Client Class
  */
@@ -107,18 +395,30 @@ export class REWApiClient {
       port: config?.port || 4735,
       timeout: config?.timeout || 10000
     };
-    this.baseUrl = `http://${this.config.host}:${this.config.port}`;
+    const hostProblem = rewHostProblem(this.config.host);
+    if (hostProblem) {
+      throw new REWApiError(`Refusing to connect: ${hostProblem}.`, 'INVALID_ID', 0);
+    }
+    this.baseUrl = `http://${urlHost(this.config.host)}:${this.config.port}`;
   }
 
   /**
    * Make an HTTP request to the REW API
    */
+  /**
+   * Every call passes `path` as a string literal or a {@link rewPath} template
+   * and any query separately, so src/ticket-cf-03-client-matches-rew-api.test.ts
+   * can check each method and path against REW's API description.
+   */
   private async request(
     method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
-    body?: unknown
+    body?: unknown,
+    query?: URLSearchParams
   ): Promise<REWApiResponse> {
-    const url = `${this.baseUrl}${path}`;
+    assertSafePath(path);
+    const search = query?.toString();
+    const url = `${this.baseUrl}${path}${search ? `?${search}` : ''}`;
     
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
@@ -176,32 +476,48 @@ export class REWApiClient {
    * @throws REWApiError with appropriate error code
    */
   private handleResponseError(response: REWApiResponse, context: string): never {
-    if (response.status === 0) {
+    const { status } = response;
+    if (status === 0) {
       throw new REWApiError(
         `Connection to REW failed: ${response.error || 'Connection refused'}`,
         'CONNECTION_REFUSED',
         0
       );
     }
-    if (response.status === 404) {
-      throw new REWApiError(
-        `${context} not found`,
-        'NOT_FOUND',
-        404
-      );
-    }
-    if (response.status === 408) {
+    if (status === 408 && response.error) {
       throw new REWApiError(
         `Request timeout: ${context}`,
         'TIMEOUT',
         408
       );
     }
+    const rewText = rewErrorText(response.data);
+    const said = rewText ? ` REW said: "${rewText}"` : '';
+    if (isProLicenceRefusal(status, response.data)) {
+      throw new REWApiError(
+        `${context}: REW refused this because it needs a REW Pro upgrade licence (HTTP ${status}).${said}`,
+        'PRO_LICENSE_REQUIRED',
+        status
+      );
+    }
+    if (status === 404) {
+      throw new REWApiError(`${context} not found (HTTP 404).${said}`, 'NOT_FOUND', 404);
+    }
+    if (status >= 400 && status < 500) {
+      throw new REWApiError(`${context}: REW rejected the request (HTTP ${status}).${said}`, 'BAD_REQUEST', status);
+    }
     throw new REWApiError(
-      `Unexpected error (${response.status}): ${response.error || 'Unknown'}`,
+      `${context}: unexpected answer from REW (HTTP ${status}).${said || (response.error ? ` ${response.error}` : '')}`,
       'INTERNAL_ERROR',
-      response.status
+      status
     );
+  }
+
+  /** Throw {@link handleResponseError} unless REW answered 2xx. */
+  private ensureOk(response: REWApiResponse, context: string): void {
+    if (response.status < 200 || response.status >= 300) {
+      this.handleResponseError(response, context);
+    }
   }
 
   /**
@@ -292,12 +608,7 @@ export class REWApiClient {
         };
       }
 
-      // Extract API version from OpenAPI spec
-      const apiVersion = (healthCheck.data as Record<string, unknown>)?.info ?
-        ((healthCheck.data as Record<string, unknown>).info as Record<string, unknown>).version as string :
-        undefined;
-
-      // Verify we can access measurements endpoint (this is more reliable than /application)
+      // Verify we can access measurements endpoint
       const measurementsResponse = await this.request('GET', '/measurements');
       
       if (measurementsResponse.status === 404) {
@@ -318,15 +629,23 @@ export class REWApiClient {
         };
       }
 
-      const measurementCount = Array.isArray(measurementsResponse.data) 
-        ? measurementsResponse.data.length 
-        : 0;
+      let measurementCount: number;
+      try {
+        measurementCount = parseMeasurementList(measurementsResponse.data).length;
+      } catch (error) {
+        return {
+          connected: false,
+          measurements_available: 0,
+          api_capabilities: { pro_features: false, blocking_mode: false },
+          error_message: error instanceof Error ? error.message : 'Unrecognised response from GET /measurements'
+        };
+      }
 
-      // Try to get application info (optional - may not exist in all versions)
-      const appResponse = await this.request('GET', '/application');
-      const appData = appResponse.data as Record<string, unknown> | undefined;
-      const rewVersion = appResponse.status === 200 ? (appData?.version as string) : apiVersion;
-      const hasProFeatures = appResponse.status === 200 ? ((appData?.proFeatures as boolean) || false) : false;
+      // REW reports its version as {"message": "5.40 Beta 153 API 0.9.9"}.
+      // Nothing in REW 0.9.9's API reports whether a Pro licence is present.
+      const versionResponse = await this.request('GET', '/version');
+      const rewVersion = versionResponse.status === 200 ? parseRewVersion(versionResponse.data) : undefined;
+      const hasProFeatures = false;
 
       // Check for blocking mode capability (optional)
       const blockingResponse = await this.request('GET', '/application/blocking');
@@ -426,54 +745,37 @@ export class REWApiClient {
   async listMeasurements(): Promise<MeasurementInfo[]> {
     const response = await this.request('GET', '/measurements');
 
-    if (response.status !== 200 || !Array.isArray(response.data)) {
-      return [];
+    if (response.status !== 200) {
+      this.handleResponseError(response, 'Measurement list');
     }
 
-    return response.data.map((m: unknown, index: number) => {
-      const parsed = MeasurementInfoSchema.safeParse(m);
-      if (!parsed.success) {
-        // Fallback for malformed data
-        return {
-          uuid: String((m as Record<string, unknown>)?.uuid ?? (m as Record<string, unknown>)?.id ?? `measurement-${index}`),
-          name: String((m as Record<string, unknown>)?.name ?? `Measurement ${index + 1}`),
-          index,
-          type: 'unknown',
-          has_ir: false,
-          has_fr: false
-        };
-      }
-      return {
-        uuid: parsed.data.uuid || parsed.data.id || `measurement_${index}`,
-        name: parsed.data.name || `Measurement ${index + 1}`,
-        index: parsed.data.index ?? index,
-        type: parsed.data.type || 'unknown',
-        has_ir: parsed.data.has_ir ?? (parsed.data.hasImpulse !== false),
-        has_fr: parsed.data.has_fr ?? (parsed.data.hasFrequencyResponse !== false)
-      };
-    });
+    return parseMeasurementList(response.data);
   }
 
   /**
    * Get a specific measurement by UUID
    */
   async getMeasurement(uuid: string): Promise<MeasurementData> {
-    const response = await this.request('GET', `/measurements/${encodeURIComponent(uuid)}`);
+    const response = await this.request('GET', rewPath`/measurements/${rewPathId('measurement', uuid)}`);
 
     if (response.status !== 200) {
       this.handleResponseError(response, `Measurement ${uuid}`);
     }
 
     const data = response.data as Record<string, unknown>;
+    // REW 0.9.9's MeasurementSummary; a missing or non-numeric figure is left out, never 0
+    const summary = MeasurementSummarySchema.safeParse(data);
+    const snr = summary.success ? summary.data.signalToNoisedB : undefined;
 
     return {
       uuid: (data.uuid as string) || uuid,
-      name: (data.name as string) || 'Unknown',
+      name: (data.name as string) || (data.title as string) || 'Unknown',
       metadata: {
         sample_rate_hz: data.sampleRate as number | undefined,
         start_time: data.startTime as string | undefined,
         notes: data.notes as string | undefined
-      }
+      },
+      ...(snr !== undefined && Number.isFinite(snr) && { signal_to_noise_db: snr })
     };
   }
 
@@ -493,7 +795,6 @@ export class REWApiClient {
     uuid: string,
     options?: FrequencyResponseOptions
   ): Promise<FrequencyResponseData> {
-    let path = `/measurements/${encodeURIComponent(uuid)}/frequency-response`;
     const params = new URLSearchParams();
 
     if (options?.smoothing) {
@@ -506,11 +807,9 @@ export class REWApiClient {
       params.set('unit', options.unit);
     }
 
-    if (params.toString()) {
-      path += `?${params.toString()}`;
-    }
-
-    const response = await this.request('GET', path);
+    const response = await this.request(
+      'GET', rewPath`/measurements/${rewPathId('measurement', uuid)}/frequency-response`, undefined, params
+    );
 
     if (response.status !== 200 || !response.data) {
       this.handleResponseError(response, `Frequency response for ${uuid}`);
@@ -553,18 +852,15 @@ export class REWApiClient {
     uuid: string,
     options?: ImpulseResponseOptions
   ): Promise<ImpulseResponseData> {
-    let path = `/measurements/${encodeURIComponent(uuid)}/impulse-response`;
     const params = new URLSearchParams();
 
     if (options?.windowed !== undefined) {
       params.set('windowed', options.windowed.toString());
     }
 
-    if (params.toString()) {
-      path += `?${params.toString()}`;
-    }
-
-    const response = await this.request('GET', path);
+    const response = await this.request(
+      'GET', rewPath`/measurements/${rewPathId('measurement', uuid)}/impulse-response`, undefined, params
+    );
 
     if (response.status !== 200 || !response.data) {
       this.handleResponseError(response, `Impulse response for ${uuid}`);
@@ -612,55 +908,6 @@ export class REWApiClient {
   }
 
   /**
-   * Get waterfall data
-   *
-   * @deprecated This endpoint may not exist in the official REW API.
-   * Per audit (Jan 2026): No evidence found in official REW API documentation
-   * for a direct waterfall data retrieval endpoint. The API supports generating
-   * waterfall graphs via commands but may not stream raw waterfall matrix data.
-   * Consider deriving waterfall data from impulse response instead.
-   */
-  async getWaterfallData(uuid: string): Promise<WaterfallData> {
-    console.warn('REW API: getWaterfallData endpoint may not exist in official REW API');
-
-    const response = await this.request('GET', `/measurements/${uuid}/waterfall`);
-
-    if (response.status !== 200 || !response.data) {
-      this.handleResponseError(response, `Waterfall data for ${uuid}`);
-    }
-
-    const rawData = response.data as Record<string, unknown>;
-
-    // Decode frequency array
-    const frequencies = rawData.frequencies
-      ? decodeREWFloatArray(rawData.frequencies as string)
-      : [];
-
-    // Time slices
-    const timeSlices = (rawData.timeSlices as number[]) || [];
-
-    // Magnitude data (2D array)
-    const magnitude: number[][] = [];
-    if (Array.isArray(rawData.magnitude)) {
-      for (const slice of rawData.magnitude) {
-        if (typeof slice === 'string') {
-          magnitude.push(decodeREWFloatArray(slice));
-        } else if (Array.isArray(slice)) {
-          magnitude.push(slice);
-        }
-      }
-    }
-
-    const result = {
-      frequencies_hz: frequencies,
-      time_slices_ms: timeSlices,
-      magnitude_db: magnitude
-    };
-
-    return validateApiResponse(WaterfallSchema, result, 'getWaterfallData');
-  }
-
-  /**
    * Get RT60 data
    *
    * Per REW API docs: "RT60 results can be read from /measurements/:id/rt60,
@@ -670,7 +917,6 @@ export class REWApiClient {
    * @param options - Options including octaveFrac (1 for full octave, 3 or '1/3' for third octave)
    */
   async getRT60(uuid: string, options?: { octaveFrac?: number | string }): Promise<RT60Data> {
-    let path = `/measurements/${uuid}/rt60`;
     const params = new URLSearchParams();
 
     if (options?.octaveFrac !== undefined) {
@@ -679,11 +925,9 @@ export class REWApiClient {
       params.set('octaveFrac', octaveFrac);
     }
 
-    if (params.toString()) {
-      path += `?${params.toString()}`;
-    }
-
-    const response = await this.request('GET', path);
+    const response = await this.request(
+      'GET', rewPath`/measurements/${rewPathId('measurement', uuid)}/rt60`, undefined, params
+    );
 
     if (response.status !== 200 || !response.data) {
       this.handleResponseError(response, `RT60 data for ${uuid}`);
@@ -707,7 +951,8 @@ export class REWApiClient {
    */
   async setBlockingMode(enabled: boolean): Promise<boolean> {
     const response = await this.request('POST', '/application/blocking', enabled);
-    return response.status === 200;
+    this.ensureOk(response, `${enabled ? 'Enabling' : 'Disabling'} blocking mode`);
+    return true;
   }
 
   /**
@@ -721,6 +966,9 @@ export class REWApiClient {
   // ============================================================
   // MEASUREMENT CONTROL METHODS
   // Note: Automated sweep measurements require REW Pro license
+  //
+  // Bodies and answers follow REW API 0.9.9's /doc.json. Setters throw a
+  // REWApiError carrying REW's own text when REW does not answer 2xx.
   // ============================================================
 
   /**
@@ -735,59 +983,64 @@ export class REWApiClient {
   }
 
   /**
-   * Execute a measurement command
-   * Common commands: "Measure", "SPL", "Impedance", "Cancel"
-   * API expects: { command: "Measure", parameters: [] }
+   * Execute a measurement command (`Command`: `{ command, parameters: [] }`).
+   *
+   * REW answers 202 while a measurement runs, or 200 in blocking mode. Does not
+   * throw on a refusal: `message` carries REW's text and `pro_license_required`
+   * is true when REW refused for want of a Pro licence (HTTP 401 or 403, or a
+   * body that says so).
    */
-  async executeMeasureCommand(command: string, parameters?: string[]): Promise<{
-    success: boolean;
-    status: number;
-    message?: string;
-    data?: unknown;
-  }> {
-    const body = { 
-      command, 
-      parameters: parameters || [] 
+  async executeMeasureCommand(command: string, parameters?: string[]): Promise<MeasureCommandResult> {
+    const body = {
+      command,
+      parameters: parameters || []
     };
-    
+
     const response = await this.request('POST', '/measure/command', body);
-    
+    const success = response.status === 200 || response.status === 202;
+    const proLicenseRequired = !success && isProLicenceRefusal(response.status, response.data);
+
     return {
-      success: response.status === 200 || response.status === 202,
+      success,
       status: response.status,
-      message: response.status === 202 ? 'Measurement started (async)' : undefined,
+      message: response.status === 202
+        ? 'Measurement started (async)'
+        : (rewErrorText(response.data) ?? response.error),
+      pro_license_required: proLicenseRequired,
       data: response.data
     };
   }
 
   /**
-   * Get current measurement level (normalizes REW's { value, unit } and { level, unit } formats)
+   * Get current measurement level. REW sends a `Value` (`{ value, unit }`);
+   * `level` repeats `value` for callers. A missing value is NaN and a missing
+   * unit is "", never a default.
    */
   async getMeasureLevel(): Promise<{ level: number; unit: string; value?: number }> {
     const response = await this.request('GET', '/measure/level');
     if (response.status !== 200) {
       this.handleResponseError(response, 'Measurement level');
     }
-    const raw = response.data as { level?: number; value?: number; unit?: string };
-    const levelVal = raw.level ?? raw.value ?? 0;
+    const raw = (response.data ?? {}) as { value?: unknown; unit?: unknown };
+    // Nothing is invented: the level cap (src/tools/level-cap.ts) refuses to
+    // play when the value is not a number or the unit is not dBFS.
     return {
-      ...raw,
-      level: levelVal,
-      unit: raw.unit ?? 'dBFS'
+      level: typeof raw.value === 'number' ? raw.value : Number.NaN,
+      unit: typeof raw.unit === 'string' ? raw.unit : '',
+      value: typeof raw.value === 'number' ? raw.value : undefined
     };
   }
 
   /**
    * Set measurement level
-   * API expects: { value: -12, unit: "dBFS" }
+   * API expects a `Value`: { value: -12, unit: "dBFS" }
    * @param level - Level value
-   * @param unit - Unit (dBFS, dBV, dBu, etc.) - defaults to dBFS
+   * @param unit - Unit (dBFS, dBV, dBu, V) - defaults to dBFS
    */
   async setMeasureLevel(level: number, unit?: string): Promise<boolean> {
-    const body: { value: number; unit?: string } = { value: level };
-    if (unit) body.unit = unit;
-    const response = await this.request('POST', '/measure/level', body);
-    return response.status === 200;
+    const response = await this.request('POST', '/measure/level', { value: level, unit: unit ?? 'dBFS' });
+    this.ensureOk(response, 'Setting the measurement level');
+    return true;
   }
 
   /**
@@ -802,41 +1055,30 @@ export class REWApiClient {
   }
 
   /**
-   * Get sweep configuration
+   * Get sweep configuration (`MeasSweepConfiguration`: `startFrequency`,
+   * `endFrequency`, `length` as a string such as "256k", `fillSilenceWithDither`).
    */
-  async getSweepConfig(): Promise<{
-    startFreq: number;
-    endFreq: number;
-    length: number;
-    fillSilenceWithDither?: boolean;
-  }> {
+  async getSweepConfig(): Promise<SweepConfig> {
     const response = await this.request('GET', '/measure/sweep/configuration');
     if (response.status !== 200) {
       this.handleResponseError(response, 'Sweep configuration');
     }
-    return response.data as {
-      startFreq: number;
-      endFreq: number;
-      length: number;
-      fillSilenceWithDither?: boolean;
-    };
+    return response.data as SweepConfig;
   }
 
   /**
-   * Set sweep configuration
+   * Change some sweep settings. Uses PUT, which REW describes as "configure
+   * some settings", so fields left out keep their value. `length` must be one
+   * of {@link getSweepLengths}.
    */
-  async setSweepConfig(config: {
-    startFreq?: number;
-    endFreq?: number;
-    length?: number;
-    fillSilenceWithDither?: boolean;
-  }): Promise<boolean> {
-    const response = await this.request('POST', '/measure/sweep/configuration', config);
-    return response.status === 200;
+  async setSweepConfig(config: SweepConfig): Promise<boolean> {
+    const response = await this.request('PUT', '/measure/sweep/configuration', config);
+    this.ensureOk(response, 'Setting the sweep configuration');
+    return true;
   }
 
   /**
-   * Get measurement naming settings
+   * Get measurement naming settings (`MeasurementNaming`)
    */
   async getMeasureNaming(): Promise<unknown> {
     const response = await this.request('GET', '/measure/naming');
@@ -847,20 +1089,18 @@ export class REWApiClient {
   }
 
   /**
-   * Set measurement naming settings
+   * Change some measurement naming settings (`MeasurementNaming`: `title`,
+   * `namingOption`, `nextNumber`, `numberIncrement`, `dateTimeFormat`, …).
+   * Uses PUT so fields left out keep their value.
    */
-  async setMeasureNaming(naming: {
-    prefix?: string;
-    includeDate?: boolean;
-    includeTime?: boolean;
-    dateTimeFormat?: string;
-  }): Promise<boolean> {
-    const response = await this.request('POST', '/measure/naming', naming);
-    return response.status === 200;
+  async setMeasureNaming(naming: MeasurementNaming): Promise<boolean> {
+    const response = await this.request('PUT', '/measure/naming', naming);
+    this.ensureOk(response, 'Setting measurement naming');
+    return true;
   }
 
   /**
-   * Get/set notes for next measurement
+   * Get/set notes for next measurement (a JSON string)
    */
   async getMeasureNotes(): Promise<string> {
     const response = await this.request('GET', '/measure/notes');
@@ -872,11 +1112,12 @@ export class REWApiClient {
 
   async setMeasureNotes(notes: string): Promise<boolean> {
     const response = await this.request('POST', '/measure/notes', notes);
-    return response.status === 200;
+    this.ensureOk(response, 'Setting measurement notes');
+    return true;
   }
 
   /**
-   * Get timing reference settings
+   * Get the timing reference (a string, e.g. "None")
    */
   async getTimingReference(): Promise<unknown> {
     const response = await this.request('GET', '/measure/timing/reference');
@@ -891,33 +1132,29 @@ export class REWApiClient {
   // ============================================================
 
   /**
-   * Get audio status
+   * Get audio status (`AudioStatus`: `{ enabled, ready }`)
    */
   async getAudioStatus(): Promise<{
     enabled: boolean;
     ready: boolean;
-    driver?: string;
   }> {
-    const response = await this.request('GET', '/audio');
+    const response = await this.request('GET', '/audio/status');
     if (response.status !== 200) {
       this.handleResponseError(response, 'Audio status');
     }
-    return response.data as {
-      enabled: boolean;
-      ready: boolean;
-      driver?: string;
-    };
+    const data = response.data as { enabled?: boolean; ready?: boolean };
+    return { enabled: data?.enabled === true, ready: data?.ready === true };
   }
 
   /**
-   * Get current audio driver
+   * Get current audio driver (REW sends `Driver`: `{ driver }`)
    */
   async getAudioDriver(): Promise<string> {
     const response = await this.request('GET', '/audio/driver');
     if (response.status !== 200) {
       this.handleResponseError(response, 'Audio driver');
     }
-    return response.data as string;
+    return (response.data as { driver?: string })?.driver ?? '';
   }
 
   /**
@@ -932,35 +1169,35 @@ export class REWApiClient {
   }
 
   /**
-   * Get current sample rate
+   * Get current sample rate in Hz (REW sends a `Value`: `{ value, unit: "Hz" }`)
    */
   async getSampleRate(): Promise<number> {
     const response = await this.request('GET', '/audio/samplerate');
     if (response.status !== 200) {
       this.handleResponseError(response, 'Sample rate');
     }
-    return response.data as number;
+    return valueOf(response.data) ?? 0;
   }
 
   /**
-   * Get available sample rates
+   * Get available sample rates in Hz (REW sends an array of `Value`)
    */
   async getAvailableSampleRates(): Promise<number[]> {
     const response = await this.request('GET', '/audio/samplerates');
-    if (response.status !== 200) {
+    if (response.status !== 200 || !Array.isArray(response.data)) {
       return [];
     }
-    return Array.isArray(response.data) ? response.data : [];
+    return response.data.map(valueOf).filter((v): v is number => v !== undefined);
   }
 
   /**
    * Set sample rate
-   * API expects: { value: 48000, unit: "Hz" }
+   * API expects: { value: 48000, unit: "Hz" }; REW answers 202
    */
   async setSampleRate(rate: number): Promise<boolean> {
     const response = await this.request('POST', '/audio/samplerate', { value: rate, unit: 'Hz' });
-    // API returns 202 for async changes
-    return response.status === 200 || response.status === 202;
+    this.ensureOk(response, `Setting the sample rate to ${rate} Hz`);
+    return true;
   }
 
   /**
@@ -986,49 +1223,61 @@ export class REWApiClient {
   }
 
   /**
-   * Get current Java input device
+   * Get current Java input device (REW sends `Device`: `{ device }`)
    */
   async getJavaInputDevice(): Promise<string> {
     const response = await this.request('GET', '/audio/java/input-device');
     if (response.status !== 200) {
       this.handleResponseError(response, 'Java input device');
     }
-    return response.data as string;
+    return (response.data as { device?: string })?.device ?? '';
   }
 
   /**
    * Set Java input device
-   * API expects: { device: "Device Name" }
+   * API expects: { device: "Device Name" }; REW answers 202
    */
   async setJavaInputDevice(device: string): Promise<boolean> {
     const response = await this.request('POST', '/audio/java/input-device', { device });
-    // API returns 202 for async device changes
-    return response.status === 200 || response.status === 202;
+    this.ensureOk(response, `Setting the input device to "${device}"`);
+    return true;
   }
 
   /**
-   * Get current Java output device
+   * Get current Java output device (REW sends `Device`: `{ device }`)
    */
   async getJavaOutputDevice(): Promise<string> {
     const response = await this.request('GET', '/audio/java/output-device');
     if (response.status !== 200) {
       this.handleResponseError(response, 'Java output device');
     }
-    return response.data as string;
+    return (response.data as { device?: string })?.device ?? '';
+  }
+
+  /**
+   * Get the Java output channel REW plays on (`OutputChannel`: `{ channel }`,
+   * e.g. "L", "R").
+   */
+  async getJavaOutputChannel(): Promise<string> {
+    const response = await this.request('GET', '/audio/java/output-channel');
+    if (response.status !== 200) {
+      this.handleResponseError(response, 'Java output channel');
+    }
+    return (response.data as { channel?: string })?.channel ?? '';
   }
 
   /**
    * Set Java output device
-   * API expects: { device: "Device Name" }
+   * API expects: { device: "Device Name" }; REW answers 202
    */
   async setJavaOutputDevice(device: string): Promise<boolean> {
     const response = await this.request('POST', '/audio/java/output-device', { device });
-    // API returns 202 for async device changes
-    return response.status === 200 || response.status === 202;
+    this.ensureOk(response, `Setting the output device to "${device}"`);
+    return true;
   }
 
   /**
-   * Get input calibration configuration
+   * Get input calibration configuration (`InputCalConfiguration`)
    */
   async getInputCalibration(): Promise<InputCalibration | null> {
     const response = await this.request('GET', '/audio/input-cal');
@@ -1047,31 +1296,26 @@ export class REWApiClient {
   // ============================================================
 
   /**
-   * Get generator status — composed from individual endpoints.
-   * The REW API does not have a single /generator/status endpoint.
+   * Get generator status from `GET /generator/status`
+   * (`GeneratorStatus`: `{ enabled, playing, signal, level, levelUnit }`).
    */
-  async getGeneratorStatus(): Promise<{
-    signal: string;
-    level: number;
-    level_unit: string;
-    available_commands: string[];
-  }> {
-    const [signalResp, levelResp, commandsResp] = await Promise.all([
-      this.request('GET', '/generator/signal'),
-      this.request('GET', '/generator/level'),
-      this.request('GET', '/generator/commands'),
-    ]);
-    const levelData = levelResp.status === 200 ? levelResp.data as Record<string, unknown> : {};
+  async getGeneratorStatus(): Promise<GeneratorStatus> {
+    const response = await this.request('GET', '/generator/status');
+    if (response.status !== 200) {
+      this.handleResponseError(response, 'Generator status');
+    }
+    const data = (response.data ?? {}) as Record<string, unknown>;
     return {
-      signal: signalResp.status === 200 ? (signalResp.data as string) : 'unknown',
-      level: (levelData?.value as number) ?? 0,
-      level_unit: (levelData?.unit as string) ?? 'dBFS',
-      available_commands: commandsResp.status === 200 && Array.isArray(commandsResp.data) ? commandsResp.data : [],
+      enabled: data.enabled === true,
+      playing: data.playing === true,
+      signal: typeof data.signal === 'string' ? data.signal : 'unknown',
+      level: typeof data.level === 'number' ? data.level : undefined,
+      level_unit: typeof data.levelUnit === 'string' ? data.levelUnit : undefined
     };
   }
 
   /**
-   * Get available generator signals
+   * Get available generator signals: REW's ids, e.g. "pinknoise", "sine", "logsweep"
    */
   async getGeneratorSignals(): Promise<string[]> {
     const response = await this.request('GET', '/generator/signals');
@@ -1082,65 +1326,66 @@ export class REWApiClient {
   }
 
   /**
-   * Get current generator signal
+   * Get current generator signal id (REW sends `Signal`: `{ signal }`)
    */
   async getGeneratorSignal(): Promise<string> {
     const response = await this.request('GET', '/generator/signal');
     if (response.status !== 200) {
       this.handleResponseError(response, 'Generator signal');
     }
-    return response.data as string;
+    return (response.data as { signal?: string })?.signal ?? '';
   }
 
   /**
-   * Set generator signal
-   *
-   * Per REW API docs: "A PUT selects a new signal"
-   * The PUT body should be the signal object/name
+   * Select the generator signal: `POST /generator/signal` with a `Signal`
+   * body, `{ signal: "pinknoise" }`. The id is one of {@link getGeneratorSignals}.
    */
   async setGeneratorSignal(signal: string): Promise<boolean> {
-    // REW API docs specify PUT for signal selection
-    const response = await this.request('PUT', '/generator/signal', signal);
-    return response.status === 200;
+    const response = await this.request('POST', '/generator/signal', { signal });
+    this.ensureOk(response, `Selecting generator signal "${signal}"`);
+    return true;
   }
 
   /**
-   * Get generator level (normalizes REW's { value, unit } and { level, unit } formats)
+   * Get generator level. REW sends a `Value` (`{ value, unit }`); `level`
+   * repeats `value` for callers. A missing value is NaN and a missing unit is
+   * "", never a default.
    */
   async getGeneratorLevel(): Promise<{ level: number; unit: string; value?: number }> {
     const response = await this.request('GET', '/generator/level');
     if (response.status !== 200) {
       this.handleResponseError(response, 'Generator level');
     }
-    const raw = response.data as { level?: number; value?: number; unit?: string };
-    const levelVal = raw.level ?? raw.value ?? 0;
+    const raw = (response.data ?? {}) as { value?: unknown; unit?: unknown };
+    // Nothing is invented: the level cap (src/tools/level-cap.ts) refuses to
+    // play when the value is not a number or the unit is not dBFS.
     return {
-      ...raw,
-      level: levelVal,
-      unit: raw.unit ?? 'dBFS'
+      level: typeof raw.value === 'number' ? raw.value : Number.NaN,
+      unit: typeof raw.unit === 'string' ? raw.unit : '',
+      value: typeof raw.value === 'number' ? raw.value : undefined
     };
   }
 
   /**
    * Set generator level
-   * API expects: { value: -18, unit: "dBFS" }
+   * API expects a `Value`: { value: -18, unit: "dBFS" }
    */
   async setGeneratorLevel(level: number, unit?: string): Promise<boolean> {
-    const body: { value: number; unit?: string } = { value: level };
-    if (unit) body.unit = unit;
-    const response = await this.request('POST', '/generator/level', body);
-    return response.status === 200;
+    const response = await this.request('POST', '/generator/level', { value: level, unit: unit ?? 'dBFS' });
+    this.ensureOk(response, 'Setting the generator level');
+    return true;
   }
 
   /**
-   * Get generator frequency (for tone signals)
+   * Get generator frequency in Hz (REW sends a `Value`). Undefined when the
+   * current signal has no frequency.
    */
-  async getGeneratorFrequency(): Promise<number> {
+  async getGeneratorFrequency(): Promise<number | undefined> {
     const response = await this.request('GET', '/generator/frequency');
     if (response.status !== 200) {
       this.handleResponseError(response, 'Generator frequency');
     }
-    return response.data as number;
+    return valueOf(response.data);
   }
 
   /**
@@ -1149,11 +1394,12 @@ export class REWApiClient {
    */
   async setGeneratorFrequency(frequency: number): Promise<boolean> {
     const response = await this.request('POST', '/generator/frequency', { value: frequency, unit: 'Hz' });
-    return response.status === 200;
+    this.ensureOk(response, `Setting the generator frequency to ${frequency} Hz`);
+    return true;
   }
 
   /**
-   * Get generator commands
+   * Get generator commands ("Play", "Stop")
    */
   async getGeneratorCommands(): Promise<string[]> {
     const response = await this.request('GET', '/generator/commands');
@@ -1170,7 +1416,8 @@ export class REWApiClient {
    */
   async executeGeneratorCommand(command: string): Promise<boolean> {
     const response = await this.request('POST', '/generator/command', { command, parameters: [] });
-    return response.status === 200 || response.status === 202;
+    this.ensureOk(response, `Generator command "${command}"`);
+    return true;
   }
 
   // ============================================================
@@ -1178,7 +1425,7 @@ export class REWApiClient {
   // ============================================================
 
   /**
-   * Get SPL meter commands
+   * Get SPL meter commands ("Start", "Stop", "Reset", "Open", "Close", "Calibrate")
    */
   async getSPLMeterCommands(): Promise<string[]> {
     const response = await this.request('GET', '/spl-meter/commands');
@@ -1191,41 +1438,39 @@ export class REWApiClient {
   /**
    * Execute SPL meter command (Start, Stop, Reset)
    * API expects: { command: "Start", parameters: [] }
-   * Returns 202 for async commands
    */
   async executeSPLMeterCommand(meterId: number, command: string): Promise<boolean> {
-    const response = await this.request('POST', `/spl-meter/${meterId}/command`, { command, parameters: [] });
-    return response.status === 200 || response.status === 202;
+    const response = await this.request('POST', rewPath`/spl-meter/${rewPathId('spl-meter', meterId)}/command`, { command, parameters: [] });
+    this.ensureOk(response, `SPL meter ${meterId} command "${command}"`);
+    return true;
   }
 
   /**
-   * Get SPL meter levels
+   * Get SPL meter levels. REW sends `SPLValues` (`spl`, `leq`, `sel`,
+   * `splWeighting`, `filter`, `elapsedTime`, …); `weighting` is `splWeighting`.
    */
-  async getSPLMeterLevels(meterId: number): Promise<{
-    spl: number;
-    leq: number;
-    sel: number;
-    weighting: string;
-    filter: string;
-  }> {
-    const response = await this.request('GET', `/spl-meter/${meterId}/levels`);
+  async getSPLMeterLevels(meterId: number): Promise<SPLMeterLevels> {
+    const response = await this.request('GET', rewPath`/spl-meter/${rewPathId('spl-meter', meterId)}/levels`);
     if (response.status !== 200) {
       this.handleResponseError(response, `SPL meter ${meterId} levels`);
     }
-    return response.data as {
-      spl: number;
-      leq: number;
-      sel: number;
-      weighting: string;
-      filter: string;
+    const data = (response.data ?? {}) as Record<string, unknown>;
+    const num = (v: unknown): number => (typeof v === 'number' ? v : Number.NaN);
+    return {
+      spl: num(data.spl),
+      leq: num(data.leq),
+      sel: num(data.sel),
+      weighting: typeof data.splWeighting === 'string' ? data.splWeighting : '',
+      filter: typeof data.filter === 'string' ? data.filter : '',
+      elapsed_time_s: typeof data.elapsedTime === 'number' ? data.elapsedTime : undefined
     };
   }
 
   /**
-   * Get SPL meter configuration
+   * Get SPL meter configuration (`SPLMeterConfiguration`)
    */
   async getSPLMeterConfig(meterId: number): Promise<unknown> {
-    const response = await this.request('GET', `/spl-meter/${meterId}/configuration`);
+    const response = await this.request('GET', rewPath`/spl-meter/${rewPathId('spl-meter', meterId)}/configuration`);
     if (response.status !== 200) {
       this.handleResponseError(response, `SPL meter ${meterId} configuration`);
     }
@@ -1233,15 +1478,28 @@ export class REWApiClient {
   }
 
   /**
-   * Set SPL meter configuration
+   * Change some SPL meter settings with PUT, which REW describes as "some
+   * configuration settings". `mode` shows only that reading (`showSPL`,
+   * `showLeq`, `showSEL`); `weighting` sets `splWeighting`, `leqWeighting` and
+   * `selWeighting`; `filter` is "Fast" or "Slow".
    */
-  async setSPLMeterConfig(meterId: number, config: {
-    mode?: string;
-    weighting?: string;
-    filter?: string;
-  }): Promise<boolean> {
-    const response = await this.request('POST', `/spl-meter/${meterId}/configuration`, config);
-    return response.status === 200;
+  async setSPLMeterConfig(meterId: number, config: SPLMeterConfigInput): Promise<boolean> {
+    const segment = rewPathId('spl-meter', meterId);
+    const body: Record<string, unknown> = {};
+    if (config.mode) {
+      body.showSPL = config.mode === 'SPL';
+      body.showLeq = config.mode === 'Leq';
+      body.showSEL = config.mode === 'SEL';
+    }
+    if (config.weighting) {
+      body.splWeighting = config.weighting;
+      body.leqWeighting = config.weighting;
+      body.selWeighting = config.weighting;
+    }
+    if (config.filter) body.filter = config.filter;
+    const response = await this.request('PUT', rewPath`/spl-meter/${segment}/configuration`, body);
+    this.ensureOk(response, `Configuring SPL meter ${meterId}`);
+    return true;
   }
 
   // ============================================================
@@ -1249,7 +1507,7 @@ export class REWApiClient {
   // ============================================================
 
   /**
-   * Get available input level monitoring commands
+   * Get available input level monitoring commands ("Start", "Stop")
    */
   async getInputLevelCommands(): Promise<string[]> {
     const response = await this.request('GET', '/input-levels/commands');
@@ -1261,20 +1519,22 @@ export class REWApiClient {
 
   /**
    * Start input level monitoring
-   * API expects: { command: "start" }
+   * API expects a `Command`: { command: "Start", parameters: [] }
    */
   async startInputLevelMonitoring(): Promise<boolean> {
-    const response = await this.request('POST', '/input-levels/command', { command: 'start' });
-    return response.status === 200 || response.status === 202;
+    const response = await this.request('POST', '/input-levels/command', { command: 'Start', parameters: [] });
+    this.ensureOk(response, 'Starting input level monitoring');
+    return true;
   }
 
   /**
    * Stop input level monitoring
-   * API expects: { command: "stop" }
+   * API expects a `Command`: { command: "Stop", parameters: [] }
    */
   async stopInputLevelMonitoring(): Promise<boolean> {
-    const response = await this.request('POST', '/input-levels/command', { command: 'stop' });
-    return response.status === 200 || response.status === 202;
+    const response = await this.request('POST', '/input-levels/command', { command: 'Stop', parameters: [] });
+    this.ensureOk(response, 'Stopping input level monitoring');
+    return true;
   }
 
   /**
@@ -1294,13 +1554,8 @@ export class REWApiClient {
    * @returns InputLevels object or null if monitoring not active or validation fails
    */
   async getInputLevels(unit?: string): Promise<InputLevels | null> {
-    let path = '/input-levels/last-levels';
-    if (unit) {
-      const params = new URLSearchParams({ unit });
-      path += `?${params.toString()}`;
-    }
-
-    const response = await this.request('GET', path);
+    const params = new URLSearchParams(unit ? { unit } : {});
+    const response = await this.request('GET', '/input-levels/last-levels', undefined, params);
 
     if (response.status !== 200 || !response.data) {
       return null;
@@ -1329,11 +1584,13 @@ export class REWApiClient {
    * Get group delay data for a measurement
    */
   async getGroupDelay(uuid: string, options?: { ppo?: number }): Promise<GroupDelayData> {
-    let path = `/measurements/${encodeURIComponent(uuid)}/group-delay`;
+    const params = new URLSearchParams();
     if (options?.ppo) {
-      path += `?ppo=${options.ppo}`;
+      params.set('ppo', String(options.ppo));
     }
-    const response = await this.request('GET', path);
+    const response = await this.request(
+      'GET', rewPath`/measurements/${rewPathId('measurement', uuid)}/group-delay`, undefined, params
+    );
     if (response.status !== 200 || !response.data) {
       this.handleResponseError(response, `Group delay for ${uuid}`);
     }
@@ -1351,7 +1608,7 @@ export class REWApiClient {
    * Get distortion data (THD + harmonics) for a measurement
    */
   async getDistortion(uuid: string): Promise<DistortionData> {
-    const response = await this.request('GET', `/measurements/${encodeURIComponent(uuid)}/distortion`);
+    const response = await this.request('GET', rewPath`/measurements/${rewPathId('measurement', uuid)}/distortion`);
     if (response.status !== 200 || !response.data) {
       this.handleResponseError(response, `Distortion data for ${uuid}`);
     }
@@ -1370,7 +1627,7 @@ export class REWApiClient {
    * Get IR window settings for a measurement
    */
   async getIRWindows(uuid: string): Promise<unknown> {
-    const response = await this.request('GET', `/measurements/${uuid}/ir-windows`);
+    const response = await this.request('GET', rewPath`/measurements/${rewPathId('measurement', uuid)}/ir-windows`);
     if (response.status !== 200) {
       this.handleResponseError(response, `IR windows for ${uuid}`);
     }
@@ -1381,8 +1638,9 @@ export class REWApiClient {
    * Set IR window parameters for a measurement
    */
   async setIRWindows(uuid: string, windows: unknown): Promise<boolean> {
-    const response = await this.request('POST', `/measurements/${uuid}/ir-windows`, windows);
-    return response.status === 200;
+    const response = await this.request('POST', rewPath`/measurements/${rewPathId('measurement', uuid)}/ir-windows`, windows);
+    this.ensureOk(response, `Setting IR windows for ${uuid}`);
+    return true;
   }
 
   // ============================================================
@@ -1393,7 +1651,7 @@ export class REWApiClient {
    * Get available commands for a specific measurement
    */
   async getMeasurementCommands(uuid: string): Promise<string[]> {
-    const response = await this.request('GET', `/measurements/${uuid}/commands`);
+    const response = await this.request('GET', rewPath`/measurements/${rewPathId('measurement', uuid)}/commands`);
     if (response.status !== 200) {
       return [];
     }
@@ -1405,18 +1663,22 @@ export class REWApiClient {
    * Commands include: "Generate waterfall", "Generate spectrogram", "Generate RT60",
    * "Generate minimum phase", "Smooth", "Normalise", "Invert", "Offset",
    * "Trim IR", "Window", "Time align", "Delete", etc.
+   *
+   * REW's body is a `ProcessSingleMeasurement`: `{ command, parameters }`
+   * where `parameters` is an object, e.g. `{ "ppo": 48 }`.
    */
-  async executeMeasurementCommand(uuid: string, command: string, parameters?: string[]): Promise<{
+  async executeMeasurementCommand(uuid: string, command: string, parameters?: Record<string, unknown>): Promise<{
     success: boolean;
     status: number;
     data?: unknown;
   }> {
-    const response = await this.request('POST', `/measurements/${uuid}/command`, {
+    const response = await this.request('POST', rewPath`/measurements/${rewPathId('measurement', uuid)}/command`, {
       command,
-      parameters: parameters || [],
+      parameters: parameters ?? {},
     });
+    this.ensureOk(response, `Measurement command "${command}" on ${uuid}`);
     return {
-      success: response.status === 200 || response.status === 202,
+      success: true,
       status: response.status,
       data: response.data,
     };
@@ -1449,8 +1711,9 @@ export class REWApiClient {
       command,
       parameters: parameters || [],
     });
+    this.ensureOk(response, `Measurements command "${command}"`);
     return {
-      success: response.status === 200 || response.status === 202,
+      success: true,
       status: response.status,
       data: response.data,
     };
@@ -1468,38 +1731,23 @@ export class REWApiClient {
   }
 
   /**
-   * Apply arithmetic operation between two measurements (A+B, A-B, A*B, A/B)
+   * Batch-process measurements (`ProcessMeasurements`: `{ processName,
+   * measurementUUIDs, parameters }`). Arithmetic is
+   * `processName: "Arithmetic"` with `parameters: { function: "A + B" }`;
+   * see {@link getArithmeticFunctions}.
    */
-  async executeArithmetic(operation: string, measurementA: string, measurementB: string): Promise<{
-    success: boolean;
-    uuid?: string;
-  }> {
-    const response = await this.request('POST', '/measurements/arithmetic', {
-      operation,
-      measurementA,
-      measurementB,
-    });
-    const data = response.data as Record<string, unknown> | undefined;
-    return {
-      success: response.status === 200 || response.status === 201,
-      uuid: data?.uuid as string | undefined,
-    };
-  }
-
-  /**
-   * Batch-process multiple measurements with a command
-   */
-  async processMeasurements(uuids: string[], command: string, parameters?: string[]): Promise<{
+  async processMeasurements(uuids: string[], processName: string, parameters?: Record<string, unknown>): Promise<{
     success: boolean;
     status: number;
   }> {
     const response = await this.request('POST', '/measurements/process-measurements', {
-      measurements: uuids,
-      command,
-      parameters: parameters || [],
+      processName,
+      measurementUUIDs: uuids,
+      parameters: parameters ?? {},
     });
+    this.ensureOk(response, `Processing measurements with "${processName}"`);
     return {
-      success: response.status === 200 || response.status === 202,
+      success: true,
       status: response.status,
     };
   }
@@ -1524,7 +1772,8 @@ export class REWApiClient {
    */
   async setSelectedMeasurement(uuid: string): Promise<boolean> {
     const response = await this.request('POST', '/measurements/selected-uuid', uuid);
-    return response.status === 200;
+    this.ensureOk(response, `Selecting measurement ${uuid}`);
+    return true;
   }
 
   // ============================================================
@@ -1535,7 +1784,7 @@ export class REWApiClient {
    * Get the equaliser assigned to a measurement
    */
   async getMeasurementEqualiser(uuid: string): Promise<unknown> {
-    const response = await this.request('GET', `/measurements/${uuid}/equaliser`);
+    const response = await this.request('GET', rewPath`/measurements/${rewPathId('measurement', uuid)}/equaliser`);
     if (response.status !== 200) {
       this.handleResponseError(response, `Equaliser for ${uuid}`);
     }
@@ -1546,15 +1795,16 @@ export class REWApiClient {
    * Assign an equaliser to a measurement
    */
   async setMeasurementEqualiser(uuid: string, equaliser: unknown): Promise<boolean> {
-    const response = await this.request('POST', `/measurements/${uuid}/equaliser`, equaliser);
-    return response.status === 200;
+    const response = await this.request('POST', rewPath`/measurements/${rewPathId('measurement', uuid)}/equaliser`, equaliser);
+    this.ensureOk(response, `Setting the equaliser for ${uuid}`);
+    return true;
   }
 
   /**
    * Get EQ filters applied to a measurement
    */
   async getMeasurementFilters(uuid: string): Promise<unknown[]> {
-    const response = await this.request('GET', `/measurements/${uuid}/filters`);
+    const response = await this.request('GET', rewPath`/measurements/${rewPathId('measurement', uuid)}/filters`);
     if (response.status !== 200) {
       return [];
     }
@@ -1562,18 +1812,19 @@ export class REWApiClient {
   }
 
   /**
-   * Set EQ filters on a measurement
+   * Set EQ filters on a measurement. REW's body is a `FilterList`: `{ filters: [...] }`.
    */
   async setMeasurementFilters(uuid: string, filters: unknown[]): Promise<boolean> {
-    const response = await this.request('POST', `/measurements/${uuid}/filters`, filters);
-    return response.status === 200;
+    const response = await this.request('POST', rewPath`/measurements/${rewPathId('measurement', uuid)}/filters`, { filters });
+    this.ensureOk(response, `Setting EQ filters for ${uuid}`);
+    return true;
   }
 
   /**
    * Get target curve settings for a measurement
    */
   async getMeasurementTargetSettings(uuid: string): Promise<unknown> {
-    const response = await this.request('GET', `/measurements/${uuid}/target-settings`);
+    const response = await this.request('GET', rewPath`/measurements/${rewPathId('measurement', uuid)}/target-settings`);
     if (response.status !== 200) {
       this.handleResponseError(response, `Target settings for ${uuid}`);
     }
@@ -1584,15 +1835,16 @@ export class REWApiClient {
    * Set target curve settings for a measurement
    */
   async setMeasurementTargetSettings(uuid: string, settings: unknown): Promise<boolean> {
-    const response = await this.request('POST', `/measurements/${uuid}/target-settings`, settings);
-    return response.status === 200;
+    const response = await this.request('POST', rewPath`/measurements/${rewPathId('measurement', uuid)}/target-settings`, settings);
+    this.ensureOk(response, `Setting target settings for ${uuid}`);
+    return true;
   }
 
   /**
    * Get the computed target response curve for a measurement
    */
   async getMeasurementTargetResponse(uuid: string): Promise<FrequencyResponseData> {
-    const response = await this.request('GET', `/measurements/${encodeURIComponent(uuid)}/target-response`);
+    const response = await this.request('GET', rewPath`/measurements/${rewPathId('measurement', uuid)}/target-response`);
     if (response.status !== 200 || !response.data) {
       this.handleResponseError(response, `Target response for ${uuid}`);
     }
@@ -1603,50 +1855,33 @@ export class REWApiClient {
   }
 
   /**
-   * Get predicted response after EQ for a measurement
+   * Get the predicted response of the equalised measurement
+   * (`GET /measurements/{id}/eq/frequency-response`, a `FrequencyResponse`).
    */
   async getEQPredictedResponse(uuid: string): Promise<FrequencyResponseData> {
-    const response = await this.request('GET', `/measurements/${encodeURIComponent(uuid)}/eq/predicted-response`);
+    const response = await this.request('GET', rewPath`/measurements/${rewPathId('measurement', uuid)}/eq/frequency-response`);
     if (response.status !== 200 || !response.data) {
       this.handleResponseError(response, `EQ predicted response for ${uuid}`);
     }
     const data = response.data as Record<string, unknown>;
     const spl = this.decodeFloatField(data.magnitude ?? data.magnitudes);
     const frequencies = this.decodeFrequencyAxis(data, spl.length);
-    return { frequencies_hz: frequencies, spl_db: spl, phase_degrees: [] };
+    const phase = data.phase !== undefined ? this.decodeFloatField(data.phase) : [];
+    return { frequencies_hz: frequencies, spl_db: spl, phase_degrees: phase };
   }
 
   /**
-   * Get individual filter response curves for a measurement
+   * Auto-generate EQ filters to match the target curve: the EQ command
+   * "Match target" (`POST /measurements/{id}/eq/command`). `message` is REW's
+   * own text, if any.
    */
-  async getEQFilterResponse(uuid: string): Promise<FrequencyResponseData> {
-    const response = await this.request('GET', `/measurements/${encodeURIComponent(uuid)}/eq/filter-response`);
-    if (response.status !== 200 || !response.data) {
-      this.handleResponseError(response, `EQ filter response for ${uuid}`);
-    }
-    const data = response.data as Record<string, unknown>;
-    const spl = this.decodeFloatField(data.magnitude ?? data.magnitudes);
-    const frequencies = this.decodeFrequencyAxis(data, spl.length);
-    return { frequencies_hz: frequencies, spl_db: spl, phase_degrees: [] };
-  }
-
-  /**
-   * Auto-generate EQ filters to match target curve
-   */
-  async matchTarget(uuid: string): Promise<{ success: boolean }> {
-    const response = await this.request('POST', `/measurements/${uuid}/eq/match-target`);
-    return { success: response.status === 200 || response.status === 202 };
-  }
-
-  /**
-   * Get groups a measurement belongs to
-   */
-  async getMeasurementGroups(uuid: string): Promise<unknown[]> {
-    const response = await this.request('GET', `/measurements/${uuid}/groups`);
-    if (response.status !== 200) {
-      return [];
-    }
-    return Array.isArray(response.data) ? response.data : [];
+  async matchTarget(uuid: string): Promise<{ success: boolean; message?: string }> {
+    const response = await this.request('POST', rewPath`/measurements/${rewPathId('measurement', uuid)}/eq/command`, {
+      command: 'Match target',
+      parameters: []
+    });
+    this.ensureOk(response, `Match target for ${uuid}`);
+    return { success: true, message: rewErrorText(response.data) };
   }
 
   // ============================================================
@@ -1672,15 +1907,16 @@ export class REWApiClient {
     if (response.status !== 200) {
       this.handleResponseError(response, 'Java input channel');
     }
-    return response.data as number;
+    return (response.data as { channel?: number })?.channel ?? 0;
   }
 
   /**
    * Set Java input channel
    */
   async setJavaInputChannel(channel: number): Promise<boolean> {
-    const response = await this.request('POST', '/audio/java/input-channel', channel);
-    return response.status === 200 || response.status === 202;
+    const response = await this.request('POST', '/audio/java/input-channel', { channel });
+    this.ensureOk(response, `Setting the input channel to ${channel}`);
+    return true;
   }
 
   /**
@@ -1691,15 +1927,16 @@ export class REWApiClient {
     if (response.status !== 200) {
       this.handleResponseError(response, 'Java reference input channel');
     }
-    return response.data as number;
+    return (response.data as { channel?: number })?.channel ?? 0;
   }
 
   /**
    * Set reference input channel
    */
   async setJavaRefInputChannel(channel: number): Promise<boolean> {
-    const response = await this.request('POST', '/audio/java/ref-input-channel', channel);
-    return response.status === 200 || response.status === 202;
+    const response = await this.request('POST', '/audio/java/ref-input-channel', { channel });
+    this.ensureOk(response, `Setting the reference input channel to ${channel}`);
+    return true;
   }
 
   /**
@@ -1710,7 +1947,7 @@ export class REWApiClient {
     if (response.status !== 200) {
       this.handleResponseError(response, 'Java last input channel');
     }
-    return response.data as number;
+    return (response.data as { channel?: number })?.channel ?? 0;
   }
 
   /**
@@ -1729,7 +1966,8 @@ export class REWApiClient {
    */
   async setJavaOutputChannelMapping(mapping: unknown): Promise<boolean> {
     const response = await this.request('POST', '/audio/java/output-channel-mapping', mapping);
-    return response.status === 200 || response.status === 202;
+    this.ensureOk(response, 'Setting the output channel mapping');
+    return true;
   }
 
   /**
@@ -1740,15 +1978,16 @@ export class REWApiClient {
     if (response.status !== 200) {
       return false;
     }
-    return response.data as boolean;
+    return (response.data as { enable?: boolean })?.enable === true;
   }
 
   /**
    * Set stereo-only mode
    */
   async setJavaStereoOnly(stereoOnly: boolean): Promise<boolean> {
-    const response = await this.request('POST', '/audio/java/stereo-only', stereoOnly);
-    return response.status === 200;
+    const response = await this.request('POST', '/audio/java/stereo-only', { enable: stereoOnly });
+    this.ensureOk(response, 'Setting stereo-only mode');
+    return true;
   }
 
   // ============================================================
@@ -1771,7 +2010,8 @@ export class REWApiClient {
    */
   async setMeasureProtectionOptions(options: unknown): Promise<boolean> {
     const response = await this.request('POST', '/measure/protection-options', options);
-    return response.status === 200;
+    this.ensureOk(response, 'Setting protection options');
+    return true;
   }
 
   /**
@@ -1790,7 +2030,8 @@ export class REWApiClient {
    */
   async setMeasurePlaybackMode(mode: string): Promise<boolean> {
     const response = await this.request('POST', '/measure/playback-mode', mode);
-    return response.status === 200;
+    this.ensureOk(response, `Setting the playback mode to "${mode}"`);
+    return true;
   }
 
   /**
@@ -1809,7 +2050,8 @@ export class REWApiClient {
    */
   async setMeasurementMode(mode: string): Promise<boolean> {
     const response = await this.request('POST', '/measure/measurement-mode', mode);
-    return response.status === 200;
+    this.ensureOk(response, `Setting the measurement mode to "${mode}"`);
+    return true;
   }
 
   /**
@@ -1828,7 +2070,8 @@ export class REWApiClient {
    */
   async setSequentialChannels(channels: unknown): Promise<boolean> {
     const response = await this.request('POST', '/measure/sequential-channels', channels);
-    return response.status === 200;
+    this.ensureOk(response, 'Setting sequential channels');
+    return true;
   }
 
   /**
@@ -1847,14 +2090,15 @@ export class REWApiClient {
    */
   async setMeasureStartDelay(delay: unknown): Promise<boolean> {
     const response = await this.request('POST', '/measure/start-delay', delay);
-    return response.status === 200;
+    this.ensureOk(response, 'Setting the start delay');
+    return true;
   }
 
   /**
-   * Get available sweep length options
+   * Get available sweep lengths as REW's strings ("64k", "128k", …, "4M")
    */
-  async getSweepLengths(): Promise<number[]> {
-    const response = await this.request('GET', '/measure/sweep/lengths');
+  async getSweepLengths(): Promise<string[]> {
+    const response = await this.request('GET', '/measure/sweep/configuration/sweep-lengths');
     if (response.status !== 200) {
       return [];
     }
@@ -1881,7 +2125,8 @@ export class REWApiClient {
    */
   async setGeneratorSignalConfig(config: unknown): Promise<boolean> {
     const response = await this.request('POST', '/generator/signal/configuration', config);
-    return response.status === 200;
+    this.ensureOk(response, 'Setting the generator signal configuration');
+    return true;
   }
 
   /**
@@ -1900,7 +2145,8 @@ export class REWApiClient {
    */
   async setGeneratorProtection(protection: unknown): Promise<boolean> {
     const response = await this.request('POST', '/generator/protection', protection);
-    return response.status === 200;
+    this.ensureOk(response, 'Setting generator protection');
+    return true;
   }
 
   // ============================================================
@@ -1908,10 +2154,10 @@ export class REWApiClient {
   // ============================================================
 
   /**
-   * List available SPL meters
+   * Get the SPL meters' frequency weightings ("A", "C", "Z")
    */
-  async getSPLMeters(): Promise<unknown[]> {
-    const response = await this.request('GET', '/spl-meter/meters');
+  async getSPLMeterWeightings(): Promise<string[]> {
+    const response = await this.request('GET', '/spl-meter/weightings');
     if (response.status !== 200) {
       return [];
     }
@@ -1919,21 +2165,10 @@ export class REWApiClient {
   }
 
   /**
-   * Get available frequency weightings for a meter
+   * Get the SPL meters' time filters ("Fast", "Slow")
    */
-  async getSPLMeterWeightings(meterId: number): Promise<string[]> {
-    const response = await this.request('GET', `/spl-meter/${meterId}/weightings`);
-    if (response.status !== 200) {
-      return [];
-    }
-    return Array.isArray(response.data) ? response.data : [];
-  }
-
-  /**
-   * Get available time filters for a meter
-   */
-  async getSPLMeterFilters(meterId: number): Promise<string[]> {
-    const response = await this.request('GET', `/spl-meter/${meterId}/filters`);
+  async getSPLMeterFilters(): Promise<string[]> {
+    const response = await this.request('GET', '/spl-meter/filters');
     if (response.status !== 200) {
       return [];
     }
@@ -1942,18 +2177,18 @@ export class REWApiClient {
 
   // ============================================================
   // IMPORT ENDPOINTS (P2)
+  //
+  // REW answers an import with an `APIResponse` (200, or 202 while queued);
+  // it does not return the new measurement's UUID.
   // ============================================================
 
   /**
-   * Import frequency response from a file path
+   * Import a text frequency response file (`FilePath`: `{ path }`)
    */
-  async importFrequencyResponseFile(filePath: string): Promise<{ success: boolean; uuid?: string }> {
-    const response = await this.request('POST', '/import/frequency-response-file', { filePath });
-    const data = response.data as Record<string, unknown> | undefined;
-    return {
-      success: response.status === 200 || response.status === 201,
-      uuid: data?.uuid as string | undefined,
-    };
+  async importFrequencyResponseFile(filePath: string): Promise<{ success: boolean; uuid?: string; message?: string }> {
+    const response = await this.request('POST', '/import/frequency-response', { path: filePath });
+    this.ensureOk(response, `Importing frequency response file ${filePath}`);
+    return { success: true, message: rewErrorText(response.data) };
   }
 
   /**
@@ -1965,23 +2200,17 @@ export class REWApiClient {
     phases?: number[];
   }): Promise<{ success: boolean; uuid?: string }> {
     const response = await this.request('POST', '/import/frequency-response-data', data);
-    const respData = response.data as Record<string, unknown> | undefined;
-    return {
-      success: response.status === 200 || response.status === 201,
-      uuid: respData?.uuid as string | undefined,
-    };
+    this.ensureOk(response, 'Importing frequency response data');
+    return { success: true };
   }
 
   /**
-   * Import impulse response from a file path
+   * Import an impulse response file (`FilePath`: `{ path }`; REW imports all channels)
    */
-  async importImpulseResponseFile(filePath: string): Promise<{ success: boolean; uuid?: string }> {
-    const response = await this.request('POST', '/import/impulse-response-file', { filePath });
-    const data = response.data as Record<string, unknown> | undefined;
-    return {
-      success: response.status === 200 || response.status === 201,
-      uuid: data?.uuid as string | undefined,
-    };
+  async importImpulseResponseFile(filePath: string): Promise<{ success: boolean; uuid?: string; message?: string }> {
+    const response = await this.request('POST', '/import/impulse-response', { path: filePath });
+    this.ensureOk(response, `Importing impulse response file ${filePath}`);
+    return { success: true, message: rewErrorText(response.data) };
   }
 
   /**
@@ -1992,31 +2221,30 @@ export class REWApiClient {
     sampleRate: number;
   }): Promise<{ success: boolean; uuid?: string }> {
     const response = await this.request('POST', '/import/impulse-response-data', data);
-    const respData = response.data as Record<string, unknown> | undefined;
-    return {
-      success: response.status === 200 || response.status === 201,
-      uuid: respData?.uuid as string | undefined,
-    };
+    this.ensureOk(response, 'Importing impulse response data');
+    return { success: true };
   }
 
   /**
-   * Import RTA capture from a file path
+   * Import RTA capture from a file path (`RTAFilePath`: `{ path }`)
    */
   async importRTAFile(filePath: string): Promise<{ success: boolean }> {
-    const response = await this.request('POST', '/import/rta-file', { filePath });
-    return { success: response.status === 200 || response.status === 201 };
+    const response = await this.request('POST', '/import/rta-file', { path: filePath });
+    this.ensureOk(response, `Importing RTA file ${filePath}`);
+    return { success: true };
   }
 
   /**
-   * Import sweep recording from a file path
+   * Import a sweep recording: set the stimulus file REW used
+   * (`POST /import/sweep-recordings/stimulus`, a JSON string), then the
+   * recorded response (`POST /import/sweep-recordings/response`, `FilePath`).
    */
-  async importSweepRecording(filePath: string): Promise<{ success: boolean; uuid?: string }> {
-    const response = await this.request('POST', '/import/sweep-recording', { filePath });
-    const data = response.data as Record<string, unknown> | undefined;
-    return {
-      success: response.status === 200 || response.status === 201,
-      uuid: data?.uuid as string | undefined,
-    };
+  async importSweepRecording(stimulusPath: string, responsePath: string): Promise<{ success: boolean; uuid?: string; message?: string }> {
+    const stimulus = await this.request('POST', '/import/sweep-recordings/stimulus', stimulusPath);
+    this.ensureOk(stimulus, `Setting sweep stimulus ${stimulusPath}`);
+    const response = await this.request('POST', '/import/sweep-recordings/response', { path: responsePath });
+    this.ensureOk(response, `Importing sweep recording ${responsePath}`);
+    return { success: true, message: rewErrorText(response.data) };
   }
 
   // ============================================================
@@ -2046,26 +2274,49 @@ export class REWApiClient {
   }
 
   /**
-   * Get default EQ settings
+   * Get REW's defaults for new measurements' EQ, from its four endpoints.
    */
-  async getEQDefaults(): Promise<unknown> {
-    const response = await this.request('GET', '/eq/defaults');
-    if (response.status !== 200) {
-      this.handleResponseError(response, 'EQ defaults');
+  async getEQDefaults(): Promise<EQDefaults> {
+    const [equaliser, targetSettings, targetLevel, roomCurve] = await Promise.all([
+      this.request('GET', '/eq/default-equaliser'),
+      this.request('GET', '/eq/default-target-settings'),
+      this.request('GET', '/eq/default-target-level'),
+      this.request('GET', '/eq/default-room-curve-settings')
+    ]);
+    this.ensureOk(equaliser, 'Default equaliser');
+    this.ensureOk(targetSettings, 'Default target settings');
+    this.ensureOk(targetLevel, 'Default target level');
+    this.ensureOk(roomCurve, 'Default room curve settings');
+    return {
+      equaliser: equaliser.data,
+      target_settings: targetSettings.data,
+      target_level: typeof targetLevel.data === 'number' ? targetLevel.data : undefined,
+      room_curve_settings: roomCurve.data
+    };
+  }
+
+  /**
+   * Set some of REW's EQ defaults. Each field given goes to its own endpoint;
+   * target and room curve settings use PUT, so fields left out keep their value.
+   */
+  async setEQDefaults(defaults: EQDefaults): Promise<boolean> {
+    if (defaults.equaliser !== undefined) {
+      this.ensureOk(await this.request('POST', '/eq/default-equaliser', defaults.equaliser), 'Setting the default equaliser');
     }
-    return response.data;
+    if (defaults.target_settings !== undefined) {
+      this.ensureOk(await this.request('PUT', '/eq/default-target-settings', defaults.target_settings), 'Setting default target settings');
+    }
+    if (defaults.target_level !== undefined) {
+      this.ensureOk(await this.request('POST', '/eq/default-target-level', defaults.target_level), 'Setting the default target level');
+    }
+    if (defaults.room_curve_settings !== undefined) {
+      this.ensureOk(await this.request('PUT', '/eq/default-room-curve-settings', defaults.room_curve_settings), 'Setting default room curve settings');
+    }
+    return true;
   }
 
   /**
-   * Set default EQ settings
-   */
-  async setEQDefaults(defaults: unknown): Promise<boolean> {
-    const response = await this.request('POST', '/eq/defaults', defaults);
-    return response.status === 200;
-  }
-
-  /**
-   * Get house curve configuration
+   * Get the house curve file path (a string; empty when none)
    */
   async getHouseCurve(): Promise<unknown> {
     const response = await this.request('GET', '/eq/house-curve');
@@ -2076,11 +2327,12 @@ export class REWApiClient {
   }
 
   /**
-   * Set house curve configuration
+   * Set the house curve: REW's body is the curve file's path as a JSON string
    */
   async setHouseCurve(curve: unknown): Promise<boolean> {
     const response = await this.request('POST', '/eq/house-curve', curve);
-    return response.status === 200;
+    this.ensureOk(response, 'Setting the house curve');
+    return true;
   }
 
   // ============================================================
@@ -2099,22 +2351,26 @@ export class REWApiClient {
   }
 
   /**
-   * Create a new measurement group
+   * Create a new measurement group (`GroupInfo`: `{ name }`). REW answers
+   * with an `APIResponse` and no id, so the id is looked up by name in
+   * `GET /groups` (the last group with that name); empty when not found.
    */
   async createGroup(name: string): Promise<{ id: string }> {
     const response = await this.request('POST', '/groups', { name });
-    if (response.status !== 200 && response.status !== 201) {
-      this.handleResponseError(response, 'Create group');
-    }
-    const data = response.data as Record<string, unknown>;
-    return { id: (data.id as string) || (data.uuid as string) || '' };
+    this.ensureOk(response, 'Create group');
+    const data = (response.data ?? {}) as Record<string, unknown>;
+    const direct = typeof data.uuid === 'string' ? data.uuid : (typeof data.id === 'string' ? data.id : undefined);
+    if (direct) return { id: direct };
+    const groups = await this.listGroups();
+    const match = [...groups].reverse().find(g => (g as { name?: unknown })?.name === name) as { uuid?: unknown } | undefined;
+    return { id: typeof match?.uuid === 'string' ? match.uuid : '' };
   }
 
   /**
    * Get group details
    */
   async getGroup(groupId: string): Promise<unknown> {
-    const response = await this.request('GET', `/groups/${groupId}`);
+    const response = await this.request('GET', rewPath`/groups/${rewPathId('group', groupId)}`);
     if (response.status !== 200) {
       this.handleResponseError(response, `Group ${groupId}`);
     }
@@ -2125,23 +2381,25 @@ export class REWApiClient {
    * Update a group
    */
   async updateGroup(groupId: string, data: unknown): Promise<boolean> {
-    const response = await this.request('PUT', `/groups/${groupId}`, data);
-    return response.status === 200;
+    const response = await this.request('PUT', rewPath`/groups/${rewPathId('group', groupId)}`, data);
+    this.ensureOk(response, `Updating group ${groupId}`);
+    return true;
   }
 
   /**
    * Delete a group
    */
   async deleteGroup(groupId: string): Promise<boolean> {
-    const response = await this.request('DELETE', `/groups/${groupId}`);
-    return response.status === 200 || response.status === 204;
+    const response = await this.request('DELETE', rewPath`/groups/${rewPathId('group', groupId)}`);
+    this.ensureOk(response, `Deleting group ${groupId}`);
+    return true;
   }
 
   /**
    * List measurements in a group
    */
   async getGroupMeasurements(groupId: string): Promise<unknown[]> {
-    const response = await this.request('GET', `/groups/${groupId}/measurements`);
+    const response = await this.request('GET', rewPath`/groups/${rewPathId('group', groupId)}/measurements`);
     if (response.status !== 200) {
       return [];
     }
@@ -2149,19 +2407,13 @@ export class REWApiClient {
   }
 
   /**
-   * Add a measurement to a group
+   * Add a measurement to a group: REW takes a `MeasurementSummary` holding the
+   * measurement's UUID. REW 0.9.9 has no way to remove one.
    */
   async addMeasurementToGroup(groupId: string, measurementUuid: string): Promise<boolean> {
-    const response = await this.request('POST', `/groups/${groupId}/measurements`, { uuid: measurementUuid });
-    return response.status === 200 || response.status === 201;
-  }
-
-  /**
-   * Remove a measurement from a group
-   */
-  async removeMeasurementFromGroup(groupId: string, measurementUuid: string): Promise<boolean> {
-    const response = await this.request('DELETE', `/groups/${groupId}/measurements/${measurementUuid}`);
-    return response.status === 200 || response.status === 204;
+    const response = await this.request('POST', rewPath`/groups/${rewPathId('group', groupId)}/measurements`, { uuid: measurementUuid });
+    this.ensureOk(response, `Adding measurement ${measurementUuid} to group ${groupId}`);
+    return true;
   }
 
   // ============================================================
@@ -2184,8 +2436,9 @@ export class REWApiClient {
    */
   async executeRTACommand(command: string): Promise<{ success: boolean; status: number }> {
     const response = await this.request('POST', '/rta/command', { command, parameters: [] });
+    this.ensureOk(response, `RTA command "${command}"`);
     return {
-      success: response.status === 200 || response.status === 202,
+      success: true,
       status: response.status,
     };
   }
@@ -2206,7 +2459,8 @@ export class REWApiClient {
    */
   async setRTAConfiguration(config: unknown): Promise<boolean> {
     const response = await this.request('POST', '/rta/configuration', config);
-    return response.status === 200;
+    this.ensureOk(response, 'Setting the RTA configuration');
+    return true;
   }
 
   /**

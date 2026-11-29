@@ -12,11 +12,10 @@ import type {
   DetectedNull,
   ConfidenceLevel,
   RoomDimensions,
-  Severity,
-  SpeakerPlacement
+  Severity
 } from '../types/index.js';
 import type { DetectedIssue } from '../types/issues.js';
-import type { CauseAssessment } from '../types/causes.js';
+import type { CauseAssessment, CausePlacement } from '../types/causes.js';
 import type { InterpretedResult, Recommendation } from './types.js';
 import { worstSeverity } from '../analysis/rules.js';
 import { assessCauses, sbirSummary, transitionFrequency } from '../analysis/causes.js';
@@ -36,8 +35,12 @@ export interface PeaksNullsData {
 export interface PeaksNullsOptions {
   /** Room dimensions in metres, when known: room modes and the Schroeder frequency enter the cause grades. */
   dimensionsM?: RoomDimensions;
-  /** The measured speaker's and the listener's positions (metres), when given: boundary nulls enter the SBIR grade. */
-  placement?: SpeakerPlacement;
+  /**
+   * The measured speaker's and the listener's positions (metres), when given,
+   * with the surfaces the measurement's impulse response shows reflections
+   * from: boundary nulls enter the SBIR grade.
+   */
+  placement?: CausePlacement;
   /** True when the caller declared Genelec GLM in use; otherwise no advice names GLM. */
   glmInUse?: boolean;
 }
@@ -63,7 +66,8 @@ export function nullAsIssue(null_: DetectedNull): DetectedIssue {
     frequency_hz: null_.frequency_hz,
     magnitude_db: null_.depth_db,
     q_factor: null_.q_factor,
-    severity: null_.severity
+    severity: null_.severity,
+    ...(null_.depth_is_lower_bound && { depth_is_lower_bound: true as const })
   };
 }
 
@@ -80,7 +84,14 @@ export function interpretPeaksNulls(
   const transition = transitionFrequency(options.dimensionsM);
   const data: PeaksNullsData = {
     peaks: peaks.map(p => ({ ...p, causes: assessCauses({ kind: 'peak', frequency_hz: p.frequency_hz }, options.dimensionsM, options.placement) })),
-    nulls: nulls.map(n => ({ ...n, causes: assessCauses({ kind: 'null', frequency_hz: n.frequency_hz }, options.dimensionsM, options.placement) })),
+    nulls: nulls.map(n => ({
+      ...n,
+      causes: assessCauses(
+        { kind: 'null', frequency_hz: n.frequency_hz, depth_db: n.depth_db, depth_is_lower_bound: n.depth_is_lower_bound },
+        options.dimensionsM,
+        options.placement
+      )
+    })),
     transition_frequency_hz: transition.hz,
     transition_basis: transition.basis
   };
@@ -121,6 +132,12 @@ function generateSummary(data: PeaksNullsData): string {
   if (significantNulls.length > 0) {
     summary += `${significantNulls.length} significant nulls found - these CANNOT be fixed by EQ boost; ` +
       'a position change may make them shallower. ';
+  }
+
+  const noiseLimited = nulls.filter(n => n.depth_is_lower_bound);
+  if (noiseLimited.length > 0) {
+    summary += `${noiseLimited.length} null(s) reach within 10 dB of the measurement's noise, so each is at least as deep ` +
+      `as reported (${noiseLimited.map(n => `${Math.round(n.frequency_hz)} Hz: at least ${n.depth_db.toFixed(1)} dB`).join(', ')}). `;
   }
 
   const basis = data.transition_basis === 'schroeder' ? "the room's Schroeder frequency" : 'the default without room dimensions';

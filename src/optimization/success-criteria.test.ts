@@ -56,7 +56,7 @@ function createMockMeasurement(
     timestamp: new Date().toISOString(),
     frequency_response: createMockFrequencyResponse(variance40_200),
     quick_stats: {
-      variance_20_200hz_db: variance40_200,
+      range_20_200hz_db: variance40_200,
       peak_deviation_db: variance40_200 / 2,
       worst_null_db: -variance40_200 / 2
     },
@@ -87,7 +87,7 @@ function flatSub(levelDb: number, phaseDeg: number = 10): StoredMeasurement {
       spl_db: frequencies.map(() => levelDb),
       phase_degrees: frequencies.map(() => phaseDeg)
     },
-    quick_stats: { variance_20_200hz_db: 0, peak_deviation_db: 0, worst_null_db: 0 },
+    quick_stats: { range_20_200hz_db: 0, peak_deviation_db: 0, worst_null_db: 0 },
     source: 'api'
   } as unknown as StoredMeasurement;
 }
@@ -160,7 +160,7 @@ describe('evaluateSuccessCriteria - L/R balance zone thresholds', () => {
       name: 'Right',
       timestamp: new Date().toISOString(),
       frequency_response: rightFreqResponse,
-      quick_stats: { variance_20_200hz_db: 4, peak_deviation_db: 2, worst_null_db: -2 },
+      quick_stats: { range_20_200hz_db: 4, peak_deviation_db: 2, worst_null_db: -2 },
       source: 'api'
     };
 
@@ -182,7 +182,7 @@ describe('evaluateSuccessCriteria - L/R balance zone thresholds', () => {
       name: 'Right',
       timestamp: new Date().toISOString(),
       frequency_response: rightFreqResponse,
-      quick_stats: { variance_20_200hz_db: 4, peak_deviation_db: 2, worst_null_db: -2 },
+      quick_stats: { range_20_200hz_db: 4, peak_deviation_db: 2, worst_null_db: -2 },
       source: 'api'
     };
 
@@ -203,7 +203,7 @@ describe('evaluateSuccessCriteria - L/R balance zone thresholds', () => {
       name: 'Right',
       timestamp: new Date().toISOString(),
       frequency_response: rightFreqResponse,
-      quick_stats: { variance_20_200hz_db: 4, peak_deviation_db: 2, worst_null_db: -2 },
+      quick_stats: { range_20_200hz_db: 4, peak_deviation_db: 2, worst_null_db: -2 },
       source: 'api'
     };
 
@@ -292,7 +292,7 @@ describe('evaluateSuccessCriteria - overall_zone calculation', () => {
       name: 'Right',
       timestamp: new Date().toISOString(),
       frequency_response: rightFreqResponse,
-      quick_stats: { variance_20_200hz_db: 6, peak_deviation_db: 3, worst_null_db: -3 },
+      quick_stats: { range_20_200hz_db: 6, peak_deviation_db: 3, worst_null_db: -3 },
       source: 'api'
     };
 
@@ -345,7 +345,7 @@ describe('evaluateSuccessCriteria - should_stop logic', () => {
       name: 'Right',
       timestamp: new Date().toISOString(),
       frequency_response: rightFreqResponse,
-      quick_stats: { variance_20_200hz_db: 3, peak_deviation_db: 1.5, worst_null_db: -1.5 },
+      quick_stats: { range_20_200hz_db: 3, peak_deviation_db: 1.5, worst_null_db: -1.5 },
       source: 'api'
     };
 
@@ -410,7 +410,7 @@ describe('evaluateSuccessCriteria - message formatting', () => {
       name: 'Right',
       timestamp: new Date().toISOString(),
       frequency_response: rightFreqResponse,
-      quick_stats: { variance_20_200hz_db: 4, peak_deviation_db: 2, worst_null_db: -2 },
+      quick_stats: { range_20_200hz_db: 4, peak_deviation_db: 2, worst_null_db: -2 },
       source: 'api'
     };
 

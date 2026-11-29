@@ -31,6 +31,8 @@ describe('executeApiMeasure', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // Every audible action reads back the level REW will play at (ticket cf-17)
+    mockClient.getMeasureLevel.mockResolvedValue({ level: -12, value: -12, unit: 'dBFS' });
   });
 
   describe('Connection handling', () => {
@@ -56,11 +58,11 @@ describe('executeApiMeasure', () => {
     it('should return current measurement status with all config fields', async () => {
       mockClient.getMeasureLevel.mockResolvedValue({ level: -12, unit: 'dBFS' });
       mockClient.getSweepConfig.mockResolvedValue({
-        startFreq: 20,
-        endFreq: 20000,
-        length: 131072
+        startFrequency: 20,
+        endFrequency: 20000,
+        length: '128k'
       });
-      mockClient.getMeasureCommands.mockResolvedValue(['Measure', 'SPL', 'Cancel']);
+      mockClient.getMeasureCommands.mockResolvedValue(['SPL', 'Filtered SPL', 'Check levels', 'Cancel']);
 
       const result = await executeApiMeasure({
         action: 'status'
@@ -76,9 +78,9 @@ describe('executeApiMeasure', () => {
           level_unit: 'dBFS',
           sweep_start_hz: 20,
           sweep_end_hz: 20000,
-          sweep_length: 131072
+          sweep_length: '128k'
         },
-        available_commands: ['Measure', 'SPL', 'Cancel']
+        available_commands: ['SPL', 'Filtered SPL', 'Check levels', 'Cancel']
       });
     });
 
@@ -143,14 +145,14 @@ describe('executeApiMeasure', () => {
         config: {
           start_freq_hz: 10,
           end_freq_hz: 24000,
-          sweep_length: 262144
+          sweep_length: '256k'
         }
       });
 
       expect(mockClient.setSweepConfig).toHaveBeenCalledWith({
-        startFreq: 10,
-        endFreq: 24000,
-        length: 262144
+        startFrequency: 10,
+        endFrequency: 24000,
+        length: '256k'
       });
       expect(result.status).toBe('success');
       expect(result.data?.message).toContain('Sweep config: set');
@@ -188,8 +190,8 @@ describe('executeApiMeasure', () => {
 
       expect(mockClient.setMeasureLevel).toHaveBeenCalledWith(-15, 'dBFS');
       expect(mockClient.setSweepConfig).toHaveBeenCalledWith({
-        startFreq: 20,
-        endFreq: 20000
+        startFrequency: 20,
+        endFrequency: 20000
       });
       expect(mockClient.setMeasureNotes).toHaveBeenCalledWith('Full config test');
       expect(result.status).toBe('success');
@@ -236,7 +238,7 @@ describe('executeApiMeasure', () => {
 
       expect(mockClient.setMeasureLevel).toHaveBeenCalledWith(-12, 'dBFS');
       expect(mockClient.setMeasureNotes).toHaveBeenCalledWith('Pre-config sweep');
-      expect(mockClient.executeMeasureCommand).toHaveBeenCalledWith('Measure');
+      expect(mockClient.executeMeasureCommand).toHaveBeenCalledWith('SPL');
       expect(result.status).toBe('success');
       expect(result.data?.success).toBe(true);
     });
@@ -274,7 +276,8 @@ describe('executeApiMeasure', () => {
     it('should detect Pro license requirement on 403 status', async () => {
       mockClient.executeMeasureCommand.mockResolvedValue({
         success: false,
-        status: 403
+        status: 403,
+        pro_license_required: true
       });
 
       const result = await executeApiMeasure({
@@ -283,15 +286,17 @@ describe('executeApiMeasure', () => {
 
       expect(result.status).toBe('success');
       expect(result.data?.success).toBe(false);
-      expect(result.data?.message).toContain('REW Pro license');
+      expect(result.data?.message).toContain('REW Pro upgrade licence');
+      expect(result.data?.message).toContain('HTTP 403');
       expect(result.data?.pro_license_required).toBe(true);
     });
 
-    it('should detect Pro license from data containing "pro"', async () => {
+    it('should pass on REW\'s text when the client reports a Pro refusal', async () => {
       mockClient.executeMeasureCommand.mockResolvedValue({
         success: false,
-        status: 500,
-        data: 'REW Pro required for this feature'
+        status: 401,
+        pro_license_required: true,
+        message: 'A Pro upgrade license is required for this action'
       });
 
       const result = await executeApiMeasure({
@@ -300,14 +305,15 @@ describe('executeApiMeasure', () => {
 
       expect(result.status).toBe('success');
       expect(result.data?.success).toBe(false);
-      expect(result.data?.message).toContain('REW Pro license');
+      expect(result.data?.message).toContain('A Pro upgrade license is required for this action');
       expect(result.data?.pro_license_required).toBe(true);
     });
 
     it('should handle sweep failure with generic message', async () => {
       mockClient.executeMeasureCommand.mockResolvedValue({
         success: false,
-        status: 500
+        status: 500,
+        pro_license_required: false
       });
 
       const result = await executeApiMeasure({
@@ -339,7 +345,9 @@ describe('executeApiMeasure', () => {
       expect(mockClient.executeMeasureCommand).toHaveBeenCalledWith('SPL');
       expect(result.status).toBe('success');
       expect(result.data?.success).toBe(true);
-      expect(result.data?.message).toContain('SPL measurement started');
+      // spl sends the same command as sweep, so it plays a sweep and says so
+      expect(result.data?.message).toContain('Sweep measurement completed: -12 dBFS');
+      expect(result.data?.playback?.level_dbfs).toBe(-12);
     });
 
     it('should return failure when SPL command fails', async () => {
@@ -354,7 +362,7 @@ describe('executeApiMeasure', () => {
 
       expect(result.status).toBe('success');
       expect(result.data?.success).toBe(false);
-      expect(result.data?.message).toContain('SPL measurement failed');
+      expect(result.data?.message).toContain('Measurement command failed');
       expect(result.data?.message).toContain('HTTP 500');
     });
   });

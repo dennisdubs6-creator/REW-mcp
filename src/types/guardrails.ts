@@ -24,6 +24,7 @@
  * - `not_measurable`: a requested value could not be computed;
  * - `decay_not_measurable`: no decay time at some analysed frequencies;
  * - `decay_low_confidence`: decay times resting on T20 / little usable decay;
+ * - `decay_band_scatter`: decay times in bands too narrow for one IR to read reliably (ISO 3382-2 Annex A);
  * - `noise_floor_not_found`: no stationary noise floor at the end of the IR;
  * - `no_frequency_response`: the measurement has no frequency response to correlate with;
  * - `glm_post_only`: GLM interpreted from the post-GLM measurement alone;
@@ -33,7 +34,11 @@
  * - `proxy_metric`: the change was validated on a stand-in metric;
  * - `partial_comparison`: only part of what was given was compared;
  * - `alignment_fallback`: the target alignment band held no measurement points;
- * - `partial_range`: the requested range extends beyond the measured data.
+ * - `partial_range`: the requested range extends beyond the measured data;
+ * - `feature_within_repeatability`: a change is under twice the measured repeatability, so it counts as unchanged;
+ * - `repeatability_not_measured`: no measured repeatability, the 1 dB unchanged bound is assumed;
+ * - `low_snr`: a null's bottom is within 10 dB of the noise in its band, so it is at least that deep;
+ * - `snr_not_measured`: no per-band signal-to-noise (no impulse response, or no noise floor in a null's band), so null depths are not checked against the noise.
  */
 export type LimitationCode =
   | 'low_frequency_resolution'
@@ -53,6 +58,7 @@ export type LimitationCode =
   | 'not_measurable'
   | 'decay_not_measurable'
   | 'decay_low_confidence'
+  | 'decay_band_scatter'
   | 'noise_floor_not_found'
   | 'no_frequency_response'
   | 'glm_post_only'
@@ -62,7 +68,11 @@ export type LimitationCode =
   | 'proxy_metric'
   | 'partial_comparison'
   | 'alignment_fallback'
-  | 'partial_range';
+  | 'partial_range'
+  | 'feature_within_repeatability'
+  | 'repeatability_not_measured'
+  | 'low_snr'
+  | 'snr_not_measured';
 
 export interface ConfidenceLimitation {
   code: LimitationCode;

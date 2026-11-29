@@ -545,9 +545,9 @@ describe('GLM Comparison Module', () => {
         bass_avg_db: 80,
         midrange_avg_db: 80,
         treble_avg_db: 80,
-        variance_20_200hz_db: 4,
-        variance_200_2000hz_db: 3,
-        variance_2000_20000hz_db: 2
+        range_20_200hz_db: 4,
+        range_200_2000hz_db: 3,
+        range_2000_20000hz_db: 2
       },
       data_quality: { confidence: 'high' as const, warnings: [] },
       parsed_file_metadata: { measurement_name: 'Test' }
@@ -572,9 +572,9 @@ describe('GLM Comparison Module', () => {
         bass_avg_db: 80,
         midrange_avg_db: 80,
         treble_avg_db: 80,
-        variance_20_200hz_db: 4,
-        variance_200_2000hz_db: 3,
-        variance_2000_20000hz_db: 2
+        range_20_200hz_db: 4,
+        range_200_2000hz_db: 3,
+        range_2000_20000hz_db: 2
       },
       data_quality: { confidence: 'high' as const, warnings: [] },
       parsed_file_metadata: { measurement_name: 'Test' }

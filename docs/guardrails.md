@@ -61,7 +61,7 @@ All physical changes (speaker placement, acoustic treatment, EQ settings) are ex
 
 ### 3. Never Claim Certainty About Causes
 
-> **As implemented**, a cause is never a single `cause` field: each peak and null carries `causes.candidates[]`, each with a `cause`, an evidence `grade` (`likely` or `possible`) and the `evidence` it rests on. The candidate list is the `alternatives` below (docs/analysis-rules.md, "Cause attribution").
+> **As implemented**, a cause is never a single `cause` field: each peak and null carries `causes.candidates[]`, each with a `cause`, an evidence `grade` (`likely` or `possible`) and the `evidence` it rests on. The candidate list is the `alternatives` below (docs/analysis-rules.md, "Cause attribution"). A wall is never `likely` from speaker and listener positions alone: a predicted boundary null is `likely` only when the wall can cut a null that deep and the match would rarely arise by chance (at most 4% over the ±½-octave band) or the impulse response shows that wall's reflection. Otherwise the wall is named as `possible`, with the chance of the match.
 
 ❌ **Prohibited**:
 ```json
@@ -93,11 +93,12 @@ All physical changes (speaker placement, acoustic treatment, EQ settings) are ex
 ```json
 {
   "comparison": {
-    "placement_a_variance_db": 8.2,
-    "placement_b_variance_db": 5.1,
-    "delta": -3.1
+    "band_name": "bass",
+    "reference_range_db": 8.2,
+    "comparison_range_db": 5.1,
+    "range_delta_db": -3.1
   },
-  "assessment": "Placement B shows lower frequency response variance in the 40-200 Hz range",
+  "assessment": "Placement B shows a smaller frequency response range (max − min SPL) in the bass band",
   "verdict": "Placement B is likely preferable for bass accuracy",
   "confidence": "high",
   "caveats": ["Assumes equal SPL normalization", "Does not account for imaging/stereo concerns"]
@@ -147,12 +148,16 @@ Every analysis result must include a confidence indicator. Every advice-producin
 | `criterion_not_measured` | A progress criterion had no measurement and is left out of the verdict |
 | `features_not_compared` | A pre-measurement feature could not be read in the current measurement |
 | `not_measurable` | A requested value could not be computed (a validation, the GLM effectiveness score) |
-| `decay_not_measurable`, `decay_low_confidence`, `noise_floor_not_found` | Decay times missing, resting on T20 (less than 35 dB usable decay), or no noise floor found |
+| `decay_not_measurable`, `decay_low_confidence`, `decay_band_scatter`, `noise_floor_not_found` | Decay times missing, resting on T20 (less than 35 dB usable decay), in a band too narrow for one IR to read within 10 % (ISO 3382-2 Annex A), or no noise floor found |
 | `no_frequency_response` | Decay could not be checked against response peaks |
 | `glm_post_only` | GLM interpreted from the post-GLM measurement alone |
 | `band_limited_reflection_search`, `reflection_source_unconfirmed` | Early arrivals of a band-limited IR cannot be separated; reflecting surfaces are guessed from path length (no speaker and listener positions, or none for the measured speaker) |
 | `proxy_metric` | A band-range validation stands in for an analysis it does not run |
 | `partial_comparison`, `partial_range`, `alignment_fallback` | Only part of what was asked was compared or covered; the target alignment band held no data |
+| `feature_within_repeatability` | A before/after change is under the larger of 1 dB and twice the measured repeatability at its frequency, so it is counted as unchanged (`rew_optimize_room` `validate_adjustment` and `check_progress`) |
+| `repeatability_not_measured` | A before/after comparison has no measured repeatability (neither measurement is an average of repeats from `rew_average_measurements` with `measurement_type: "repeats"`): 1 dB is assumed |
+| `low_snr` | A null's bottom is within 10 dB of the noise in its octave band (the impulse response's tail, not the room's ambient noise; `docs/analysis-rules.md` "Signal-to-noise"), so it is reported as at least its measured depth, and its depth raises no cause's grade (`rew_analyze_room`, `rew_analyze_room_modes`, `rew_optimize_room` `get_recommendation`) |
+| `snr_not_measured` | No per-band signal-to-noise: the measurement has no impulse response, no band shows a noise floor, or a null's band has no figure. Null depths are not checked against the noise; no figure is reported and none is assumed |
 
 **Advice-producing tools** (every one carries both fields, enforced by `src/ticket-15-guardrail-fields.test.ts`, which also fails when a newly registered tool is not classified): `rew_analyze_room`, `rew_optimize_room` (all three actions), `rew_analyze_room_modes`, `rew_analyze_decay`, `rew_analyze_impulse`, `rew_interpret_with_glm_context`, `rew_compare_to_target`, `rew_compare_measurements`. Not advice: `rew_ingest_measurement` (parses and stores; its warnings feed the limitations above), `rew_average_measurements` (builds a derived measurement) and the live `rew_api_*` tools (REW control and data transfer; `rew_api_check_levels` and `rew_api_calibrate_spl` guide measurement set-up, not the room).
 

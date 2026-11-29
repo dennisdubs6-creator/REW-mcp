@@ -10,6 +10,7 @@
 
 import type { Recommendation, PrioritizedIssue, IssueInput, Fixability } from './types.js';
 import type { Severity } from '../types/index.js';
+import { UNPREDICTABLE_IMPROVEMENT } from './feature-advice.js';
 
 /**
  * Fixability weights (per CONTEXT.md decisions).
@@ -76,7 +77,7 @@ export function prioritizeIssues(issues: IssueInput[]): PrioritizedIssue[] {
 const CATEGORY_TEMPLATES: Record<string, { action: string; impact: string }> = {
   room_modes: {
     action: 'Adjust listening position or speaker placement to minimize modal impact',
-    impact: 'May reduce modal peak/null by 3-6 dB',
+    impact: `A position change may reduce the modal peak or null. ${UNPREDICTABLE_IMPROVEMENT}; re-measure to see`,
   },
   sbir: {
     action: "Try changing the speaker's distance from nearby walls, then re-measure",
@@ -84,7 +85,7 @@ const CATEGORY_TEMPLATES: Record<string, { action: string; impact: string }> = {
   },
   sub_integration: {
     action: 'Adjust subwoofer delay, phase, or position',
-    impact: 'Can improve crossover summing by 3-6 dB',
+    impact: `May improve crossover summing. ${UNPREDICTABLE_IMPROVEMENT}; re-measure to see`,
   },
   lr_symmetry: {
     action: 'Check speaker placement symmetry or room asymmetries',

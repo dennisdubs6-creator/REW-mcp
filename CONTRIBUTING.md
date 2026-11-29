@@ -132,6 +132,30 @@ npm run test:coverage
 npm test -- src/analysis/room-modes.test.ts
 ```
 
+### Live test against a running REW
+
+`src/ticket-cf-04-live-rew.live.test.ts` checks the REW client and the `rew_api_*` tools against a real REW. It is opt-in: `vitest.config.ts` excludes `*.live.test.ts`, so `npm test` and CI never run it, and it has its own config (`vitest.live.config.ts`).
+
+Open REW, start its API (Preferences → API → Start), then:
+
+```bash
+# Read-only: connect, version, the measurement list, one measurement's
+# summary, frequency response and impulse response, and the audio,
+# generator and measure settings
+REW_LIVE_TEST=1 npm run test:live
+
+# Also plays sound and changes REW (see below)
+REW_LIVE_TEST=1 REW_ALLOW_AUDIO=1 npm run test:live
+```
+
+| Variable | Allows |
+| --- | --- |
+| `REW_LIVE_TEST=1` | Any connection to REW. Without it the test skips and opens no connection. Only GET requests to `http://127.0.0.1:<port>` are sent: every other method or host fails the test before the request leaves. At the end it checks that REW holds the same measurements as at the start. |
+| `REW_ALLOW_AUDIO=1` (with `REW_LIVE_TEST=1`) | Requests that play sound or change REW. The test plays pink noise at −40 dBFS for two seconds through the generator, runs one sweep at −30 dBFS through `rew_api_measure`, deletes the measurement the sweep made, and restores the generator signal and level and the measure level and sweep settings. Turn speakers down and check the output device first. A refusal prints REW's own text. |
+| `REW_LIVE_PORT` | REW's API port, if not 4735. The host is always `127.0.0.1`. |
+
+When REW is not reachable the test prints so and skips. Output names measurements by count and index only; it never prints titles, notes or data, but do not paste output into issues without reading it.
+
 ## Documentation
 
 - Update README.md for user-facing changes

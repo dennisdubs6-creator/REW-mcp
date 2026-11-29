@@ -11,10 +11,11 @@
  */
 
 import { detectIssues } from '../analysis/peaks-nulls.js';
+import { signalToNoiseOf } from '../analysis/signal-to-noise.js';
 import { bandRangeDb } from '../analysis/band-stats.js';
 import { compareFeatures } from '../analysis/feature-matching.js';
+import { measuredRepeatability, repeatabilityPhrase } from '../analysis/repeatability.js';
 import {
-  FEATURE_MATCHING,
   FREQUENCY_RANGES,
   SEVERITY_BANDS_DB,
   SUB_BASS_FLATNESS_DB,
@@ -22,7 +23,7 @@ import {
 } from '../analysis/rules.js';
 import { assessCauses } from '../analysis/causes.js';
 import { nullAsIssue } from './peaks-nulls-interpret.js';
-import { adviseOnFeature } from './feature-advice.js';
+import { adviseOnFeature, UNPREDICTABLE_IMPROVEMENT } from './feature-advice.js';
 import type {
   StoredMeasurement,
   ConfidenceLevel,
@@ -106,9 +107,12 @@ export function compareGLMCalibration(
   const comparison = compareFeatures(
     preMeasurement.frequency_response,
     postMeasurement.frequency_response,
-    FREQUENCY_RANGES.glm
+    FREQUENCY_RANGES.glm,
+    measuredRepeatability(preMeasurement, postMeasurement)
   );
-  const postNulls = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm).nulls;
+  const postNulls = detectIssues(
+    postMeasurement.frequency_response, FREQUENCY_RANGES.glm, undefined, signalToNoiseOf(postMeasurement)
+  ).nulls;
 
   const glm_successes: GLMCorrection[] = [];
   const glm_observations: GLMObservation[] = [];
@@ -159,9 +163,9 @@ export function compareGLMCalibration(
     });
   }
 
-  // quick_stats.variance_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
-  const preRange = preMeasurement.quick_stats.variance_20_200hz_db;
-  const postRange = postMeasurement.quick_stats.variance_20_200hz_db;
+  // quick_stats.range_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
+  const preRange = preMeasurement.quick_stats.range_20_200hz_db;
+  const postRange = postMeasurement.quick_stats.range_20_200hz_db;
   if (preRange - postRange > 2) {
     glm_observations.push({
       observation: 'Bass response smoothed significantly',
@@ -242,7 +246,7 @@ function observePeakChange(change: FeatureChange, percent: number): GLMObservati
     case 'unchanged':
       return {
         observation: `Peak at ${at} unchanged`,
-        explanation: `Changed by ${db(Math.abs(change.change_db))} (${pre} to ${post}), less than the ${FEATURE_MATCHING.unchanged_db} dB measurement repeatability - not counted as a correction; it may be outside what GLM targets`,
+        explanation: `Changed by ${db(Math.abs(change.change_db))} (${pre} to ${post}), less than ${repeatabilityPhrase(change.unchanged_bound_db, change.repeatability_std_dev_db)} - not counted as a correction; it may be outside what GLM targets`,
         is_expected: true
       };
     case 'worsened':
@@ -345,7 +349,11 @@ function averageReduction(corrections: GLMCorrection[]): number {
  */
 function createGLMBeyondScope(null_: DetectedNull, room: GLMRoomContext): GLMBeyondScope {
   // Graded with the caller's room evidence (none from rew_interpret_with_glm_context)
-  const causes = assessCauses({ kind: 'null', frequency_hz: null_.frequency_hz }, room.dimensionsM, room.placement);
+  const causes = assessCauses(
+    { kind: 'null', frequency_hz: null_.frequency_hz, depth_db: null_.depth_db, depth_is_lower_bound: null_.depth_is_lower_bound },
+    room.dimensionsM,
+    room.placement
+  );
   const advice = adviseOnFeature(nullAsIssue(null_), causes, { glmInUse: true });
 
   const recommended_solutions: GLMBeyondScope['recommended_solutions'] = [{
@@ -361,7 +369,7 @@ function createGLMBeyondScope(null_: DetectedNull, room: GLMRoomContext): GLMBey
     recommended_solutions.push({
       type: 'treatment',
       action: 'If a room mode is the cause, bass traps in corners or pressure zones may reduce it',
-      expected_improvement: 'May reduce modal energy by 3-5 dB',
+      expected_improvement: `May reduce modal energy. ${UNPREDICTABLE_IMPROVEMENT}; re-measure to see`,
       confidence: 'low',
       reversible: true,
       cost: 'moderate'
@@ -396,15 +404,17 @@ function createGLMBeyondScope(null_: DetectedNull, room: GLMRoomContext): GLMBey
  * Lists no corrections and reports effectiveness as not measurable.
  */
 export function analyzePostOnly(postMeasurement: StoredMeasurement, room: GLMRoomContext = {}): GLMComparisonResult {
-  const { peaks, nulls } = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm);
+  const { peaks, nulls } = detectIssues(
+    postMeasurement.frequency_response, FREQUENCY_RANGES.glm, undefined, signalToNoiseOf(postMeasurement)
+  );
 
   const glm_persistent = nulls
     .filter(n => n.depth_db >= SEVERITY_BANDS_DB.significant)
     .map(n => createGLMBeyondScope(n, room));
   const glm_observations: GLMObservation[] = [];
 
-  // quick_stats.variance_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
-  const bassRange = postMeasurement.quick_stats.variance_20_200hz_db;
+  // quick_stats.range_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
+  const bassRange = postMeasurement.quick_stats.range_20_200hz_db;
 
   if (bassRange < 6) {
     glm_observations.push({
@@ -478,7 +488,8 @@ export function detectOvercorrectionWithComparison(
   const comparison = compareFeatures(
     preMeasurement.frequency_response,
     postMeasurement.frequency_response,
-    FREQUENCY_RANGES.glm
+    FREQUENCY_RANGES.glm,
+    measuredRepeatability(preMeasurement, postMeasurement)
   );
   return {
     bass_flatness: checkBassVariance(postMeasurement),

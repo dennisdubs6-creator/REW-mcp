@@ -13,7 +13,8 @@ import {
   correlateNullsWithModes,
   assessModeDistribution,
   markDetectedModes,
-  assessCauses
+  assessCauses,
+  causePlacement
 } from '../analysis/index.js';
 import { adviseOnFeature } from '../interpretation/feature-advice.js';
 import { nullAsIssue, peakAsIssue } from '../interpretation/peaks-nulls-interpret.js';
@@ -21,6 +22,8 @@ import { DETECTION_THRESHOLDS, FREQUENCY_RANGES } from '../analysis/rules.js';
 import type { ToolResponse, DetectedPeak, DetectedNull, TheoreticalMode } from '../types/index.js';
 import type { IssueList } from '../types/issues.js';
 import type { GuardrailFields } from '../types/guardrails.js';
+import type { SignalToNoise } from '../types/signal-to-noise.js';
+import { signalToNoiseOf } from '../analysis/signal-to-noise.js';
 import { guardrailFields } from '../interpretation/guardrails.js';
 import { RoomDimensionsInputSchema, positionsEvidence, resolvePlacement, roomDimensionsInMetres } from './room-dimensions.js';
 import type { RoomPositionsUsed } from './room-dimensions.js';
@@ -47,6 +50,8 @@ export interface RoomModesResult extends GuardrailFields {
   analysis_confidence: string;
   /** The shared issue list over this tool's frequency range (the modal region by default). */
   detected_issues: IssueList;
+  /** The measurement's per-band signal-to-noise; null depths are checked against it. */
+  signal_to_noise: SignalToNoise;
   /** The speaker and listener positions the causes were graded with, as given. */
   room_positions_used?: RoomPositionsUsed;
   detected_peaks: DetectedPeak[];
@@ -98,10 +103,11 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
     const freqRange: [number, number] = options?.frequency_range_hz ?? [FREQUENCY_RANGES.modal[0], FREQUENCY_RANGES.modal[1]];
 
     // Detect peaks and nulls (shared rules unless the caller overrides them)
+    const signalToNoise = signalToNoiseOf(measurement);
     const detected = detectIssues(measurement.frequency_response, freqRange, {
       peak_db: options?.peak_threshold_db ?? DETECTION_THRESHOLDS.peak_db,
       null_db: options?.null_threshold_db ?? DETECTION_THRESHOLDS.null_db
-    });
+    }, signalToNoise);
     const { peaks } = detected;
     let nulls = detected.nulls;
     
@@ -112,21 +118,30 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
 
     // Converted to metres once, here; every analysis below takes metres
     const dimensionsM = roomDimensionsInMetres(validated.room_dimensions);
+    const placement = resolvePlacement(validated.room_dimensions, measurement.metadata.speaker_id);
     if (dimensionsM) {
       theoreticalModes = calculateTheoreticalModes(dimensionsM, freqRange[1]);
 
-      // Only matches unlikely to be chance get mode_correlation; every peak gets an assessment
-      correlatedPeaks = correlatePeaksWithModes(peaks, dimensionsM);
-      nulls = correlateNullsWithModes(nulls, dimensionsM);
+      // Only matches unlikely to be chance get mode_correlation; every peak gets an assessment.
+      // With positions, only the modes they make a plausible cause are compared.
+      const positions = placement.status === 'used' ? placement.placement : undefined;
+      correlatedPeaks = correlatePeaksWithModes(peaks, dimensionsM, positions);
+      nulls = correlateNullsWithModes(nulls, dimensionsM, positions);
       modeDistribution = assessModeDistribution(dimensionsM);
       markDetectedModes(theoreticalModes, correlatedPeaks);
     }
 
     // Candidate causes of every peak and null, graded from the evidence given
-    const placement = resolvePlacement(validated.room_dimensions, measurement.metadata.speaker_id);
-    const placed = placement.status === 'used' ? placement.placement : undefined;
+    const placed = causePlacement(placement.status === 'used' ? placement.placement : undefined, dimensionsM, measurement.impulse_response);
     correlatedPeaks = correlatedPeaks.map(p => ({ ...p, causes: assessCauses({ kind: 'peak', frequency_hz: p.frequency_hz }, dimensionsM, placed) }));
-    nulls = nulls.map(n => ({ ...n, causes: assessCauses({ kind: 'null', frequency_hz: n.frequency_hz }, dimensionsM, placed) }));
+    nulls = nulls.map(n => ({
+      ...n,
+      causes: assessCauses(
+        { kind: 'null', frequency_hz: n.frequency_hz, depth_db: n.depth_db, depth_is_lower_bound: n.depth_is_lower_bound },
+        dimensionsM,
+        placed
+      )
+    }));
 
     // Analyze results (use correlatedPeaks so mode correlation & classification are preserved)
     const modesCorrelated = correlatedPeaks.filter(p => p.mode_correlation).length;
@@ -169,7 +184,8 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
       for (const nullItem of significantNulls.slice(0, 3)) {
         recommendations.push({
           priority: priority++,
-          issue: `Null at ${nullItem.frequency_hz.toFixed(1)} Hz (${nullItem.depth_db.toFixed(1)} dB deep)`,
+          issue: `Null at ${nullItem.frequency_hz.toFixed(1)} Hz (${nullItem.depth_is_lower_bound ? 'at least ' : ''}` +
+            `${nullItem.depth_db.toFixed(1)} dB deep)`,
           action: adviseOnFeature(nullAsIssue(nullItem), nullItem.causes!).action,
           reasoning: nullItem.causes!.explanation
         });
@@ -188,6 +204,7 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
       analysis_type: 'room_mode_analysis',
       analysis_confidence: confidence,
       detected_issues: detected.list,
+      signal_to_noise: signalToNoise,
       ...(placement.status === 'used' && { room_positions_used: placement.positions_used }),
       detected_peaks: correlatedPeaks,
       detected_nulls: nulls,
@@ -210,6 +227,7 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
         roomPositions: positionsEvidence(placement),
         causes: [...correlatedPeaks, ...nulls].map(f => f.causes),
         features: detected.list.issues,
+        nullNoise: { measurementId: measurement.id, signalToNoise, nulls },
         gaps: placement.status === 'not_used' ? [placement.limitation] : []
       })
     };

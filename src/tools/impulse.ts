@@ -40,6 +40,14 @@ import {
 import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
 import { guardrailFields, limitation } from '../interpretation/guardrails.js';
 
+/**
+ * A reflection's expected reduction: how much treatment lowers it depends on
+ * the absorber and its coverage at the reflection's frequencies, which the
+ * impulse response does not give.
+ */
+const REFLECTION_REDUCTION_UNPREDICTABLE =
+  'The reduction cannot be predicted from this measurement: it depends on the treatment\'s absorption at these frequencies; re-measure after treating';
+
 // Input schema
 export const ImpulseInputSchema = z.object({
   measurement_id: z.string().min(1),
@@ -250,7 +258,7 @@ export async function executeImpulse(input: ImpulseInput): Promise<ToolResponse<
           action: r.severity === 'severe' || r.severity === 'significant'
             ? treat
             : 'Monitor - may not require treatment',
-          expected_reduction_db: r.severity === 'severe' ? '6-10 dB' : '3-6 dB',
+          expected_reduction_db: REFLECTION_REDUCTION_UNPREDICTABLE,
           confidence: surface.confidence
         }
       };

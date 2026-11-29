@@ -11,11 +11,16 @@ import {
   getBuiltInCurve,
   createCustomCurve,
   calculateTargetDeviation,
+  interpolateTargetLevel,
+  type TargetCurve,
   type TargetDeviationResult
 } from '../analysis/target-curves.js';
 import type { FrequencyResponseData, ToolResponse } from '../types/index.js';
 import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
 import { guardrailFields, limitation } from '../interpretation/guardrails.js';
+import { CHART_INPUT_DESCRIPTION, levelAt, measurementCurve, measurementLabel, publishChart } from '../charts/measurement-chart.js';
+import type { ChartReference } from '../charts/chart-store.js';
+import type { StoredMeasurement } from '../types/index.js';
 
 // Input schema
 export const TargetCompareInputSchema = z.object({
@@ -34,7 +39,9 @@ export const TargetCompareInputSchema = z.object({
     .refine(([low, high]) => low < high, { message: 'alignment_range_hz must be [min, max] with min < max' })
     .describe('Frequency band [min, max] Hz whose average level is aligned to the target. Falls back to the whole measurement if it has no points in the band.'),
   evaluation_range_hz: z.array(z.number()).length(2).default([20, 20000])
-    .describe('Frequency range for evaluation [min, max]. A range holding no measurement points returns a cannot-evaluate error.')
+    .describe('Frequency range for evaluation [min, max]. A range holding no measurement points returns a cannot-evaluate error.'),
+  chart: z.boolean().optional()
+    .describe(`${CHART_INPUT_DESCRIPTION} Draws the measurement shifted by alignment_offset_db against the target over the evaluation range, with the worst deviations marked.`)
 });
 
 export type TargetCompareInput = z.infer<typeof TargetCompareInputSchema>;
@@ -63,6 +70,47 @@ export interface TargetCompareToolResult extends GuardrailFields {
   }>;
   overall_grade: 'excellent' | 'good' | 'acceptable' | 'needs_work' | 'poor';
   recommendations: string[];
+  /** With `chart: true`: the SVG chart of the aligned measurement against the target, read with resources/read. */
+  chart?: ChartReference;
+}
+
+/**
+ * The measurement, shifted by the reported alignment offset, against the
+ * target over the evaluation range, with each worst deviation marked and a
+ * stem to the target.
+ */
+function targetChart(
+  measurement: StoredMeasurement,
+  target: TargetCurve,
+  result: TargetDeviationResult,
+  evaluationRangeHz: [number, number]
+): ChartReference {
+  const measured = measurementCurve(measurement, 'primary', `${measurementLabel(measurement)}, aligned`, result.alignment_offset_db);
+  const freqs = measurement.frequency_response.frequencies_hz;
+  const targetCurve = {
+    label: `Target: ${result.target_used}`,
+    style: 'target' as const,
+    frequencies_hz: freqs,
+    levels_db: freqs.map(f => interpolateTargetLevel(target, f))
+  };
+  return publishChart({
+    title: `Against target: ${measurementLabel(measurement)}`,
+    subtitle: `${result.target_used}; measurement shifted ${result.alignment_offset_db >= 0 ? '+' : ''}${result.alignment_offset_db} dB to align`,
+    y_label: 'Level (dB, aligned to target)',
+    curves: [measured, targetCurve],
+    frequency_range_hz: evaluationRangeHz,
+    markers: result.worst_deviations.map(d => {
+      const targetDb = levelAt(targetCurve.frequencies_hz, targetCurve.levels_db, d.frequency_hz);
+      return {
+        kind: 'deviation' as const,
+        curve: 0,
+        frequency_hz: d.frequency_hz,
+        level_db: targetDb + d.deviation_db,
+        reference_db: targetDb,
+        label: `${d.deviation_db >= 0 ? '+' : ''}${d.deviation_db.toFixed(1)} dB from target at ${d.frequency_hz} Hz`
+      };
+    })
+  });
 }
 
 /**
@@ -248,6 +296,9 @@ export async function executeTargetCompare(input: TargetCompareInput): Promise<T
       worst_deviations: result.worst_deviations,
       overall_grade: result.overall_grade,
       recommendations,
+      ...(validated.chart === true && {
+        chart: targetChart(measurement, targetCurve, result, validated.evaluation_range_hz as [number, number])
+      }),
       ...guardrailFields({
         frequencyResponses: [measurement],
         listeningPosition: measurement,

@@ -200,7 +200,15 @@ describe('generateSubRecommendation', () => {
     expect(result.phase_suggestion).toBeTruthy();
     expect(result.phase_suggestion).toContain('phase flip');
     expect(result.phase_suggestion).toContain('175');
-    expect(result.phase_suggestion).toContain('6');
+    expect(result.phase_suggestion).toContain('6.0 dB');
+  });
+
+  it('says the phase-flip improvement cannot be predicted when the measurement gives none', () => {
+    const issue = createMockIssue('sub_integration', at(80), 'significant');
+    const result = generateSubRecommendation(issue, { is_inverted: true, phase_difference_deg: 175 });
+
+    expect(result.phase_suggestion).toContain('cannot be predicted from this measurement');
+    expect(result.phase_suggestion).not.toMatch(/\d+\s*[-–]\s*\d+\s*dB|3-6/);
   });
 
   it('should include boundary loading context', () => {
@@ -208,9 +216,9 @@ describe('generateSubRecommendation', () => {
     const result = generateSubRecommendation(issue);
 
     expect(result.boundary_loading).toBeTruthy();
-    expect(result.boundary_loading).toContain('+3 dB per boundary');
-    expect(result.boundary_loading).toContain('corner');
-    expect(result.boundary_loading).toContain('+9 dB');
+    expect(result.boundary_loading).toContain('up to 6 dB for each nearby boundary');
+    expect(result.boundary_loading).toContain('up to 18 dB in a corner');
+    expect(result.boundary_loading).toContain('less in a real room');
   });
 
   it('should include crossover context for issue near 80Hz', () => {

@@ -14,8 +14,12 @@ The REW MCP server exposes tools across six categories. Each tool follows an act
 ### Setup
 
 - **`rew_api_connect`** -- Establish connection to a running REW instance. Default port 4735. Must call before any other API tool. Returns REW version, measurement count, and capability flags (pro_features, blocking_mode).
-- **`rew_api_audio`** -- Configure audio devices. Actions: `status`, `list_devices`, `set_input`, `set_output`, `set_sample_rate`. Use to select the measurement microphone and output device before measuring.
+- **`rew_api_audio`** -- Configure audio devices. Actions: `status`, `list_devices`, `set_input`, `set_output`, `set_sample_rate`, `get_channels`, `set_input_channel`, `set_output_mapping`, `get_output_cal`. Use to select the measurement microphone and output device before measuring.
 - **`rew_api_check_levels`** -- Read input levels and classify into zones: CLIPPING, HOT, OPTIMAL (-20 to -10 dBFS), LOW, VERY_LOW. Blocks measurement for CLIPPING or VERY_LOW zones. Provides per-channel RMS/peak and L/R mismatch detection (>3 dB triggers warning).
+
+### Sound and the level cap
+
+Every tool that plays sound (`rew_api_measure` sweep/spl, `rew_api_generator` start, `rew_api_calibrate_spl` start, `rew_api_measure_workflow` check_levels/calibrate_level/measure/measure_sequence, `rew_api_measurement_session` measure) refuses any level above the server's cap: -12 dBFS, unless `REW_MAX_LEVEL_DBFS` in the server's environment changes it. Before playing it reads back the level set in REW and refuses if that is above the cap, unreadable or not in dBFS. Tell the user before each such call, and report the `playback` (level, output, duration) it returns. On a `level_cap` refusal, lower the level; never suggest raising the cap unless the user asks how.
 
 ### Calibration
 
@@ -26,7 +30,7 @@ The REW MCP server exposes tools across six categories. Each tool follows an act
 
 - **`rew_api_measure`** -- Direct measurement control. Actions: `status`, `sweep`, `spl`, `cancel`, `configure`. Sweep measurements require REW Pro license.
 - **`rew_api_measurement_session`** -- Guided L/R/Sub measurement sequence with persistent session state. Actions: `start_session` (create new session, get UUID), `measure` (trigger measurement for a channel: left/right/sub), `get_status` (check progress or list active sessions), `stop_session`. Enforces sequence order: left -> right -> sub -> complete. Auto-names measurements with session prefix.
-- **`rew_api_measure_workflow`** -- Orchestrated measurement workflow. Actions: `setup` (auto-configure devices), `check_levels`, `calibrate_level`, `measure` (single sweep), `measure_sequence` (L/R or multi-position). Handles device selection, blocking mode, and result retrieval.
+- **`rew_api_measure_workflow`** -- Orchestrated measurement workflow. Actions: `setup` (auto-configure devices), `check_levels`, `calibrate_level`, `measure` (single sweep), `measure_sequence` (L/R or multi-position), `get_status`. Handles device selection, blocking mode, and result retrieval.
 
 ### Analysis
 
@@ -41,7 +45,7 @@ The REW MCP server exposes tools across six categories. Each tool follows an act
 
 - **`rew_optimize_room`** -- Iterative optimization guidance. Three actions:
   - `get_recommendation` -- Return the single highest-priority placement or settings recommendation. One at a time for scientific rigor.
-  - `validate_adjustment` -- Compare pre/post measurement at a target frequency to classify what happened to the same feature: improved, unchanged (under 1 dB), worsened, or moved (same depth, different frequency: re-measure and reassess). Only improved means move on.
+  - `validate_adjustment` -- Compare pre/post measurement at a target frequency to classify what happened to the same feature: improved (resolved: gone or a severity step lower), slightly_improved (smaller, same severity band: keep working on it), unchanged (under 1 dB, or twice the measured repeatability of an average of repeats), worsened, or moved (same depth, different frequency up to an octave away: re-measure and reassess). Only improved means move on.
   - `check_progress` -- Evaluate zone-based success criteria (smoothness 40-200 Hz, L/R balance, sub integration); with `pre_measurement_id`, also lists `feature_changes` (each earlier peak/null's outcome). Returns `should_stop` when every measured criterion is in the "good" zone; criteria without the measurements they need are `not_measured` and excluded.
 
 Every analysis, optimization and GLM interpretation output (the tools above and `rew_interpret_with_glm_context`) carries `human_judgment_required: true` and `confidence_limitations`: `{ code, detail }` entries for what was missing or weak in that call (low resolution, one microphone position, no room dimensions, causes graded only possible, no phase data, criteria not measured, values not measurable). Relay them with the advice, and offer the missing input when one would remove a limitation.
@@ -51,7 +55,7 @@ Every analysis, optimization and GLM interpretation output (the tools above and 
 - **`rew_ingest_measurement`** -- Parse REW text export (frequency response or impulse response) into internal store. Requires `speaker_id` (L/R/Sub/etc.) and `condition` metadata.
 - **`rew_api_get_measurement`** -- Fetch a measurement from REW by `measurement_uuid` (not index -- indices shift) and load it into the server's store (`metadata: { speaker_id, condition }`). Analysis and optimisation tools can only read measurements loaded this way or with `rew_ingest_measurement`; afterwards they accept either the REW UUID or the returned `measurement_id`.
 - **`rew_api_list_measurements`** -- List all measurements in the connected REW instance.
-- **`rew_api_import`** -- Import measurement data into REW. Actions: `frequency_response_file`, `frequency_response_data`, `impulse_response_file`, `impulse_response_data`, `rta_file`, `sweep_recording`.
+- **`rew_api_import`** -- Import measurement data into REW. Actions: `frequency_response_file`, `frequency_response_data`, `impulse_response_file`, `impulse_response_data`, `rta_file`, `sweep_recording` (needs `stimulus_path` and `file_path`). REW does not return the new measurement's UUID.
 
 ### GLM Integration
 
@@ -60,12 +64,12 @@ Every analysis, optimization and GLM interpretation output (the tools above and 
 ### Advanced
 
 - **`rew_average_measurements`** -- Spatial averaging from multiple positions. Methods: `rms` (incoherent, recommended for spatial averaging), `db`, `vector` (coherent, requires phase), `rms_phase`, `db_phase`.
-- **`rew_api_spl_meter`** -- SPL meter control. Actions: `start`, `stop`, `read`, `configure`. Supports A/C/Z weighting, Slow/Fast/Impulse response.
+- **`rew_api_spl_meter`** -- SPL meter control. Actions: `start`, `stop`, `read`, `configure`. Supports A/C/Z weighting, Slow/Fast response.
 - **`rew_api_rta`** -- Real-time analyzer. Actions: `start`, `stop`, `capture`, `reset`, `configure`, `read_levels`, `read_captured`, `read_distortion`.
-- **`rew_api_eq`** -- Global EQ management. Actions: `list_equalisers`, `list_manufacturers`, `get_defaults`, `set_defaults`, `get_house_curve`, `set_house_curve`.
-- **`rew_api_measurement_eq`** -- Per-measurement EQ. Actions: `get_equaliser`, `set_equaliser`, `get_filters`, `set_filters`, `get_target`, `set_target`, `predicted_response`, `filter_response`, `match_target`.
+- **`rew_api_eq`** -- Global EQ management. Actions: `list_equalisers`, `list_manufacturers`, `get_defaults`, `set_defaults` (`equaliser`, `target_settings`, `target_level`, `room_curve_settings`), `get_house_curve`, `set_house_curve` (a file path).
+- **`rew_api_measurement_eq`** -- Per-measurement EQ. Actions: `get_equaliser`, `set_equaliser`, `get_filters`, `set_filters`, `get_target`, `set_target`, `predicted_response`, `match_target`.
 - **`rew_api_measurement_commands`** -- Per-measurement commands. Actions: `list_commands`, `execute`.
-- **`rew_api_groups`** -- Measurement group management. Actions: `list`, `create`, `get`, `update`, `delete`, `list_measurements`, `add_measurement`, `remove_measurement`.
+- **`rew_api_groups`** -- Measurement group management. Actions: `list`, `create`, `get`, `update`, `delete`, `list_measurements`, `add_measurement`. REW 0.9.9 cannot remove a measurement from a group.
 
 ## Workflow Sequences
 

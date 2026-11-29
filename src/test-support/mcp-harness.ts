@@ -1,17 +1,22 @@
 /**
  * In-memory MCP harness for tests at the tool seam.
  *
- * Starts the real server (tools, resources and prompts, with the capabilities
- * `src/index.ts` declares) behind an `InMemoryTransport`, connects a client,
- * and offers short helpers to ingest fixtures and call tools with parsed JSON.
+ * Starts the real server (`createServer`, the one `src/index.ts` runs) behind
+ * an `InMemoryTransport`, connects a client, and offers short helpers to
+ * ingest fixtures and call tools with parsed JSON.
+ *
+ * The client lists the tools before any call, as a real client does. The
+ * SDK's `Client.listTools()` then holds a validator for each `outputSchema`,
+ * and `Client.callTool()` throws when a successful result's
+ * `structuredContent` is missing or does not match it. So every call in the
+ * suite checks the tool's result against its declared schema; the helpers
+ * also check that `structuredContent` is the object the JSON text holds.
  */
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { registerTools } from '../tools/index.js';
-import { registerResources } from '../resources/index.js';
-import { registerPrompts } from '../prompts/index.js';
+import { isDeepStrictEqual } from 'node:util';
+import { createServer } from '../server.js';
 import { measurementStore } from '../store/measurement.js';
 import { clearAllSessions } from '../session/index.js';
 import type { IngestMetadata, MeasurementFixture } from './types.js';
@@ -72,7 +77,12 @@ function parseOutcome(name: string, response: Awaited<ReturnType<Client['callToo
   if (text === undefined) {
     throw new Error(`Tool ${name} returned no text content`);
   }
-  return { isError: response.isError === true, json: JSON.parse(text) };
+  const json: unknown = JSON.parse(text);
+  const structured = response.structuredContent;
+  if (structured !== undefined && !isDeepStrictEqual(structured, json)) {
+    throw new Error(`Tool ${name} returned structuredContent that differs from its JSON text`);
+  }
+  return { isError: response.isError === true, json };
 }
 
 /**
@@ -91,24 +101,13 @@ export async function startRewServer(): Promise<RewTestServer> {
   clearAllSessions();
 
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const server = new Server(
-    { name: 'rew-mcp', version: '1.0.0' },
-    {
-      capabilities: {
-        tools: { listChanged: true },
-        prompts: { listChanged: true },
-        resources: { subscribe: true, listChanged: true },
-        logging: {}
-      }
-    }
-  );
-  registerTools(server);
-  registerResources(server);
-  registerPrompts(server);
+  const server = createServer();
   await server.connect(serverTransport);
 
   const client = new Client({ name: 'rew-mcp-test-client', version: '1.0.0' }, {});
   await client.connect(clientTransport);
+  // Caches each tool's output-schema validator, which callTool then applies
+  await client.listTools();
 
   const call = async (name: string, args: Record<string, unknown> = {}): Promise<ToolCallOutcome> =>
     parseOutcome(name, await client.callTool({ name, arguments: args }));

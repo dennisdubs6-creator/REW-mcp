@@ -10,8 +10,7 @@ import {
   generateETC,
   calculateEDT,
   calculateT30,
-  estimateDecayAtFrequency,
-  calculateRT60Bands
+  estimateDecayAtFrequency
 } from './analysis/decay.js';
 import { detectNulls } from './analysis/peaks-nulls.js';
 import { calculateTheoreticalModes, calculateSchroederFrequency } from './analysis/room-modes.js';
@@ -63,9 +62,9 @@ function makeStoredMeasurement(
       bass_avg_db: 80,
       midrange_avg_db: 80,
       treble_avg_db: 80,
-      variance_20_200hz_db: bassVar,
-      variance_200_2000hz_db: 2,
-      variance_2000_20000hz_db: 2
+      range_20_200hz_db: bassVar,
+      range_200_2000hz_db: 2,
+      range_2000_20000hz_db: 2
     },
     data_quality: { confidence: 'high', warnings: [] },
     parsed_file_metadata: { measurement_name: id },
@@ -163,30 +162,6 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
         duration_s: 1000 / 48000
       });
       expect(etcSilent.energy_db.every(v => isFinite(v))).toBe(true);
-    });
-
-    it('computes real per-band metrics in calculateRT60Bands instead of hardcoded multipliers', () => {
-      const fs = 48000;
-      const n = fs; // 1 second
-      const decayRate = Math.log(1000) / (0.4 * fs);
-      const samples = Array.from({ length: n }, (_, i) =>
-        Math.exp(-decayRate * i) * Math.sin((2 * Math.PI * 200 * i) / fs)
-      );
-      const ir: ImpulseResponseData = {
-        samples,
-        sample_rate_hz: fs,
-        peak_index: 0,
-        start_time_s: 0,
-        duration_s: 1
-      };
-
-      const bands = calculateRT60Bands(ir, 'octave', [100, 400]);
-      const band200 = bands.find(b => b.center_frequency_hz === 200);
-      expect(band200).toBeDefined();
-      expect(band200!.t30_seconds).not.toBeNull();
-      expect(band200!.edt_seconds).not.toBeNull();
-      // For pure exponential decay, EDT and T30 should both be ~0.4s (not 0.85 * T30!)
-      expect(band200!.edt_seconds!).toBeCloseTo(band200!.t30_seconds!, 1);
     });
 
     it('avoids NaN in executeDecay when frequency_range_hz excludes Deep Bass band', async () => {
@@ -650,9 +625,9 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
             bass_avg_db: 81,
             midrange_avg_db: 80,
             treble_avg_db: 80,
-            variance_20_200hz_db: 16,
-            variance_200_2000hz_db: 2,
-            variance_2000_20000hz_db: 2
+            range_20_200hz_db: 16,
+            range_200_2000hz_db: 2,
+            range_2000_20000hz_db: 2
           }
         }
       );
@@ -801,10 +776,10 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
 
     it('decodes startFrequency+ppo in EQ predicted response, normalizes { value } levels, and resets connected on failed reconnect', async () => {
       const msw = setupServer(
-        http.get('http://127.0.0.1:4735/measurements/uuid-eq/eq/predicted-response', () =>
+        http.get('http://127.0.0.1:4735/measurements/3ab0a79b-0000-4000-8000-0000000000e9/eq/frequency-response', () =>
           HttpResponse.json({
-            startFrequency: 20,
-            pointsPerOctave: 1,
+            startFreq: 20,
+            ppo: 1,
             magnitude: encodeREWFloatArray([80, 79, 78])
           })
         ),
@@ -812,13 +787,13 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
           HttpResponse.json({ value: -18, unit: 'dBFS' })
         ),
         http.get('http://127.0.0.1:4735/doc.json', () =>
-          HttpResponse.json({ info: { version: '5.30.9' } })
+          HttpResponse.json({ swagger: '2.0', info: { version: '0.9.9' }, paths: {} })
         ),
         http.get('http://127.0.0.1:4735/measurements', () =>
           HttpResponse.json([])
         ),
-        http.get('http://127.0.0.1:4735/application', () =>
-          new HttpResponse(null, { status: 404 })
+        http.get('http://127.0.0.1:4735/version', () =>
+          HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' })
         ),
         http.get('http://127.0.0.1:4735/application/blocking', () =>
           new HttpResponse(null, { status: 404 })
@@ -828,7 +803,7 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
 
       try {
         const client = new REWApiClient();
-        const predicted = await client.getEQPredictedResponse('uuid-eq');
+        const predicted = await client.getEQPredictedResponse('3ab0a79b-0000-4000-8000-0000000000e9');
         expect(predicted.frequencies_hz.length).toBe(3);
         expect(predicted.frequencies_hz[0]).toBeCloseTo(20, 2);
         expect(predicted.frequencies_hz[1]).toBeCloseTo(40, 2);

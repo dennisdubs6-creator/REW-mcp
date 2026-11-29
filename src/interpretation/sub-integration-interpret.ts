@@ -16,6 +16,7 @@ import type {
 import type { ConfidenceLevel, Severity } from '../types/index.js';
 import type { CannotAssess } from '../types/availability.js';
 import type { Recommendation } from './types.js';
+import { UNPREDICTABLE_IMPROVEMENT } from './feature-advice.js';
 
 export interface PhaseInversionDetection {
   status: 'assessed';
@@ -161,7 +162,9 @@ function generateRecommendations(
     recommendations.push({
       finding: `Sub polarity inverted at the ${crossoverHz} Hz crossover (${phaseInversion.phase_difference_deg.toFixed(0)}° phase difference)`,
       action: `Invert subwoofer polarity (flip phase switch from ${analysis.polarity_recommendation.current_polarity} to ${analysis.polarity_recommendation.recommended_polarity})`,
-      expected_impact: `Expected improvement: ${phaseInversion.expected_improvement_db?.toFixed(1)} dB at crossover`,
+      expected_impact: phaseInversion.expected_improvement_db !== undefined
+        ? `Expected improvement: ${phaseInversion.expected_improvement_db.toFixed(1)} dB at crossover, computed from these measurements' summed response with and without the flip`
+        : `${UNPREDICTABLE_IMPROVEMENT}; re-measure to see`,
       severity: 'significant',
       priority: 1,
       fixability: 'settings',
@@ -195,7 +198,7 @@ function generateRecommendations(
     recommendations.push({
       finding: `Poor phase alignment at the ${crossoverHz} Hz crossover`,
       action: 'Consider repositioning subwoofer - phase alignment cannot be fully corrected with timing alone',
-      expected_impact: 'May improve summation by 3-6 dB at crossover region',
+      expected_impact: `May improve summation in the crossover region. ${UNPREDICTABLE_IMPROVEMENT}; re-measure to see`,
       severity: 'moderate',
       priority: 3,
       fixability: 'placement',

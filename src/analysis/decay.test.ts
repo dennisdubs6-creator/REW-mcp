@@ -13,8 +13,7 @@ import {
   calculateRT60Full,
   analyzeDecayCurve,
   getTargetRT60,
-  assessRT60Quality,
-  calculateRT60Bands
+  assessRT60Quality
 } from './decay.js';
 import type { ImpulseResponseData } from '../types/index.js';
 
@@ -253,46 +252,6 @@ describe('Decay Analysis', () => {
 
     it('should rate severe when very far from target', () => {
       expect(assessRT60Quality(0.8, 0.3)).toBe('severe');
-    });
-  });
-
-  describe('calculateRT60Bands', () => {
-    it('should return array of band results', () => {
-      const ir = createTestIR(0.4);
-      const bands = calculateRT60Bands(ir, 'third_octave', [20, 200]);
-      
-      expect(bands.length).toBeGreaterThan(0);
-    });
-
-    it('should include all required fields', () => {
-      const ir = createTestIR(0.4);
-      const bands = calculateRT60Bands(ir, 'octave', [50, 200]);
-      
-      for (const band of bands) {
-        expect(band.center_frequency_hz).toBeDefined();
-        expect(band.bandwidth).toBe('octave');
-        expect(band.target_seconds).toBeDefined();
-        expect(['excellent', 'good', 'acceptable', 'problematic', 'severe']).toContain(band.assessment);
-      }
-    });
-
-    it('should respect frequency range', () => {
-      const ir = createTestIR(0.4);
-      const bands = calculateRT60Bands(ir, 'octave', [100, 400]);
-      
-      for (const band of bands) {
-        expect(band.center_frequency_hz).toBeGreaterThanOrEqual(100);
-        expect(band.center_frequency_hz).toBeLessThanOrEqual(400);
-      }
-    });
-
-    it('should use provided target RT60', () => {
-      const ir = createTestIR(0.4);
-      const bands = calculateRT60Bands(ir, 'octave', [50, 200], 0.5);
-      
-      for (const band of bands) {
-        expect(band.target_seconds).toBe(0.5);
-      }
     });
   });
 });

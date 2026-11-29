@@ -7,6 +7,7 @@
 
 import { z } from 'zod';
 import { getActiveApiClient } from './api-connect.js';
+import { GroupIdSchema, MeasurementIdSchema } from '../api/schemas.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
 
@@ -14,17 +15,17 @@ import type { ToolResponse } from '../types/index.js';
 export const ApiGroupsInputSchema = z.object({
   action: z.enum([
     'list', 'create', 'get', 'update', 'delete',
-    'list_measurements', 'add_measurement', 'remove_measurement'
-  ]).describe('Group action to perform'),
+    'list_measurements', 'add_measurement'
+  ]).describe('Group action to perform. REW 0.9.9 cannot remove a measurement from a group'),
 
-  group_id: z.string().optional()
-    .describe('Group ID (required for get, update, delete, and measurement actions)'),
+  group_id: GroupIdSchema.optional()
+    .describe('Group UUID as REW issues it, 8-4-4-4-12 hex (required for get, update, delete, and measurement actions)'),
 
   group_name: z.string().optional()
     .describe('Group name (for create action)'),
 
-  measurement_uuid: z.string().optional()
-    .describe('Measurement UUID (for add_measurement, remove_measurement)'),
+  measurement_uuid: MeasurementIdSchema.optional()
+    .describe('Measurement UUID, or its positive integer index (for add_measurement)'),
 
   data: z.unknown().optional()
     .describe('Group data (for update action)')
@@ -220,36 +221,12 @@ export async function executeApiGroups(input: ApiGroupsInput): Promise<ToolRespo
         };
       }
 
-      case 'remove_measurement': {
-        if (!validated.group_id || !validated.measurement_uuid) {
-          return {
-            status: 'error',
-            error_type: 'validation_error',
-            message: 'group_id and measurement_uuid required for remove_measurement action',
-            suggestion: 'Provide both the group ID and measurement UUID'
-          };
-        }
-
-        const success = await client.removeMeasurementFromGroup(validated.group_id, validated.measurement_uuid);
-
-        return {
-          status: 'success',
-          data: {
-            action: 'remove_measurement',
-            success,
-            message: success
-              ? 'Measurement removed from group'
-              : 'Failed to remove measurement from group'
-          }
-        };
-      }
-
       default:
         return {
           status: 'error',
           error_type: 'validation_error',
           message: `Unknown action: ${validated.action}`,
-          suggestion: 'Use one of: list, create, get, update, delete, list_measurements, add_measurement, remove_measurement'
+          suggestion: 'Use one of: list, create, get, update, delete, list_measurements, add_measurement'
         };
     }
 

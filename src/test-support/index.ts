@@ -13,6 +13,16 @@
  */
 
 export { buildFrequencyResponse, peakAt, nullAt, logFrequencyGrid } from './frequency-response.js';
+export {
+  buildRoomResponse,
+  roomImpulseSpec,
+  roomDimensionsArgument,
+  ROOM_LAYOUTS,
+  ROOM_LAYOUT_5x4x2_5,
+  ROOM_LAYOUT_4_2x3_3x2_4,
+  ROOM_LAYOUT_6x4_5x2_7,
+  ROOM_LAYOUT_3_6x3x2_4
+} from './room-model.js';
 export { buildImpulseResponse, formatJavaDouble, formatJavaFloat } from './impulse-response.js';
 export { buildBeforeAfter, buildSpeakerSet, combineSpecs } from './measurement-sets.js';
 export type { BeforeAfterPair, SpeakerSet, SpeakerSetOptions } from './measurement-sets.js';

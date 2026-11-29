@@ -55,7 +55,7 @@ The modal and GLM tools report the same issue list restricted to their range.
 
 ### Band range
 
-"Range" is max − min SPL inside a band. Older field names called it "variance" (`quick_stats.variance_20_200hz_db` keeps that key); it is not a statistical variance. Progress zones: smoothness good ≤ 3 dB, acceptable ≤ 5 dB; crossover good ≤ 4 dB, acceptable ≤ 6 dB.
+"Range" is max − min SPL inside a band. Field names before 2.0.0 called it "variance" (`quick_stats.variance_20_200hz_db` is now `range_20_200hz_db`); it is not a statistical variance. Progress zones: smoothness good ≤ 3 dB, acceptable ≤ 5 dB; crossover good ≤ 4 dB, acceptable ≤ 6 dB.
 
 ### Left/right deviation
 
@@ -69,15 +69,47 @@ A broadband level offset is separated from frequency-dependent asymmetry. The of
 
 - **Pairing.** A before-feature is the same feature as the nearest after-feature of the same kind (peak or null) within ±1/3 octave, about what a placement change shifts a feature by. When comparing whole issue lists, pairs are one-to-one, closest first.
 - **No after-feature nearby.** The after-level is read from the after-measurement at the before-frequency, against the baseline detection would draw there for a feature of the before-feature's Q (same flanks and exclusion window, see section 1). It is never assumed to be 0 dB: a peak that drops from 3.1 to 2.9 dB, just under the detection threshold, compares as 3.1 → 2.9 dB.
+- **Gone here, new nearby.** When that reading shows the feature at least 1 dB smaller at its own frequency, and a *new* after-feature of the same kind and similar depth (below) lies within ±1 octave (`moved_window_octaves`), the feature has moved there; the nearest such feature wins, one-to-one when comparing whole issue lists. A new after-feature has no before-feature of its kind within ±1/3 octave, so a null that was already there is never taken for one that moved. A 15 dB null at 80 Hz that reappears at 105 Hz (0.39 octave, outside the pairing window) is *moved* to 105 Hz, not "improved 93%".
 - **Outcomes.** With `change = before depth − after depth`:
-  - **unchanged** — at the same frequency (within ±1/12 octave), |change| < 1 dB, whatever the size of the feature (measurement repeatability);
-  - **moved** — the matched after-feature is more than 1/12 octave away and its depth is similar: |change| < max(1 dB, 25% of the before depth). The measured depth of a feature that moves shifts with its baseline flanks, so "similar" is wider than repeatability;
-  - **improved** / **worsened** — otherwise, change ≥ 1 dB / ≤ −1 dB.
-- **Next step.** Only *improved* says "Ready to address next issue". *Moved* advises re-measuring and reassessing (run `get_recommendation` on the new measurement). *Unchanged* suggests a different adjustment; *worsened*, the opposite direction.
+  - **unchanged** — at the same frequency (within ±1/12 octave), |change| < the unchanged bound, whatever the size of the feature. The bound is the larger of 1 dB and twice the measured standard deviation at the before-feature's frequency (below, "Measured repeatability"); when neither measurement carries measured repeatability covering that frequency, 1 dB is assumed. `unchangedBoundDb(frequency, repeatability)` in `src/analysis/feature-matching.ts` is the one place it is applied; each `feature_changes` entry reports it as `unchanged_bound_db` with `repeatability_std_dev_db` (null when assumed);
+  - **moved** — the matched after-feature is more than 1/12 octave away and its depth is similar: |change| < max(unchanged bound, 25% of the before depth). The measured depth of a feature that moves shifts with its baseline flanks, so "similar" is wider than repeatability;
+  - **improved** / **worsened** — otherwise, change ≥ the bound / ≤ −the bound.
+- **Resolved.** An *improved* feature is resolved when it is now under the 3 dB detection threshold or at least one severity step lower (severity bands, section 1: minor 3, moderate 6, significant 10 dB). Validation reports an improvement that is not resolved as **slightly_improved** ("small improvement"): a null from 14.4 to 13.3 dB is still significant.
+- **Next step.** Only *improved* (resolved) says "Ready to address next issue". *Slightly improved* says to keep working on this issue: take the same adjustment further or try another, then validate again. *Moved* names the new frequency and advises re-measuring and reassessing (run `get_recommendation` on the new measurement). *Unchanged* suggests a different adjustment; *worsened*, the opposite direction.
+- `check_progress` `feature_changes` and the GLM comparison use the same pairing and outcomes; `slightly_improved` is a validation outcome only (their *improved* entries carry both before and after depths).
 - `target_category` is one of `peak`, `null`, `sbir`, `room_modes` (feature categories, compared as above; `room_modes` matches a peak or a null) or `sub_integration`, `lr_symmetry` (band-range categories); any other value is a validation error.
-- Band-range categories compare the band range before and after under the same 1 dB unchanged rule; they cannot be *moved*.
+- Band-range categories compare the band range before and after under the same unchanged rule, with the largest measured standard deviation over the band's third-octave bands; they cannot be *moved*.
+- **Repeatability in the output.** `validate_adjustment` reports `unchanged_bound_db`, `repeatability` (`measured` or `assumed`) and `repeatability_std_dev_db`. With measured repeatability, an *unchanged* result carries the limitation `feature_within_repeatability` (as do *unchanged* `feature_changes` in `check_progress`). Without it, the output carries `repeatability_not_measured`, and every text that compares a change with repeatability says the 1 dB was assumed ("the assumed 1 dB measurement repeatability (not measured)").
+
+### Measured repeatability
+
+`REPEATABILITY` in `src/analysis/rules.ts`; implemented in `src/analysis/repeatability.ts`, computed by `rew_average_measurements` with `measurement_type: "repeats"` and stored on the averaged measurement (`StoredMeasurement.repeatability`).
+
+- **Level alignment.** Each sweep's mean level over `alignment_range_hz` (default 200–2,000 Hz) is aligned to the mean of all sweeps, as `align_spl` does, before the spread is taken. A broadband level change between sweeps is not counted; a change outside the alignment band is.
+- **Statistic.** At each frequency of the sweeps' common grid, the sample variance across the N level-aligned sweeps (N − 1). A band's standard deviation is the square root of the mean of those variances over its points.
+- **Bands.** IEC 61260 base-10 third-octave bands, nominal centres 20 Hz to 20 kHz, edges at the exact centre × 10^(±1/20); a band is reported when it holds at least 3 common points.
+- **Worst band, not a median.** The worst band is reported. A median over frequency would hide a band where the sweeps disagree.
+- **Outliers.** With three or more sweeps, a sweep is an outlier when, in some band, its RMS difference from the per-point median of all sweeps exceeds both 1.5 dB and three times the median of the other sweeps' differences there. It is named with that band; it is kept in the average and the statistic, and the notes suggest checking it.
+- **Two sweeps.** The result says the estimate rests on two sweeps.
+- **What it measures.** Repeats without re-seating the microphone measure noise and system repeatability, not position error. Spread across different listening positions is not computed.
+- **In validation.** The standard deviation at a feature's frequency is that of the third-octave band holding it; with both measurements carrying repeatability, the larger. A frequency outside every band falls back to the assumed 1 dB. The unchanged bound is `max(1 dB, 2 × standard deviation)` (`FEATURE_MATCHING.repeatability_factor`).
 
 In the GLM pre/post comparison an *improved* peak reduced by at least 50% of its pre-GLM height is listed as a correction; a smaller reduction is a partial improvement; *unchanged*, *worsened* and *moved* peaks are never corrections. The GLM effectiveness score is the mean measured reduction (0–100% of pre-GLM height) over the pre-GLM peaks that did not move; with none, it is `not_measurable` with a reason.
+
+### Signal-to-noise
+
+Implemented in `src/analysis/signal-to-noise.ts`; reported as `signal_to_noise` by `rew_ingest_measurement`, `rew_api_get_measurement`, `rew_analyze_room`, `rew_analyze_room_modes` and `rew_optimize_room` (`get_recommendation`).
+
+- **What "noise" is here.** The stationary floor the impulse response decays into, found in each octave band by the same Lundeby search decay analysis uses (`searchNoiseFloor`, section 4). It is the noise in this measurement's impulse response. It is *not* the room's ambient noise measured on its own (an RTA or SPL reading with nothing playing), and it is not REW's `signalToNoisedB`.
+- **Bands.** Octave bands with nominal centres 31.5 Hz to 16 kHz, edges at the centre × 2^(±½), up to 90 % of Nyquist. Each band is the impulse response through the decay band filter (6th-order Butterworth, run over the time-reversed response).
+- **Signal.** The band's energy above the noise: the squared filtered response from its peak to where the decay meets the noise, less the noise energy, plus the extrapolated decay beyond that point.
+- **Noise.** The noise energy per sample times the impulse response's full length: the noise a frequency response computed from the whole response holds.
+- **Figure.** `snr_db = 10·log10(signal / noise)` per band. It is how far the band's frequency response stands above the noise in it. A longer impulse response holds more noise and reads lower; a frequency response REW computed from a shorter window holds less, so the figure errs low. On synthetic responses with noise 40 dB below the peak it is within 3 dB of the true band ratio from 63 Hz to 4 kHz (`src/ticket-cf-13-signal-to-noise-limits-claims.test.ts`).
+- **Not measurable.** A band is `not_measurable`, with the reason, when the filter cannot settle in the response, no noise floor is found, or the decay is still falling at the end (the noise is below what the response shows). In a narrow low band a noise-dominated tail can fluctuate enough to read as still decaying; the band then has no figure. No figure is ever substituted.
+- **Not measured.** Without an impulse response, or with no measurable band, `signal_to_noise` is `{ "status": "not_measured", "reason" }`: no number anywhere, never 0 dB.
+- **Nulls near the noise.** A stored measurement's frequency response is taken to be the same measurement as its impulse response (as `rew_api_get_measurement` with `include_ir: true` returns them), so a band's energy-mean level in the frequency response stands for the band's energy. The noise level in the frequency response's dB scale is that level less the band's `snr_db`. A null whose bottom is less than 10 dB above it (`SNR_NULL_MARGIN_DB`, a default to revisit) is noise-limited: it carries `depth_is_lower_bound: true` and `noise_level_db`, its text reads "at least N dB", and the call lists `low_snr`. Noise fills a null in, so the true null may be deeper.
+- **In cause grading.** A noise-limited depth is a lower bound, never a measurement. If even the lower bound is deeper than a surface can cut (its deepest null plus 3 dB), the surface is still ruled out (`explains_depth: false`); otherwise `explains_depth` is `null` (unknown), so the depth never supports a `likely` grade.
+- **REW's figure.** When REW's measurement summary carries `signalToNoisedB`, `rew_api_get_measurement` records it as `rew_signal_to_noise.broadband_db` and on the stored measurement. What REW measures with it was not verified, so nothing is graded from it; it is not the per-band figure.
 
 ### Speed of sound
 
@@ -117,13 +149,20 @@ Each peak and null carries `causes`: the transition frequency used, the feature'
 
 | Grade | When |
 |-------|------|
-| `likely` | A measured correlation supports it: a room-mode match unlikely to be chance at high confidence (section 3); or the given speaker and listener positions predict it: a boundary null whose range covers the null's frequency |
+| `likely` | A measured correlation supports it: a room-mode match unlikely to be chance at high confidence (section 3); or a boundary null the given positions predict from a surface that can cut that deep, when the match is unlikely to be chance or the impulse response shows that surface's reflection ("Boundary nulls from positions" below). A position match alone is never enough |
 | `possible` | It fits, but the evidence that would confirm it was not given |
 
 - **Transition frequency.** The room's Schroeder frequency, 2000·√(RT60 / V) with RT60 = 0.3 s, when dimensions are given; otherwise 300 Hz (`DEFAULT_TRANSITION_FREQUENCY_HZ`).
-- **Below it**: a room mode (with dimensions, listed only when an axial or low-order tangential mode is within ±3%, graded from the match; without, `possible`), plus speaker-boundary interference (`sbir`) for a null or boundary reinforcement (`boundary_gain`) for a peak. Boundary reinforcement is at most `possible`. SBIR is `likely` when the measured speaker's position predicts a boundary null (the first cancellation off a surface) whose range covers the null; its `predicted_boundary_nulls` then lists each such surface (surface, speaker, predicted frequency and range, path difference) and the evidence names them. With positions but no such surface, SBIR stays `possible`, `predicted_boundary_nulls` is empty, and the evidence says a nearer surface (desk, stand, console), a wall's higher-order cancellation (odd multiples of the first, which are not matched, so as not to widen the chance of a match) or another cause may produce it; the advice then points at nearby objects. The GLM section of `rew_analyze_room` grades the nulls left after GLM with the same dimensions and positions. Without positions SBIR is at most `possible`. SBIR is not offered when the quarter wavelength is longer than 2 m, unless the positions predict it. Its quarter-wave distance (`quarter_wave_distance`, "a boundary about X from the speaker would produce a null here") is information, never an instruction.
-- **On a computed mode**: when dimensions are given and the feature falls on a mode, the mode is listed alongside SBIR, `speaker_move_may_not_move_it` is true, and the advice says repositioning the speaker may not move it (moving the listening position may). When the positions make SBIR `likely` and the mode is only `possible`, SBIR comes first instead: `speaker_move_may_not_move_it` is false and the advice is to change the predicted boundary's distance.
-- **Above it**: no boundary, placement or modal cause. The candidates are the speaker's own response and a reflection (comb filtering), both `possible`; the advice is a diagnostic step (near-field measurement for a peak, moving the microphone for a null) and an EQ cut within limits for a peak.
+- **Below it**: a room mode (with dimensions, listed only when an axial or low-order tangential mode is within ±3%, graded from the match; without, `possible`), plus speaker-boundary interference (`sbir`) for a null or boundary reinforcement (`boundary_gain`) for a peak. Boundary reinforcement is at most `possible`. With positions, SBIR is graded as in "Boundary nulls from positions" below. With positions but no surface whose range covers the null, SBIR stays `possible`, `predicted_boundary_nulls` is empty, and the evidence says a nearer surface (desk, stand, console), a wall's higher-order cancellation (odd multiples of the first, which are not matched, so as not to widen the chance of a match) or another cause may produce it; the advice then points at nearby objects. The GLM section of `rew_analyze_room` grades the nulls left after GLM with the same dimensions and positions. Without positions SBIR is at most `possible`. SBIR is not offered when the quarter wavelength is longer than 2 m, unless the positions predict it. Its quarter-wave distance (`quarter_wave_distance`, "a boundary about X from the speaker would produce a null here") is information, never an instruction.
+- **Boundary nulls from positions** (`BOUNDARY_NULL_GRADING` in `src/analysis/rules.ts`). A surface matches when its predicted first-null range covers the null's frequency. Frequency alone cannot grade `likely`: one surface's ±0.2 m range spans about a third of an octave, and the six surfaces together cover a third to all of the band. So:
+  - **Chance.** `chance_match_probability` is the share of the ±½-octave band around the null (the band the mode test uses) covered by the union of the six surfaces' predicted ranges, and the evidence states it. It is reported whether or not a surface matches.
+  - **Depth.** A reflection off a rigid surface arrives at direct / reflected path of the direct amplitude, so it cuts at most `deepest_null_db` = -20·log10(1 − direct / reflected path). A surface explains the null (`explains_depth`) when the null is no deeper than that plus 3 dB (`depth_margin_db`); otherwise the evidence gives both figures. Depth is measured on the null's flanks (section 1), which for a strong reflection sit up to 20·log10(1 + direct / reflected path) above the direct sound, so a true null from a strong reflection can read more than 3 dB deeper than this figure and be graded `possible`.
+  - **Impulse response.** When the measurement has an impulse response, its reflections are detected (50 ms window, -15 dB) and matched to the surfaces' predicted delays within `GEOMETRY_DELAY_TOLERANCE_MS`, as `rew_analyze_impulse` matches them (section 5); a reflection that matches several surfaces confirms each. `confirmed_by_impulse_response` is true, false, or null without an impulse response.
+  - **Grade.** `likely` when some matching surface explains the depth and either the chance is at most 4% (`max_chance_for_likely`, the mode test's `high` bound) or the impulse response confirms that surface. Otherwise `possible`: the surface is still named, with its predicted range, the chance and, when it applies, the depth it can and cannot explain. Across the four layouts of `.scratch/comparison-findings/spec.md` a position match alone grades no null `likely`; nulls at random frequencies below the transition were `likely` 47-59% of the time when every match was.
+  - **Up to 500 Hz.** With positions, a null above the transition frequency and up to 500 Hz (`max_frequency_hz`) also lists SBIR, beside the reflection and speaker-response candidates, and its advice adds trying the predicted boundary's distance. Without positions nothing changes.
+  - `predicted_boundary_nulls` lists each matching surface: surface, speaker, predicted frequency and range, path difference, `deepest_null_db`, `explains_depth`, `confirmed_by_impulse_response`.
+- **On a computed mode**: when dimensions are given and the feature falls on a mode, the mode is listed alongside SBIR. Only a reported match (`mode.correlation` `matched`, section 3) sets `speaker_move_may_not_move_it` and makes the advice say repositioning the speaker may not move it (moving the listening position may); a `not_informative` match is listed as a possible cause and nothing more. When the positions make SBIR `likely` and the mode is only `possible`, SBIR comes first instead: `speaker_move_may_not_move_it` is false and the advice is to change the predicted boundary's distance. With positions, a null whose mode has the listener near its node says so and the advice is to move the listening position; one whose mode has only the speaker near its node leaves `speaker_move_may_not_move_it` false and the advice is to move the speaker (section 3, "Mode shapes at the given positions").
+- **Above it**: no modal cause, and without positions no boundary or placement cause. The candidates are the speaker's own response and a reflection (comb filtering), both `possible` (with positions, SBIR too, up to 500 Hz); the advice is a diagnostic step (near-field measurement for a peak, moving the microphone for a null) and an EQ cut within limits for a peak.
 - **Wording follows the grade**: "likely", "one candidate cause", "possible causes are …". The advice names GLM only when the caller declared GLM in use (`glm_in_use` or a pre-GLM measurement).
 
 ---
@@ -155,6 +194,14 @@ The parameters below are `DETECTION_BASELINE` in `src/analysis/rules.ts`.
    depth. Its slope is limited to 3 dB/octave: past that (a speaker's roll-off
    knee) the line pivots on the flank whose level is nearer the candidate's,
    so a peak just above a roll-off is not measured from the bottom of the slope.
+   A flank leaves out every *other* peak and null's own region (its exclusion
+   window, from a first detection over the whole data at the default ±3 dB
+   thresholds), unless that leaves the flank empty; a region that contains the
+   candidate is not left out (it is the candidate itself, or the feature it
+   sits on). So a neighbour does not move the baseline: a +9 dB, Q 8 peak at
+   63 Hz reads 8.9 dB with a 15 dB null at 110 Hz beside it (10.9 dB before
+   neighbours were left out), 8.7 dB alone. A flank denser than 256 points (a
+   linear-spaced export) takes its median over an even stride of 256 of them.
 3. **Exclusion window.** The first pass excludes ±1/4 octave. Each further
    pass (3 in all) sets the exclusion to 4 × the feature's half-depth
    half-width (the wider side), between 1/4 and 2 octaves, and never so wide
@@ -169,9 +216,17 @@ The parameters below are `DETECTION_BASELINE` in `src/analysis/rules.ts`.
    that lies inside an already reported feature's half-depth band (or contains
    it) is the same feature and is dropped. Ripple on top of a peak gives one
    report, not several.
-6. **Frequency.** The geometric mean of the two half-depth points (ripple on
-   the feature's top barely moves it); when Q is undetermined, the frequency of
-   the extreme point.
+6. **Frequency.** The reported frequency is the feature's **extremum**: the
+   midpoint (in log frequency) of its top, the run of points either side of
+   the extreme point that lie within 15% of the feature's depth of the extreme
+   level (`top_depth_fraction`), each end interpolated between points. On a
+   symmetric feature that is its centre; on an asymmetric one (a room mode) it
+   is where the curve is highest, not the midpoint of the half-depth points,
+   which lands several percent to one side. Ripple on the top is averaged, not
+   picked. The top ends early at a dip, where the curve climbs back by half of
+   that 15% margin, so two close peaks are never reported at the dip between
+   them; they are reported as one feature at the higher top unless one lies
+   outside the other's half-depth band (step 5).
 
 ```python
 def detect(f, spl, kind, threshold_db=3.0):
@@ -192,15 +247,18 @@ def detect(f, spl, kind, threshold_db=3.0):
                 break
             exclusion = clamp_to_data(clamp(4 * half_width, 0.25, 2.0))
         if sign * deviation >= threshold_db and prominence(c) >= threshold_db / 2:
-            found.append(feature(c, deviation, f_lo, f_hi))
+            found.append(feature(top_centre(c, 0.15 * abs(deviation)), deviation, f_lo, f_hi))
     return one_per_feature(found)                   # deepest first
+# Flanks leave out the regions of the peaks and nulls a first pass of
+# detect() (without that step, at ±3 dB) finds elsewhere in the data.
 ```
 
 ### Q Factor Estimation
 
 Q is measured at the **half-depth points**, where the response returns halfway
 from the extreme to the baseline (the parametric-EQ definition, for peaks and
-nulls alike):
+nulls alike). Its centre is the half-depth points' geometric mean, not the
+reported frequency (step 6), so a symmetric feature's Q is unchanged:
 
 ```
 Q = f_centre / (f_upper − f_lower),   f_centre = sqrt(f_lower · f_upper)
@@ -232,11 +290,18 @@ may be missing or read shallower than they are.
 | 10 dB peak, Q 2, at 50 Hz | 9.4 dB |
 | 10 dB peak, Q 1, at 50 / 500 Hz | 8.4 / 9.5 dB |
 | 12 dB peak, Q 3, with ±1.5 dB ripple | one peak, within 3.5% of its frequency, Q 2.8–5.4 |
+| +9 dB peak, Q 8, at 63 Hz with a 15 dB, Q 8 null at 110 Hz | 8.9 dB at 63.0 Hz; the null 15.4 dB |
+| Modal sum of a 5 × 4 × 2.5 m room (96 points per octave) | every peak within 0.5% of a local maximum of the curve |
+| Peaks at 132.6 and 137.5 Hz, Q 25–40, with a dip between | each reported peak within 1% of a maximum, never at the dip |
+| Symmetric peaks and nulls above | frequency within 0.5% of the centre |
+| 32,768 linear-spaced points, 0.73 Hz to 24 kHz | `rew_analyze_room` in about 0.5 s (15 s before the flank median was bounded) |
 | Flat, ±1–2 dB/oct tilt, LR4/Butterworth high- and low-pass | no peaks or nulls |
 
 `src/ticket-05-true-depth-peaks-nulls.test.ts` asserts them at the tool seam
 (15 dB null within 1 dB, 10 dB Q 2 peak within 1 dB, ripple case within 4% and
-Q between 1.5 and 6, no features on the smooth responses).
+Q between 1.5 and 6, no features on the smooth responses);
+`src/ticket-cf-06-feature-frequency-and-baseline.test.ts` asserts the
+neighbour, modal-sum, close-peak and timing rows (under 2 s).
 
 ### Peak Classification
 
@@ -248,7 +313,7 @@ Peaks are not classified by Q. Their candidate causes come from their frequency 
 
 Nulls are found and measured exactly as peaks (section 1), mirrored.
 
-Their candidate causes are graded as for peaks (section 0, "Cause attribution"): below the transition frequency a room mode and speaker-boundary interference (`likely` when the given positions predict a boundary null there, otherwise at most `possible`), above it a reflection or the speaker's own response. EQ cannot fill a null; the advice is a position change or a diagnostic re-measurement.
+Their candidate causes are graded as for peaks (section 0, "Cause attribution"): below the transition frequency a room mode and speaker-boundary interference (`likely` only on the evidence in "Boundary nulls from positions", otherwise at most `possible`), above it a reflection or the speaker's own response (and, with positions, speaker-boundary interference up to 500 Hz). EQ cannot fill a null; the advice is a position change or a diagnostic re-measurement.
 
 ---
 
@@ -328,12 +393,61 @@ A feature frequency is compared with the nearest candidate mode:
   within tolerance is listed whether the match is `matched` or
   `not_informative`; only a high-confidence match grades it `likely`
   (section 0, "Cause attribution").
+- **With positions** only some candidate modes are compared ("Mode shapes at
+  the given positions" below); the tolerance, the chance rule and the
+  confidence bands are the same, over the modes compared.
 
 Measured on synthetic rooms (a 1:1.4:1.9 room, 5 × 4 × 2.5 m, 7.3 × 5.2 ×
 2.9 m and a 3 m cube), an arbitrary frequency in 25–290 Hz is reported as a
 match about 3% of the time (the earlier ±5% all-mode-type rule matched 95–100%
 of frequencies in 80–300 Hz). `src/ticket-09-room-mode-matches.test.ts` asserts
 the rate stays at or below 10%.
+
+### Mode shapes at the given positions
+
+`src/analysis/mode-shape.ts` (`MODE_COUPLING_THRESHOLD` in
+`src/analysis/rules.ts`). When `room_dimensions.positions` places the measured
+speaker and the listener, each candidate mode's pressure shape is computed at
+both:
+
+```
+ψ = cos(n_w·π·x/W) · cos(n_l·π·y/L) · cos(n_h·π·z/H)
+x = from_left, y = from_front, z = from_floor
+```
+
+ψ runs from -1 to 1 and is 0 on a node. **It assumes a rigid rectangular
+room**: real walls absorb and flex, and a real room is rarely an exact box, so
+a node is a prediction to confirm by moving and re-measuring, not a
+measurement. Every output that tells the user a position sits near a node says
+so.
+
+- **Coupling threshold:** a position couples to a mode when |ψ| ≥ 0.3 there
+  (about -10 dB from the antinode); below it the position sits near the node.
+- **Peaks** are compared only with modes both the speaker and the listener
+  couple to: a mode is barely excited, or barely heard, at its node, so it does
+  not make a peak there.
+- **Nulls** are compared only with modes the speaker or the listener sits near
+  the node of: a mode both positions couple to makes a peak, not a null.
+- Modes within ±3% of the feature that the positions rule out are listed in
+  `mode_correlation_assessment.positions_rule.ruled_out_modes` with their
+  shapes, and the explanation names the position that sits near the node.
+- The matched (or nearest) mode carries its shape (`mode_correlation.mode_shape`,
+  `mode_correlation_assessment.nearest_mode_shape`, `causes…mode.mode_shape`):
+  `at_speaker`, `at_listener` and `node_at`. When two candidate modes have the
+  same frequency, the one the positions couple to more strongly (|ψ_s·ψ_l|) is
+  named.
+- Without positions every candidate mode is compared and the output has none
+  of these fields.
+
+Fewer modes compared means a smaller chance of a match, so a true match is
+reported again. Measured on the four layouts of
+`.scratch/comparison-findings/spec.md` (5,000 log-uniform frequencies from
+40 Hz to the transition each), a random frequency is reported as a match 5–7%
+of the time for peaks and 1.5–3.7% for nulls, within the 10% bound
+(`src/ticket-cf-08-positions-weight-mode-matches.test.ts`). In the 5 × 4 ×
+2.5 m modal-sum fixture with its positions, the peaks on the length #2
+(68.6 Hz) and height #2 (137.2 Hz) axial modes are reported as matches; without
+positions none of its peaks is.
 
 ```python
 def assess_mode_match(f_hz, candidates):
@@ -380,44 +494,48 @@ spread, the property room-ratio guidance (Bolt, Louden, Sepmeyer) aims for:
 
 **Decay time** measures how long sound takes to decay at specific frequencies, indicating resonance severity.
 
-### T60 Estimation from Waterfall
+### Band Decay from the Impulse Response
 
-```python
-def estimate_decay_time(waterfall: WaterfallData, 
-                        frequency_hz: float,
-                        decay_range_db: float = 60.0) -> float:
-    """
-    Estimate T60 (time for 60dB decay) at a specific frequency.
-    
-    Uses linear regression on decay curve.
-    """
-    # Extract decay curve at target frequency
-    freq_index = find_nearest_index(waterfall.frequencies_hz, frequency_hz)
-    
-    time_ms = waterfall.time_slices_ms
-    levels = [slice[freq_index] for slice in waterfall.levels_db]
-    
-    # Find initial level (t=0)
-    initial_level = levels[0]
-    
-    # Fit linear regression to decay
-    # Only use points above noise floor
-    noise_floor = initial_level - decay_range_db
-    valid_points = [(t, l) for t, l in zip(time_ms, levels) if l > noise_floor]
-    
-    if len(valid_points) < 3:
-        return None  # Insufficient data
-    
-    slope, intercept = linear_regression(valid_points)
-    
-    # Calculate time for 60dB decay
-    # slope is in dB/ms
-    if slope >= 0:
-        return None  # Not decaying
-    
-    t60_ms = -60.0 / slope
-    return t60_ms / 1000.0  # Return in seconds
-```
+`rew_analyze_decay` reads every decay time from the impulse response, in a
+one-octave band at each analysed frequency (`src/analysis/decay.ts`,
+`estimateDecayAtFrequency`; details in `docs/tools/analyze-decay.md`):
+
+1. **Band filter.** A 6th-order Butterworth band-pass, 3 dB down at the octave
+   edges, run three times over the time-reversed response. Its ringing falls
+   before the direct sound, and a mode one octave below the band's lower edge
+   is about 79 dB down, so it does not set the band's decay.
+2. **Noise floor.** Lundeby's iterative search finds where the band's decay
+   meets a stationary noise floor. The Schroeder integral stops there, the
+   noise is subtracted and the rest of the decay is extrapolated.
+3. **Decay time.** T30 with at least 35 dB of usable decay, else T20 with at
+   least 25 dB.
+4. **Confidence.** The lower of the usable-decay grade (high ≥ 45 dB, medium
+   ≥ 35 dB, low ≥ 25 dB) and the band's statistical grade: one IR's reading
+   scatters by σ/T = 0.55·√(1.052/(B·T)) for T30 (ISO 3382-2 Annex A); high
+   ≤ 7.5 %, medium ≤ 10 %, otherwise low.
+
+**When a band is not measurable.** No decay time is reported, and nothing is
+substituted, when:
+
+- no noise floor can be located and the decay is not still falling at the end
+  of the IR (the decay holds less than 10 dB above the level at the end, or its
+  fit meets the noise before it starts). The response is never integrated to
+  its end in this case, and no usable decay is reported;
+- the band holds less than 25 dB of decay above its noise floor;
+- the measured decay is under twice the decay the band's own filter shows on a
+  single-sample pulse (about 0.08 s at 31.5 Hz, 0.02 s at 125 Hz, 0.003 s at
+  1 kHz), so the band would read the filter;
+- the frequency is below 20 Hz or above 90 % of Nyquist, the IR is silent, or
+  no fit lies between 0.01 and 10 s.
+
+A decay is "still falling at the end" when the late-decay fit meets the level
+of the IR's last part inside that part (a floor is met before it) and that
+part keeps falling at the fitted rate, or the fit meets it only after the IR
+ends. A noise-free or truncated IR is then integrated to its end.
+
+`usable_decay_db` is the measured drop of the decay from its start to the
+truncation point, without a direct sound standing above the decay, never a
+placeholder.
 
 ### Decay Classification
 

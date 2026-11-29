@@ -11,13 +11,15 @@
  * results (`gaps`). Nothing is added that the call does not show.
  */
 
-import type { GLMEffectiveness, ImpulseResponseData, QFactor, StoredMeasurement } from '../types/index.js';
+import type { DetectedNull, GLMEffectiveness, ImpulseResponseData, QFactor, StoredMeasurement } from '../types/index.js';
+import type { SignalToNoise } from '../types/signal-to-noise.js';
 import type { NotMeasurable } from '../types/availability.js';
 import type { CauseAssessment } from '../types/causes.js';
 import type { ConfidenceLimitation, GuardrailFields, LimitationCode } from '../types/guardrails.js';
 import type { SubIntegrationAnalysis } from '../analysis/sub-integration.js';
 import { lowResolutionWarning, pointsPerOctave } from '../analysis/peaks-nulls.js';
 import { DEFAULT_TRANSITION_FREQUENCY_HZ, MIN_POINTS_PER_OCTAVE_FOR_PEAKS } from '../analysis/rules.js';
+import { bandAt, SNR_NULL_MARGIN_DB } from '../analysis/signal-to-noise.js';
 
 /** Sample rate below which reflection timing is uncertain (docs/guardrails.md, "Minimum Data Requirements"). */
 export const MIN_IMPULSE_SAMPLE_RATE_HZ = 44100;
@@ -67,6 +69,13 @@ export interface AdviceEvidence {
   features?: Array<{ kind: 'peak' | 'null'; frequency_hz: number; q_factor: QFactor }>;
   /** Sub integration analysis, when a sub measurement was analysed. */
   subIntegration?: SubIntegrationAnalysis;
+  /**
+   * The reported nulls of one measurement and its per-band signal-to-noise,
+   * when null depths were checked against the noise (`detectIssues` with
+   * `signalToNoiseOf`): noise-limited nulls give `low_snr`, nulls whose band
+   * has no figure give `snr_not_measured`.
+   */
+  nullNoise?: { measurementId: string; signalToNoise: SignalToNoise; nulls: DetectedNull[] };
   /** Gaps the tool found in its own results (not measured, not measurable, fallbacks). */
   gaps?: ConfidenceLimitation[];
 }
@@ -92,6 +101,33 @@ export function lrNotAnalysedLimitation(leftId: string | undefined, rightId: str
 /** Sub integration skipped: no sub measurement was given. */
 export function subNotAnalysedLimitation(): ConfidenceLimitation {
   return limitation('not_analysed', 'Sub integration was not analysed: no sub_measurement_id was given.');
+}
+
+/**
+ * The before/after comparison assumed the 1 dB unchanged bound because the
+ * measurements carry no measured repeatability (at `where`, when given).
+ */
+export function repeatabilityNotMeasuredLimitation(where?: string): ConfidenceLimitation {
+  return limitation(
+    'repeatability_not_measured',
+    `Measurement repeatability was not measured${where ? ` at ${where}` : ''}: a change under 1 dB is assumed to be unchanged, ` +
+      'and "more than measurement repeatability" means more than that assumed 1 dB. Average three to five repeated sweeps of the ' +
+      'position with rew_average_measurements (measurement_type "repeats") and compare the averages to use the measured figure.'
+  );
+}
+
+/** Changes counted as unchanged because they are under twice the measured repeatability at their frequency. */
+export function withinRepeatabilityLimitation(
+  features: Array<{ label: string; change_db: number; bound_db: number }>
+): ConfidenceLimitation {
+  const list = features
+    .map(f => `${f.label} changed ${Math.abs(f.change_db).toFixed(1)} dB, under ${f.bound_db.toFixed(1)} dB`)
+    .join('; ');
+  return limitation(
+    'feature_within_repeatability',
+    `Within measured repeatability, so counted as unchanged (${list}): the bound is the larger of 1 dB and twice the standard ` +
+      'deviation of the repeated sweeps at that frequency. A real change this small cannot be told from sweep-to-sweep variation.'
+  );
 }
 
 /** GLM interpreted from the post-GLM measurement alone (post-only heuristics). */
@@ -125,6 +161,7 @@ export function guardrailFields(evidence: AdviceEvidence): GuardrailFields {
     ...causeLimitations(evidence.causes, evidence.roomDimensionsGiven, evidence.roomPositions),
     ...qLimitations(evidence.features),
     ...subIntegrationLimitations(evidence.subIntegration),
+    ...signalToNoiseLimitations(evidence.nullNoise),
     ...(evidence.gaps ?? [])
   ];
 
@@ -299,4 +336,41 @@ function subIntegrationLimitations(analysis: SubIntegrationAnalysis | undefined)
     )];
   }
   return [];
+}
+
+function signalToNoiseLimitations(evidence: AdviceEvidence['nullNoise']): ConfidenceLimitation[] {
+  if (!evidence) return [];
+  const { measurementId, signalToNoise, nulls } = evidence;
+  const out: ConfidenceLimitation[] = [];
+  const limited = nulls.filter(n => n.depth_is_lower_bound);
+  if (limited.length > 0) {
+    const list = limited
+      .map(n => `${n.frequency_hz.toFixed(0)} Hz: at least ${n.depth_db.toFixed(1)} dB deep, bottom ` +
+        `${(n.level_db - (n.noise_level_db ?? n.level_db)).toFixed(1)} dB above the noise`)
+      .join('; ');
+    out.push(limitation(
+      'low_snr',
+      `${measurementId}: ${limited.length} null(s) reach within ${SNR_NULL_MARGIN_DB} dB of the noise in their octave band ` +
+        `(${list}). Noise fills a null in, so each is at least as deep as reported and may be deeper; its depth does not ` +
+        "raise any cause's grade. The noise is the impulse response's tail, not the room's ambient noise: a louder or " +
+        'longer sweep, or averaging repeats, lowers it.'
+    ));
+  }
+  if (signalToNoise.status === 'not_measured') {
+    out.push(limitation(
+      'snr_not_measured',
+      `${measurementId}: signal-to-noise was not measured (${signalToNoise.reason}), so null depths are not checked ` +
+        'against the noise: a null that reaches the noise reads shallower than it is.'
+    ));
+  } else {
+    const unchecked = nulls.filter(n => bandAt(signalToNoise, n.frequency_hz)?.status !== 'measured');
+    if (unchecked.length > 0) {
+      out.push(limitation(
+        'snr_not_measured',
+        `${measurementId}: signal-to-noise was not measured in the octave band of ${unchecked.length} null(s) ` +
+          `(${unchecked.map(n => `${n.frequency_hz.toFixed(0)} Hz`).join(', ')}), so their depth is not checked against the noise.`
+      ));
+    }
+  }
+  return out;
 }

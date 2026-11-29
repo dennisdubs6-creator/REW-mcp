@@ -4,8 +4,10 @@ Parses and stores REW measurement data for subsequent analysis.
 
 ## MCP Tool Definition
 
-> **Reference**: MCP Tools Specification (Protocol Version 2025-06-18)
-> https://modelcontextprotocol.io/specification/2025-06-18/server/tools
+> **Reference**: MCP Tools Specification (Protocol Version 2025-11-25)
+> https://modelcontextprotocol.io/specification/2025-11-25/server/tools
+>
+> The `outputSchema` below is a hand-written guide to the fields. The schema the server declares in `tools/list` is generated from `IngestResult` (`src/types/index.ts`); where the two differ, the declared one is right.
 
 ```json
 {
@@ -116,9 +118,9 @@ Parses and stores REW measurement data for subsequent analysis.
           "bass_avg_db": { "type": "number" },
           "midrange_avg_db": { "type": "number" },
           "treble_avg_db": { "type": "number" },
-          "variance_20_200hz_db": { "type": "number" },
-          "variance_200_2000hz_db": { "type": "number" },
-          "variance_2000_20000hz_db": { "type": "number" }
+          "range_20_200hz_db": { "type": "number" },
+          "range_200_2000hz_db": { "type": "number" },
+          "range_2000_20000hz_db": { "type": "number" }
         }
       },
       "data_quality": {
@@ -183,7 +185,8 @@ User-provided context for the measurement:
 
 ## Output Specification
 
-On success the tool returns the result object below. On failure it returns
+On success the tool returns the result object below, as JSON text and as
+`structuredContent`. On failure it returns
 `{ "status": "error", "error_type", "message", "suggestion" }` with
 `isError: true`.
 
@@ -205,9 +208,9 @@ On success the tool returns the result object below. On failure it returns
     "bass_avg_db": 78.2,
     "midrange_avg_db": 75.1,
     "treble_avg_db": 72.8,
-    "variance_20_200hz_db": 8.4,
-    "variance_200_2000hz_db": 3.2,
-    "variance_2000_20000hz_db": 2.1
+    "range_20_200hz_db": 8.4,
+    "range_200_2000hz_db": 3.2,
+    "range_2000_20000hz_db": 2.1
   },
   "data_quality": {
     "confidence": "high",
@@ -218,9 +221,27 @@ On success the tool returns the result object below. On failure it returns
     "measurement_name": "Left Speaker Pre-GLM",
     "export_date": "2024-01-20T14:30:00Z",
     "source_description": "Microphone (Umik-1), Right channel"
+  },
+  "signal_to_noise": {
+    "status": "not_measured",
+    "reason": "The measurement has no impulse response, so there is no tail to read the noise from. ..."
   }
 }
 ```
+
+`signal_to_noise` is the per-octave-band signal-to-noise from an impulse
+response's tail (`docs/analysis-rules.md` "Signal-to-noise"). For an
+impulse-response export it is `{ "status": "measured", "method", "bands": [{ "center_hz", "status": "measured", "snr_db" } | { "center_hz", "status": "not_measurable", "reason" }] }`.
+Without an impulse response it is `not_measured` and carries no number. The
+noise is the response's own tail, not the room's ambient noise.
+
+`rew_api_get_measurement` runs the same data-quality checks on a measurement
+fetched from REW (point count, range, monotonic frequencies, phase, short
+impulse response, resolution), so its `data_quality` matches ingest of the
+same data instead of a fixed `high`. It also returns `signal_to_noise`
+(`not_measured` unless `include_ir: true`) and, when REW's measurement summary
+carries `signalToNoisedB`, `rew_signal_to_noise: { broadband_db, note }`:
+REW's own broadband figure, recorded only and not graded from.
 
 ### Error Response
 
@@ -269,8 +290,8 @@ Impulse-response exports can carry `assumed_sample_rate`,
 
 `bass_avg_db`, `midrange_avg_db` and `treble_avg_db` are the average SPL over
 20-200 Hz, 200-2000 Hz and 2-20 kHz. Despite their names, the
-`variance_20_200hz_db`, `variance_200_2000hz_db` and
-`variance_2000_20000hz_db` keys hold the band range (max − min SPL) of the
+`range_20_200hz_db`, `range_200_2000hz_db` and
+`range_2000_20000hz_db` keys hold the band range (max − min SPL) of the
 same bands. An impulse-response-only export has all quick stats at 0.
 
 ### Step 5: Store Measurement

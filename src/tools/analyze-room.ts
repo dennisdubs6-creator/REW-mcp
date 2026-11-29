@@ -33,7 +33,10 @@ import {
   type GLMComparisonResult
 } from '../interpretation/glm-comparison.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
+import { signalToNoiseOf } from '../analysis/signal-to-noise.js';
+import type { SignalToNoise } from '../types/signal-to-noise.js';
 import type { CauseAssessment } from '../types/causes.js';
+import { causePlacement } from '../analysis/causes.js';
 import type { DetectedIssue } from '../types/issues.js';
 import { worstSeverity } from '../analysis/rules.js';
 import { analyzeSubIntegration } from '../analysis/sub-integration.js';
@@ -51,6 +54,8 @@ import {
   subNotAnalysedLimitation
 } from '../interpretation/guardrails.js';
 import type { SubIntegrationAnalysis } from '../analysis/sub-integration.js';
+import { CHART_INPUT_DESCRIPTION, featureMarker, measurementCurve, measurementLabel, publishChart } from '../charts/measurement-chart.js';
+import type { ChartReference } from '../charts/chart-store.js';
 
 // Input schema
 export const AnalyzeRoomInputSchema = z.object({
@@ -60,7 +65,8 @@ export const AnalyzeRoomInputSchema = z.object({
   left_measurement_id: z.string().optional().describe('Left channel measurement for L/R symmetry'),
   right_measurement_id: z.string().optional().describe('Right channel measurement for L/R symmetry'),
   sub_measurement_id: z.string().optional().describe('Subwoofer measurement for integration analysis'),
-  room_dimensions: RoomDimensionsInputSchema.optional()
+  room_dimensions: RoomDimensionsInputSchema.optional(),
+  chart: z.boolean().optional().describe(`${CHART_INPUT_DESCRIPTION} Draws the measured response with each detected peak and null marked.`)
 }).strict();
 
 export type AnalyzeRoomInput = z.infer<typeof AnalyzeRoomInputSchema>;
@@ -70,8 +76,12 @@ export interface AnalyzeRoomResult extends GuardrailFields {
   overall_severity: 'significant' | 'moderate' | 'minor' | 'negligible';
   /** The shared issue list (same as every other analysis tool reports). */
   detected_issues: IssueList;
+  /** The primary measurement's per-band signal-to-noise; null depths are checked against it. */
+  signal_to_noise: SignalToNoise;
   /** The speaker and listener positions the causes were graded with, as given. */
   room_positions_used?: RoomPositionsUsed;
+  /** With `chart: true`: the SVG chart of the measured response, read with resources/read. */
+  chart?: ChartReference;
   top_recommendations: Array<{
     priority: number;
     /** What was found ("Null at 84 Hz (14.4 dB, Q 8.0)"). */
@@ -148,17 +158,24 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     let subAnalysisForLimits: SubIntegrationAnalysis | undefined;
 
     // 1. Peaks and Nulls Analysis (always run on primary measurement)
-    const detected = detectIssues(primaryMeasurement.frequency_response);
+    const signalToNoise = signalToNoiseOf(primaryMeasurement);
+    const detected = detectIssues(primaryMeasurement.frequency_response, undefined, undefined, signalToNoise);
     const { peaks, nulls } = detected;
     // Converted to metres once, here; every analysis below takes metres
     const dimensionsM = roomDimensionsInMetres(validated.room_dimensions);
     const placement = resolvePlacement(validated.room_dimensions, primaryMeasurement.metadata.speaker_id);
     if (placement.status === 'not_used') gaps.push(placement.limitation);
+    // With the measurement's impulse response, the surfaces it shows reflections from
+    const placed = causePlacement(
+      placement.status === 'used' ? placement.placement : undefined,
+      dimensionsM,
+      primaryMeasurement.impulse_response
+    );
     // The GLM section grades remaining deep nulls with the same room evidence
-    const glmRoom = { dimensionsM, placement: placement.status === 'used' ? placement.placement : undefined };
+    const glmRoom = { dimensionsM, placement: placed };
     const peaksNullsInterpretation = interpretPeaksNulls(peaks, nulls, {
       dimensionsM,
-      placement: placement.status === 'used' ? placement.placement : undefined,
+      placement: placed,
       glmInUse: validated.glm_in_use === true || validated.pre_measurement_id !== undefined
     });
 
@@ -174,7 +191,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
 
     // 2. Room Modes Analysis (if dimensions provided)
     if (dimensionsM) {
-      const roomModesInterpretation = interpretRoomModes(peaks, dimensionsM);
+      const roomModesInterpretation = interpretRoomModes(peaks, dimensionsM, undefined, placed);
 
       analysisSections.room_modes = {
         summary: roomModesInterpretation.summary,
@@ -343,9 +360,11 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       overall_summary: overallSummary,
       overall_severity: overallSeverity,
       detected_issues: detected.list,
+      signal_to_noise: signalToNoise,
       top_recommendations: topRecommendations,
       analysis_sections: analysisSections,
       ...(placement.status === 'used' && { room_positions_used: placement.positions_used }),
+      ...(validated.chart === true && { chart: analyzeRoomChart(primaryMeasurement, detected.list) }),
       ...guardrailFields({
         frequencyResponses: analysedMeasurements,
         listeningPosition: primaryMeasurement,
@@ -354,6 +373,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
         causes: [...peaksNullsInterpretation.data.peaks, ...peaksNullsInterpretation.data.nulls].map(f => f.causes),
         features: detected.list.issues,
         subIntegration: subAnalysisForLimits,
+        nullNoise: { measurementId: primaryMeasurement.id, signalToNoise, nulls },
         gaps
       })
     };
@@ -385,6 +405,17 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       message: error instanceof Error ? error.message : 'Unknown error'
     };
   }
+}
+
+/** The measured response with each reported peak and null marked at its reported frequency and depth. */
+function analyzeRoomChart(measurement: StoredMeasurement, issues: IssueList): ChartReference {
+  const curve = measurementCurve(measurement, 'primary');
+  return publishChart({
+    title: `Frequency response: ${measurementLabel(measurement)}`,
+    subtitle: `${issues.issues.length} peak/null(s) detected, ${issues.frequency_range_hz[0]}-${issues.frequency_range_hz[1]} Hz; stems run to each feature's baseline`,
+    curves: [curve],
+    markers: issues.issues.map(f => featureMarker(0, curve, f))
+  });
 }
 
 /**

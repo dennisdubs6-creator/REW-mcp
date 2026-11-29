@@ -68,7 +68,7 @@ Pre- and post-GLM peaks are paired by the same feature matching as `rew_optimize
 
 - **Success (50%+ reduction)** -- The peak was reduced by at least half. Consistent with GLM's parametric cut filter working as designed. Typical for moderate peaks (3--8 dB) at frequencies where the room mode is not too narrow.
 - **Partial improvement** -- A reduction of at least 1 dB but less than 50%. This may indicate the peak is wider than GLM's filter can fully address, or the peak is at the edge of GLM's correction range.
-- **Unchanged** -- Changed by less than 1 dB (measurement repeatability), whatever its size. The issue may be outside GLM's target frequency range, or the correction filter may have been allocated elsewhere.
+- **Unchanged** -- Changed by less than 1 dB (an assumed measurement repeatability; twice the measured repeatability instead when a measurement is an average of repeats), whatever its size. The issue may be outside GLM's target frequency range, or the correction filter may have been allocated elsewhere.
 - **Moved** -- A peak of similar height now sits at a different frequency. It is not credited to GLM and not scored; the setup or microphone position may have changed, so re-measure and reassess.
 
 The effectiveness score is the mean measured reduction (percent of pre-GLM height) of the peaks that did not move. With no pre-GLM peak to score, or without a pre-GLM measurement, it is reported as `not_measurable` with a reason.

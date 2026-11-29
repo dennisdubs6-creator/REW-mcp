@@ -6,7 +6,7 @@ See `.scratch/comparison-findings/spec.md`: "Repeatability and signal-to-noise (
 
 **Blocked by:** 06, 09
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Where:**
 - `src/analysis/decay.ts`: reuse the noise-floor search from ticket 09.
@@ -16,13 +16,13 @@ See `.scratch/comparison-findings/spec.md`: "Repeatability and signal-to-noise (
 - `src/interpretation/guardrails.ts`, `src/types/guardrails.ts`.
 - Docs: `docs/analysis-rules.md`, `docs/guardrails.md`.
 
-- [ ] For an impulse response with noise 40 dB below its peak, the reported signal-to-noise is within 3 dB of the truth in each octave band from 63 Hz to 4 kHz.
-- [ ] A null whose bottom is within 10 dB of the noise in its band is reported as "at least" its measured depth, with the limitation `low_snr`. Its depth does not raise any cause's grade.
-- [ ] A null well above the noise is reported as now.
-- [ ] A measurement with no impulse response reports signal-to-noise as not measured, with `snr_not_measured`. No figure appears, and missing is never treated as 0 dB.
-- [ ] A measurement fetched through the REW API gets its `data_quality.confidence` from the same checks as an ingested file, not a fixed `high`.
-- [ ] When REW's measurement summary carries a signal-to-noise figure, it is recorded as REW's broadband figure, separate from the per-band one.
-- [ ] The full suite and lint pass.
+- [x] For an impulse response with noise 40 dB below its peak, the reported signal-to-noise is within 3 dB of the truth in each octave band from 63 Hz to 4 kHz.
+- [x] A null whose bottom is within 10 dB of the noise in its band is reported as "at least" its measured depth, with the limitation `low_snr`. Its depth does not raise any cause's grade.
+- [x] A null well above the noise is reported as now.
+- [x] A measurement with no impulse response reports signal-to-noise as not measured, with `snr_not_measured`. No figure appears, and missing is never treated as 0 dB.
+- [x] A measurement fetched through the REW API gets its `data_quality.confidence` from the same checks as an ingested file, not a fixed `high`.
+- [x] When REW's measurement summary carries a signal-to-noise figure, it is recorded as REW's broadband figure, separate from the per-band one.
+- [x] The full suite and lint pass.
 
 ## Comments
 

@@ -10,7 +10,13 @@ export type REWApiErrorCode =
   | 'CONNECTION_REFUSED'
   | 'TIMEOUT'
   | 'INTERNAL_ERROR'
-  | 'INVALID_RESPONSE';
+  | 'INVALID_RESPONSE'
+  /** An id or path was rejected before any request was sent. */
+  | 'INVALID_ID'
+  /** REW refused a command that needs its Pro upgrade licence (HTTP 401 or 403). */
+  | 'PRO_LICENSE_REQUIRED'
+  /** REW rejected the request (any other 4xx); the message carries REW's text. */
+  | 'BAD_REQUEST';
 
 /**
  * REW API Error Class

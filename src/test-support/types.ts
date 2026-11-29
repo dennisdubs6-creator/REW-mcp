@@ -7,6 +7,7 @@
  */
 
 import type { IngestInput } from '../tools/ingest.js';
+import type { RoomSurface } from '../types/index.js';
 
 /** Speaker identifiers accepted by `rew_ingest_measurement`. */
 export type SpeakerId = IngestInput['metadata']['speaker_id'];
@@ -226,3 +227,136 @@ export interface ImpulseResponseFixture {
 
 /** Anything the MCP harness can ingest. */
 export type MeasurementFixture = FrequencyResponseFixture | ImpulseResponseFixture;
+
+// ---------------------------------------------------------------------------
+// Room model (comparison-findings ticket 05)
+// ---------------------------------------------------------------------------
+
+/** A boundary of the rectangular room (the production type, so names match tool output). */
+export type { RoomSurface };
+
+/** Inside dimensions of a rectangular room, in metres. */
+export interface RoomDimensionsM {
+  /** Front wall to rear wall (the axis `from_front` runs along), m. */
+  length: number;
+  /** Left wall to right wall (the axis `from_left` runs along), m. */
+  width: number;
+  /** Floor to ceiling, m. */
+  height: number;
+}
+
+/**
+ * A point in the room, in metres, measured from the floor at the front-left
+ * corner: the same keys and convention as the tools' `room_dimensions.positions`.
+ */
+export interface RoomPositionM {
+  /** Distance from the left wall, across the width, m. */
+  from_left: number;
+  /** Distance from the front wall, along the length, m. */
+  from_front: number;
+  /** Height above the floor, m. */
+  from_floor: number;
+}
+
+/** A room with one speaker and one listener, in metres. Spread into a `RoomModelSpec`. */
+export interface RoomLayout {
+  room: RoomDimensionsM;
+  speaker: RoomPositionM;
+  listener: RoomPositionM;
+}
+
+/**
+ * Which parts of the room model make the response.
+ * - `'modes'`: the damped modal sum alone.
+ * - `'reflections'`: the direct sound plus the first-order (image-source) reflections.
+ * - `'both'`: the modal sum multiplied by the reflections' comb filter.
+ */
+export type RoomModelInclude = 'modes' | 'reflections' | 'both';
+
+/** Specification of a frequency response computed from a rectangular room. */
+export interface RoomModelSpec extends RoomLayout, MeasurementLabel {
+  /** Default `'both'`. */
+  include?: RoomModelInclude;
+  /** 60 dB decay time of every mode in seconds (sets the damping). Default 0.4. */
+  t60Seconds?: number;
+  /** Modes up to this frequency (Hz) are summed. Default twice `endHz`. */
+  maxModeHz?: number;
+  /** Surfaces whose first-order reflection is included. Default all six. */
+  surfaces?: RoomSurface[];
+  /** Pressure reflection coefficient per surface, 0..1. Default 1 (rigid). */
+  reflectionCoefficients?: Partial<Record<RoomSurface, number>>;
+  /** Default 343 m/s. */
+  speedOfSoundMS?: number;
+  /** First frequency in Hz. Default 20. */
+  startHz?: number;
+  /** Last frequency in Hz. Default 500. */
+  endHz?: number;
+  /** Log-spaced resolution. Default 96. */
+  pointsPerOctave?: number;
+  /** Level of the direct sound alone at the listener (the baseline), dB SPL. Default 75. */
+  levelDb?: number;
+  /** Seeded random level noise added to the written SPL. */
+  noise?: LevelNoiseSpec;
+  /** Write the model's phase (relative to the direct arrival). Default false: phase is 0.0. */
+  includePhase?: boolean;
+}
+
+/** One room mode, with its pressure shape at the speaker and the listener. */
+export interface RoomModeTruth {
+  /** `c/2 · √((l/L)² + (w/W)² + (h/H)²)`, Hz. */
+  frequencyHz: number;
+  type: 'axial' | 'tangential' | 'oblique';
+  /** Half-wavelengths along each dimension. */
+  indices: { length: number; width: number; height: number };
+  /**
+   * `cos(w·π·from_left/W) · cos(l·π·from_front/L) · cos(h·π·from_floor/H)` at the
+   * speaker, unitless in [-1, 1]; values within 1e-9 of 0 are exactly 0.
+   */
+  shapeAtSpeaker: number;
+  /** The same at the listener. */
+  shapeAtListener: number;
+}
+
+/** One surface's first-order reflection, as a single reflection alone would behave. */
+export interface SurfaceReflectionTruth {
+  surface: RoomSurface;
+  /** Whether this reflection is in the response (`include` and `surfaces`). */
+  included: boolean;
+  /** Image source to listener, m. */
+  reflectedPathM: number;
+  /** Reflected path minus direct path, m. */
+  pathDifferenceM: number;
+  /** Arrival after the direct sound, `pathDifferenceM / c`, ms. */
+  delayMs: number;
+  /** Reflected over direct pressure: `coefficient · directPathM / reflectedPathM`, unitless. */
+  amplitudeRatio: number;
+  /** `20·log10(amplitudeRatio)`, dB (negative). */
+  levelDb: number;
+  /** First cancellation, `c / (2 · pathDifferenceM)`, Hz. Further nulls at odd multiples. */
+  firstNullHz: number;
+  /** Deepest null this reflection alone can cut, `-20·log10(1 - amplitudeRatio)`, dB (positive). */
+  deepestNullDb: number;
+}
+
+/** Ground truth of a room-model response. */
+export interface RoomModelTruth {
+  include: RoomModelInclude;
+  /** m/s. */
+  speedOfSoundMS: number;
+  /** Decay time of every mode, s. */
+  t60Seconds: number;
+  /** Modal damping constant δ = 3·ln(10) / t60Seconds, 1/s. */
+  dampingPerSecond: number;
+  /** Speaker to listener, m. */
+  directPathM: number;
+  /** Every mode in the sum (up to `maxModeHz`), ascending; the (0,0,0) term is not listed. Listed even when `include` is `'reflections'`. */
+  modes: RoomModeTruth[];
+  /** All six surfaces in the order front, rear, left, right, floor, ceiling. */
+  reflections: SurfaceReflectionTruth[];
+}
+
+/** A room-model frequency response: the same shape as `buildFrequencyResponse`, plus `truth`. */
+export interface RoomModelFixture extends FrequencyResponseFixture {
+  spec: RoomModelSpec;
+  truth: RoomModelTruth;
+}

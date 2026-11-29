@@ -47,6 +47,13 @@ export interface FeatureChange {
   change_db: number;
   /** `after.frequency_hz − before.frequency_hz`. */
   frequency_shift_hz: number;
+  /**
+   * The change, dB, under which this feature counts as unchanged: the larger
+   * of 1 dB and twice `repeatability_std_dev_db`, or 1 dB assumed.
+   */
+  unchanged_bound_db: number;
+  /** Measured repeatability (standard deviation, dB) at the before-frequency; null when not measured (1 dB assumed). */
+  repeatability_std_dev_db: number | null;
 }
 
 /** A before-feature the after-measurement could not be read at (e.g. outside its data). */

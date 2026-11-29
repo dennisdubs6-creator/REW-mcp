@@ -94,7 +94,7 @@ When comparing pre-GLM and post-GLM measurements, look for these indicators of s
 
 ### Good Calibration Signs
 
-1. **Peak reduction**: Peaks above 200 Hz reduced by 3-6 dB
+1. **Peak reduction**: Peaks reduced, by the amount the pre/post comparison measures
 2. **Smoother response**: Overall variance reduced
 3. **Balanced channels**: L/R response more similar
 4. **Bass control**: 40-120 Hz region smoothed
