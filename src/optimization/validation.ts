@@ -1,33 +1,59 @@
 /**
  * Optimization Validation
  *
- * Validates that placement adjustments improved response through pre/post comparison.
- * Provides actionable next steps based on improvement classification.
+ * Validates a placement adjustment by comparing the same feature before and
+ * after: improved, unchanged, worsened or moved (shared feature matching,
+ * src/analysis/feature-matching.ts). Provides the next step for each outcome.
  */
 
 import { detectIssues } from '../analysis/peaks-nulls.js';
 import { bandRangeDb } from '../analysis/band-stats.js';
-import { FREQUENCY_RANGES, getUnchangedThreshold } from '../analysis/rules.js';
+import {
+  compareFeature,
+  findFeature,
+  isFeatureChange,
+  readFeatureAt,
+  readingOf
+} from '../analysis/feature-matching.js';
+import { FEATURE_MATCHING, FREQUENCY_RANGES, type FrequencyRange } from '../analysis/rules.js';
 import type { StoredMeasurement, FrequencyResponseData } from '../types/index.js';
-
-export { getUnchangedThreshold };
+import type { FeatureChange, FeatureKind, FeatureOutcome, FeatureReading } from '../types/feature-matching.js';
 
 // ============================================================================
 // Types
 // ============================================================================
 
-export type ImprovementType = 'success' | 'partial' | 'unchanged' | 'worsened';
+export type ImprovementType = FeatureOutcome;
 
 export interface ValidationResult {
   improvement_type: ImprovementType;
   metric_name: string;
+  /** Feature height/depth (or band range) before, dB. */
   pre_value_db: number;
+  /** Feature height/depth (or band range) after, dB; read from the after-measurement, never assumed. */
   post_value_db: number;
+  /** `pre_value_db − post_value_db`: positive when the issue got smaller. */
   improvement_db: number;
-  improvement_percent: number;
+  /** `improvement_db` as a percentage of `pre_value_db`; null when the before value is under the unchanged threshold. */
+  improvement_percent: number | null;
+  /** The feature in the before-measurement (feature categories only). */
+  before_feature?: FeatureReading;
+  /** The matched after-feature, or the after-level at the before-frequency when none was detected nearby. */
+  after_feature?: FeatureReading;
+  /** How far the feature moved, Hz (feature categories only). */
+  frequency_shift_hz?: number;
   summary: string;
   next_action: string;
   explanation: string;
+}
+
+/** Validation that could not be done: the measurements have no data where the issue is. */
+export interface ValidationNotMeasurable {
+  improvement_type: 'not_measurable';
+  metric_name: string;
+  reason: string;
+  summary: string;
+  next_action: string;
 }
 
 export interface TargetIssue {
@@ -42,171 +68,222 @@ export interface TargetIssue {
 /**
  * Validate that an adjustment improved the response.
  *
- * Classification rules:
- * - Success: 50%+ reduction in deviation (proportional threshold)
- * - Unchanged: <1/2/3 dB based on issue size (context-dependent)
- * - Partial: Between unchanged and success
- * - Worsened: improvement_percent < -10
+ * Peak, null, SBIR and room-mode targets compare the same feature before and
+ * after (shared feature matching); other categories compare a band range.
+ * A change under `FEATURE_MATCHING.unchanged_db` is unchanged; a feature at a
+ * different frequency with about the same depth has moved. Only 'improved'
+ * says the user is ready for the next issue.
  */
 export function validateAdjustment(
   preMeasurement: StoredMeasurement,
   postMeasurement: StoredMeasurement,
   targetIssue: TargetIssue
-): ValidationResult {
-  // Calculate the relevant metric based on category
-  const preValue = calculateMetricForCategory(
-    preMeasurement,
-    targetIssue.category,
-    targetIssue.frequency_hz
-  );
-  const postValue = calculateMetricForCategory(
-    postMeasurement,
-    targetIssue.category,
-    targetIssue.frequency_hz
-  );
-
-  // Calculate improvement
-  const improvementDb = preValue - postValue;
-  const improvementPercent = preValue !== 0
-    ? (improvementDb / Math.abs(preValue)) * 100
-    : (postValue > 0 ? -100 : 0);
-
-  // Determine metric name for reporting
+): ValidationResult | ValidationNotMeasurable {
   const metricName = getMetricName(targetIssue.category, targetIssue.frequency_hz);
+  const kinds = featureKindsFor(targetIssue.category);
+  if (kinds) {
+    return validateFeature(preMeasurement.frequency_response, postMeasurement.frequency_response, kinds, targetIssue.frequency_hz, metricName);
+  }
+  const range = bandFor(targetIssue.category);
+  return validateBandRange(
+    bandRangeDb(preMeasurement.frequency_response, range),
+    bandRangeDb(postMeasurement.frequency_response, range),
+    metricName
+  );
+}
 
-  // Classify improvement
-  let improvementType: ImprovementType;
-  let nextAction: string;
-  let explanation: string;
+// ============================================================================
+// Feature validation
+// ============================================================================
 
-  // Check for significant worsening first
-  if (improvementPercent < -10) {
-    improvementType = 'worsened';
-    nextAction = 'This worsened the response. Try moving the opposite direction.';
-    explanation = 'The adjustment increased the deviation, making the problem worse. Reverse the direction of your last change.';
+/** Feature kinds a category refers to; null for band-range categories. */
+function featureKindsFor(category: string): FeatureKind[] | null {
+  switch (category) {
+    case 'peak':
+      return ['peak'];
+    case 'null':
+    case 'sbir':
+      return ['null'];
+    case 'room_modes':
+      return ['peak', 'null'];
+    default:
+      return null;
   }
-  // Check for success (50%+ improvement)
-  else if (improvementPercent >= 50) {
-    improvementType = 'success';
-    nextAction = 'Good improvement. Ready to address next issue.';
-    explanation = 'The adjustment significantly reduced the deviation. The physics of the change (speaker position relative to boundaries or listening position) created constructive interference at this frequency.';
-  }
-  // Check for unchanged (context-dependent threshold)
-  else if (Math.abs(improvementDb) < getUnchangedThreshold(Math.abs(preValue))) {
-    improvementType = 'unchanged';
-    nextAction = 'No significant change detected. Try a different adjustment or element.';
-    explanation = 'The change was too small to be meaningful. The adjustment may not have affected the dominant acoustic path causing this issue.';
-  }
-  // Partial improvement (between unchanged and success)
-  else if (improvementDb > 0) {
-    improvementType = 'partial';
-    nextAction = 'Some improvement. Consider fine-tuning or moving to next issue.';
-    explanation = 'The adjustment helped but did not fully resolve the issue. You may need to continue adjusting in the same direction or combine with other changes.';
-  }
-  // Any regression exceeding the unchanged threshold is worsened (never 'partial')
-  else {
-    improvementType = 'worsened';
-    nextAction = 'This worsened the response. Try moving the opposite direction.';
-    explanation = 'The adjustment worsened the response beyond the unchanged threshold. Reverse the direction of your last change.';
-  }
+}
 
-  // Generate plain language summary
-  const summary = generateSummary(metricName, preValue, postValue, improvementDb, improvementPercent);
+/**
+ * The before-feature at `frequencyHz`: the nearest detected one of `kinds`,
+ * otherwise the before-measurement read there against the baseline (for a
+ * room mode, as whichever kind the level shows).
+ */
+function beforeFeature(fr: FrequencyResponseData, kinds: FeatureKind[], frequencyHz: number): FeatureReading | null {
+  const issues = detectIssues(fr).list.issues;
+  const detected = kinds
+    .map(kind => findFeature(issues, kind, frequencyHz))
+    .filter(issue => issue !== null)
+    .sort((a, b) => Math.abs(Math.log2(a.frequency_hz / frequencyHz)) - Math.abs(Math.log2(b.frequency_hz / frequencyHz)));
+  if (detected.length > 0) return readingOf(detected[0]);
+
+  const readings = kinds
+    .map(kind => readFeatureAt(fr, kind, frequencyHz))
+    .filter(reading => reading !== null)
+    .sort((a, b) => b.magnitude_db - a.magnitude_db);
+  return readings[0] ?? null;
+}
+
+function validateFeature(
+  preFr: FrequencyResponseData,
+  postFr: FrequencyResponseData,
+  kinds: FeatureKind[],
+  frequencyHz: number,
+  metricName: string
+): ValidationResult | ValidationNotMeasurable {
+  const before = beforeFeature(preFr, kinds, frequencyHz);
+  const result = before ? compareFeature(before, postFr) : null;
+  if (!before || !result || !isFeatureChange(result)) {
+    const reason = result && !isFeatureChange(result)
+      ? result.reason
+      : `The before-measurement has no data around ${frequencyHz.toFixed(0)} Hz to read the issue against.`;
+    return {
+      improvement_type: 'not_measurable',
+      metric_name: metricName,
+      reason,
+      summary: `${metricName}: cannot be compared. ${reason}`,
+      next_action: 'Measure both before and after over a range that covers the issue frequency, then validate again.'
+    };
+  }
 
   return {
-    improvement_type: improvementType,
+    improvement_type: result.outcome,
+    metric_name: metricName,
+    pre_value_db: result.before.magnitude_db,
+    post_value_db: result.after.magnitude_db,
+    improvement_db: result.change_db,
+    improvement_percent: percentOf(result.change_db, result.before.magnitude_db),
+    before_feature: result.before,
+    after_feature: result.after,
+    frequency_shift_hz: result.frequency_shift_hz,
+    summary: featureSummary(metricName, result),
+    next_action: nextAction(result.outcome, result.after),
+    explanation: featureExplanation(result)
+  };
+}
+
+/** One-line summary of what happened to the feature. */
+function featureSummary(metricName: string, change: FeatureChange): string {
+  const { before, after, outcome } = change;
+  const values = `${before.magnitude_db.toFixed(1)} dB → ${after.magnitude_db.toFixed(1)} dB`;
+  const notes: string[] = [];
+  if (!before.detected) {
+    notes.push(`No ${before.kind} was detected near ${before.frequency_hz.toFixed(0)} Hz before the change; its level there was read against the baseline.`);
+  }
+  if (!after.detected) {
+    notes.push(`No ${after.kind} is detected there now; the after-level was read from the after-measurement at ${after.frequency_hz.toFixed(0)} Hz.`);
+  } else if (outcome !== 'moved' && Math.abs(change.frequency_shift_hz) >= 1) {
+    notes.push(`It now sits at ${after.frequency_hz.toFixed(0)} Hz.`);
+  }
+  const note = notes.length > 0 ? ` ${notes.join(' ')}` : '';
+  const size = Math.abs(change.change_db).toFixed(1);
+  const percent = percentOf(change.change_db, before.magnitude_db);
+
+  switch (outcome) {
+    case 'moved':
+      return `${metricName} moved to ${after.frequency_hz.toFixed(0)} Hz at about the same ${depthWord(before.kind)} (${values}). The problem has shifted, not gone.`;
+    case 'improved':
+      return `${metricName} improved: ${values} (${size} dB smaller${percent === null ? '' : `, ${percent.toFixed(0)}%`}).${note}`;
+    case 'worsened':
+      return `${metricName} worsened: ${values} (${size} dB larger).${note}`;
+    case 'unchanged':
+      return `${metricName} unchanged: ${values} (under the ${FEATURE_MATCHING.unchanged_db} dB repeatability threshold).${note}`;
+  }
+}
+
+function featureExplanation(change: FeatureChange): string {
+  switch (change.outcome) {
+    case 'moved':
+      return 'The same feature is present at a different frequency with about the same depth. Moving a speaker or the listening position shifts where boundary interference and modes land; it did not remove this one.';
+    case 'improved':
+      return 'The same feature is measurably smaller than before, by more than measurement repeatability.';
+    case 'worsened':
+      return 'The same feature is measurably larger than before, by more than measurement repeatability. Reverse the direction of your last change.';
+    case 'unchanged':
+      return 'The change is within measurement repeatability. The adjustment may not have affected the acoustic path causing this issue.';
+  }
+}
+
+function depthWord(kind: FeatureKind): string {
+  return kind === 'peak' ? 'height' : 'depth';
+}
+
+// ============================================================================
+// Band-range validation
+// ============================================================================
+
+function bandFor(category: string): FrequencyRange {
+  switch (category) {
+    case 'sub_integration':
+      return FREQUENCY_RANGES.crossover;
+    case 'lr_symmetry':
+      // For L/R symmetry we would need separate measurements; the bass band range is a proxy
+      return FREQUENCY_RANGES.bass;
+    default:
+      return FREQUENCY_RANGES.smoothness;
+  }
+}
+
+function validateBandRange(preValue: number, postValue: number, metricName: string): ValidationResult {
+  const improvementDb = preValue - postValue;
+  const outcome: ImprovementType = Math.abs(improvementDb) < FEATURE_MATCHING.unchanged_db
+    ? 'unchanged'
+    : improvementDb > 0 ? 'improved' : 'worsened';
+  const values = `${preValue.toFixed(1)} dB → ${postValue.toFixed(1)} dB band range`;
+  const summaries: Record<ImprovementType, string> = {
+    improved: `${metricName} improved: ${values} (${improvementDb.toFixed(1)} dB smaller).`,
+    worsened: `${metricName} worsened: ${values} (${(-improvementDb).toFixed(1)} dB larger).`,
+    unchanged: `${metricName} unchanged: ${values} (under the ${FEATURE_MATCHING.unchanged_db} dB repeatability threshold).`,
+    moved: ''
+  };
+  const explanations: Record<ImprovementType, string> = {
+    improved: 'The band range is measurably smaller than before, by more than measurement repeatability.',
+    worsened: 'The band range is measurably larger than before. Reverse the direction of your last change.',
+    unchanged: 'The change is within measurement repeatability. The adjustment may not have affected the dominant acoustic path.',
+    moved: ''
+  };
+  return {
+    improvement_type: outcome,
     metric_name: metricName,
     pre_value_db: preValue,
     post_value_db: postValue,
     improvement_db: improvementDb,
-    improvement_percent: improvementPercent,
-    summary,
-    next_action: nextAction,
-    explanation
+    improvement_percent: percentOf(improvementDb, preValue),
+    summary: summaries[outcome],
+    next_action: nextAction(outcome),
+    explanation: explanations[outcome]
   };
 }
 
 // ============================================================================
-// Metric Calculation
+// Shared helpers
 // ============================================================================
 
-/**
- * Calculate the relevant metric based on issue category.
- */
-function calculateMetricForCategory(
-  measurement: StoredMeasurement,
-  category: string,
-  frequencyHz: number
-): number {
-  const fr = measurement.frequency_response;
-
-  switch (category) {
-    case 'peak':
-      return calculatePeakDeviation(fr, frequencyHz);
-
-    case 'null':
-    case 'sbir':
-      return calculateNullDepth(fr, frequencyHz);
-
-    case 'room_modes': {
-      const peakDev = calculatePeakDeviation(fr, frequencyHz);
-      const nullDep = calculateNullDepth(fr, frequencyHz);
-      const modalDev = Math.max(peakDev, nullDep);
-      return modalDev > 0 ? modalDev : bandRangeDb(fr, FREQUENCY_RANGES.smoothness);
-    }
-
-    case 'sub_integration':
-      return bandRangeDb(fr, FREQUENCY_RANGES.crossover);
-
-    case 'lr_symmetry':
-      // For L/R symmetry, we need separate measurements
-      // For now, return the 20-200 Hz band range as proxy
-      return bandRangeDb(fr, FREQUENCY_RANGES.bass);
-
-    default:
-      // Default: 40-200 Hz band range
-      return bandRangeDb(fr, FREQUENCY_RANGES.smoothness);
-  }
+/** `changeDb` as a percentage of `beforeDb`; null when the before value is too small to be a base. */
+function percentOf(changeDb: number, beforeDb: number): number | null {
+  return Math.abs(beforeDb) >= FEATURE_MATCHING.unchanged_db ? (changeDb / Math.abs(beforeDb)) * 100 : null;
 }
 
-/**
- * Calculate peak deviation at target frequency (closest match within tolerance).
- */
-function calculatePeakDeviation(fr: FrequencyResponseData, targetHz: number): number {
-  const { peaks } = detectIssues(fr);
-  const tolerance = Math.max(5, targetHz * 0.05);
-
-  let bestPeak = null;
-  let bestDiff = tolerance;
-  for (const p of peaks) {
-    const diff = Math.abs(p.frequency_hz - targetHz);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      bestPeak = p;
-    }
+/** Next step for an outcome. Only 'improved' moves on to the next issue. */
+function nextAction(outcome: ImprovementType, after?: FeatureReading): string {
+  switch (outcome) {
+    case 'improved':
+      return 'Improved. Ready to address next issue.';
+    case 'moved':
+      return `The issue moved${after ? ` to ${after.frequency_hz.toFixed(0)} Hz` : ''} rather than improving. ` +
+        'Re-measure to confirm, then reassess: run get_recommendation on the new measurement before making another change.';
+    case 'unchanged':
+      return 'No significant change detected. Try a different adjustment or element.';
+    case 'worsened':
+      return 'This worsened the response. Try moving the opposite direction.';
   }
-
-  return bestPeak ? bestPeak.deviation_db : 0;
-}
-
-/**
- * Calculate null depth at target frequency (closest match within tolerance).
- */
-function calculateNullDepth(fr: FrequencyResponseData, targetHz: number): number {
-  const { nulls } = detectIssues(fr);
-  const tolerance = Math.max(5, targetHz * 0.05);
-
-  let bestNull = null;
-  let bestDiff = tolerance;
-  for (const n of nulls) {
-    const diff = Math.abs(n.frequency_hz - targetHz);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      bestNull = n;
-    }
-  }
-
-  return bestNull ? bestNull.depth_db : 0;
 }
 
 // ============================================================================
@@ -233,25 +310,4 @@ function getMetricName(category: string, frequencyHz: number): string {
     default:
       return 'Bass range';
   }
-}
-
-/**
- * Generate plain language summary with dB and percentage.
- */
-function generateSummary(
-  metricName: string,
-  preValueDb: number,
-  postValueDb: number,
-  improvementDb: number,
-  improvementPercent: number
-): string {
-  const direction = improvementDb > 0 ? 'improved' : improvementDb < 0 ? 'worsened' : 'unchanged';
-  const absImprovement = Math.abs(improvementDb);
-  const absPercent = Math.abs(improvementPercent);
-
-  if (direction === 'unchanged') {
-    return `${metricName}: No significant change (${preValueDb.toFixed(1)} dB)`;
-  }
-
-  return `${metricName} ${direction} from ${preValueDb.toFixed(1)} dB to ${postValueDb.toFixed(1)} dB (${absImprovement.toFixed(1)} dB ${direction === 'improved' ? 'reduction' : 'increase'}, ${absPercent.toFixed(0)}%)`;
 }

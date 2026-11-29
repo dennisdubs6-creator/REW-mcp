@@ -25,14 +25,12 @@ export {
 export type {
   ImprovementType,
   ValidationResult,
+  ValidationNotMeasurable,
   TargetIssue
 } from './validation.js';
 
 // Re-export validation functions
-export {
-  validateAdjustment,
-  getUnchangedThreshold
-} from './validation.js';
+export { validateAdjustment } from './validation.js';
 
 // Re-export success criteria types
 export type {

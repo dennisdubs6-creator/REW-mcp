@@ -734,7 +734,7 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
       expect(Number.isNaN(outOfRange.data!.overall_assessment.improvement_score)).toBe(false);
     });
 
-    it('classifies worsening from 0 dB or beyond threshold as worsened (never partial) and supports sbir', () => {
+    it('classifies worsening from 0 dB or beyond threshold as worsened and supports sbir', () => {
       const freqs = Array.from({ length: 19 }, (_, i) => 20 + i * 10);
       const flat = makeStoredMeasurement('pre_flat', {
         frequencies_hz: freqs,
@@ -763,7 +763,7 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
 
       const sbirVal = validateAdjustment(withNullPre, withNullPost, { frequency_hz: 120, category: 'sbir' });
       expect(sbirVal.metric_name).toContain('SBIR');
-      expect(sbirVal.improvement_type).toBe('success');
+      expect(sbirVal.improvement_type).toBe('improved');
     });
   });
 

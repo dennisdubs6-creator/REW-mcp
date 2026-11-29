@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { measurementStore } from '../store/measurement.js';
 import { tuiEventBus } from '../events/index.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
+import { compareFeatures } from '../analysis/feature-matching.js';
 import { channelDeviation } from '../analysis/band-stats.js';
 import { FREQUENCY_RANGES, LR_DEVIATION_DB } from '../analysis/rules.js';
 import { analyzeSubIntegration, type SubIntegrationAnalysis } from '../analysis/sub-integration.js';
@@ -22,6 +23,7 @@ import {
 import {
   validateAdjustment,
   type ValidationResult,
+  type ValidationNotMeasurable,
   type TargetIssue
 } from '../optimization/validation.js';
 import {
@@ -31,6 +33,7 @@ import {
 import type { ToolResponse, RoomDimensions, StoredMeasurement } from '../types/index.js';
 import type { CannotAssess } from '../types/availability.js';
 import type { IssueList } from '../types/issues.js';
+import type { FeatureChange, FeatureNotCompared } from '../types/feature-matching.js';
 import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
 import type { PlacementRecommendation } from '../optimization/types.js';
 
@@ -48,7 +51,7 @@ export const OptimizeRoomInputSchema = z.object({
 
   // For validation action
   pre_measurement_id: z.string().optional()
-    .describe('Pre-adjustment measurement for validation'),
+    .describe('Pre-adjustment measurement: required for validate_adjustment; for check_progress, adds what happened to each feature since then'),
   target_frequency_hz: z.number().optional()
     .describe('Frequency of issue being validated'),
   target_category: z.string().optional()
@@ -90,11 +93,18 @@ export interface GetRecommendationResult {
   next_steps: string;
 }
 
-export type ValidateAdjustmentResult = ValidationResult;
+export type ValidateAdjustmentResult = ValidationResult | ValidationNotMeasurable;
 
 export interface CheckProgressResult extends SuccessCriteriaResult {
   /** The shared peak/null issue list for the measurement. */
   detected_issues: IssueList;
+  /**
+   * With `pre_measurement_id`: what happened to each peak and null of the
+   * pre-measurement (improved, unchanged, worsened or moved).
+   */
+  feature_changes?: FeatureChange[];
+  /** With `pre_measurement_id`: pre-measurement features the current measurement has no data to compare at. */
+  features_not_compared?: FeatureNotCompared[];
 }
 
 export type OptimizeRoomResult =
@@ -358,11 +368,8 @@ async function getRecommendation(
 /**
  * Validate that an adjustment improved the response.
  *
- * Compares pre and post measurements to classify improvement:
- * - success: 50%+ reduction
- * - partial: some improvement but <50%
- * - unchanged: minimal change
- * - worsened: made it worse
+ * Compares the same feature in the pre and post measurements (shared feature
+ * matching) and reports improved, unchanged (under 1 dB), worsened or moved.
  */
 async function validateAdjustmentAction(
   input: OptimizeRoomInput
@@ -438,6 +445,7 @@ async function validateAdjustmentAction(
  *
  * Criteria without their measurements are 'not_measured' and excluded from
  * the verdict. should_stop is true when every measured criterion is 'good'.
+ * Given a pre-measurement, also reports what happened to each of its features.
  */
 async function checkProgressAction(
   input: OptimizeRoomInput
@@ -489,6 +497,18 @@ async function checkProgressAction(
     }
   }
 
+  let preMeasurement: StoredMeasurement | undefined;
+  if (input.pre_measurement_id) {
+    preMeasurement = measurementStore.get(input.pre_measurement_id);
+    if (!preMeasurement) {
+      return {
+        status: 'error',
+        error_type: 'measurement_not_found',
+        message: `Pre-adjustment measurement '${input.pre_measurement_id}' not found`
+      };
+    }
+  }
+
   // Evaluate success criteria
   const result = evaluateSuccessCriteria(measurement, {
     leftMeasurement,
@@ -498,8 +518,19 @@ async function checkProgressAction(
 
   tuiEventBus.emit('optimization:progress', result);
 
+  const featureComparison = preMeasurement
+    ? compareFeatures(preMeasurement.frequency_response, measurement.frequency_response)
+    : undefined;
+
   return {
     status: 'success',
-    data: { ...result, detected_issues: detectIssues(measurement.frequency_response).list }
+    data: {
+      ...result,
+      detected_issues: detectIssues(measurement.frequency_response).list,
+      ...(featureComparison && {
+        feature_changes: featureComparison.changes,
+        features_not_compared: featureComparison.not_compared
+      })
+    }
   };
 }

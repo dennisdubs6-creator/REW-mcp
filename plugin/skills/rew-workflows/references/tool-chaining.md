@@ -331,11 +331,12 @@ rew_optimize_room({
 
 The `target_frequency_hz` and `target_category` must match the issue from the recommendation. Categories: `peak`, `null`, `sbir`, `sub_integration`, `lr_symmetry`.
 
-Result classification:
-- `success` -- 50%+ reduction in the issue. Proceed to next recommendation.
-- `partial` -- some improvement, less than 50%. Consider further adjustment or move on.
-- `unchanged` -- no meaningful change. Try a different direction or magnitude.
-- `worsened` -- the adjustment made things worse. Revert the change.
+Result classification (`improvement_type`) compares the same feature before and after (matched within 1/3 octave; when none is detected nearby, the after-level is read from the new measurement at the original frequency, never assumed to be 0 dB):
+- `improved` -- the feature is at least 1 dB smaller. Proceed to next recommendation.
+- `unchanged` -- less than 1 dB of change (measurement repeatability). Try a different direction or magnitude.
+- `worsened` -- at least 1 dB larger. Revert the change.
+- `moved` -- the feature is at a different frequency (`after_feature.frequency_hz`) with about the same depth. It shifted, not went away: re-measure and reassess with `get_recommendation` on the new measurement.
+- `not_measurable` -- no data at the issue frequency; see `reason`.
 
 ### Check Progress
 
@@ -355,6 +356,8 @@ Evaluates zone-based success criteria (good / acceptable / needs_work):
 - Sub integration: band range in 40-100 Hz of `measurement_id` (the mains, sub off) and `sub_measurement_id` (the sub alone) summed with their phase; needs phase data in both
 
 A criterion whose measurements are absent (or, for the sub, have no phase data) has `zone: "not_measured"` and a `reason`, is listed in `criteria_not_measured`, and is left out of `overall_zone` and `should_stop`. Tell the user which criteria were not measured; never report them as passed.
+
+Pass `pre_measurement_id` as well to get `feature_changes`: each peak and null of the earlier measurement with its outcome (`improved`, `unchanged`, `worsened`, `moved`), matched by the same rules as `validate_adjustment`.
 
 It also returns `detected_issues`, the same peak/null list (and severities) that `rew_analyze_room`, `rew_analyze_room_modes` and `get_recommendation` report.
 
@@ -377,10 +380,12 @@ When `should_stop` is true, every measured criterion is in the "good" zone. Furt
   v
 [optimize_room: validate_adjustment] -> assess result
   |
-  +-- success/partial -> [optimize_room: check_progress]
+  +-- improved -> [optimize_room: check_progress]
   |                         |
   |                         +-- should_stop: true -> DONE
   |                         +-- should_stop: false -> back to get_recommendation
+  |
+  +-- moved -> re-measure, back to get_recommendation to reassess
   |
   +-- unchanged -> suggest different direction, retry adjustment
   |

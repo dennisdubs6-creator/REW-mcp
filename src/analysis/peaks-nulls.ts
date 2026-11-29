@@ -279,6 +279,61 @@ function measureFeature(frequencies: number[], spl: number[], index: number, req
 }
 
 /**
+ * Half-depth half-width, in octaves, of a feature with quality factor `q`
+ * (the inverse of `q = f / (upper − lower)` with `f = √(lower·upper)`); 0
+ * when Q is undetermined.
+ */
+function halfWidthOctavesForQ(q: QFactor): number {
+  if (typeof q !== 'number' || !(q > 0)) return 0;
+  return log2((1 + Math.sqrt(1 + 4 * q * q)) / (2 * q));
+}
+
+/** Level of `fr` at `hz`, interpolated in log frequency between the neighbouring points. */
+function levelAt(frequencies: number[], spl: number[], hz: number): number {
+  let i = 1;
+  while (i < frequencies.length - 1 && frequencies[i] < hz) i++;
+  const a = log2(frequencies[i - 1]);
+  const b = log2(frequencies[i]);
+  const t = b === a ? 0 : Math.max(0, Math.min(1, (log2(hz) - a) / (b - a)));
+  return spl[i - 1] + t * (spl[i] - spl[i - 1]);
+}
+
+/** The level of a measurement at one frequency, against a detection baseline. */
+export interface BaselineReading {
+  frequency_hz: number;
+  /** Level read from the unsmoothed data at `frequency_hz`. */
+  level_db: number;
+  /** Baseline level at `frequency_hz`. */
+  baseline_db: number;
+  /** `level_db − baseline_db`: positive above the baseline, negative below. */
+  deviation_db: number;
+}
+
+/**
+ * Read `fr` at `frequencyHz` against the baseline detection would draw there
+ * for a feature of quality factor `q` (its exclusion window sized from that
+ * width). Used to read an after-measurement at a before-feature's frequency
+ * when no feature is detected there any more, so the comparison uses the
+ * same baseline instead of assuming the feature is gone. Null when the
+ * frequency lies outside the data or a flank of the baseline would.
+ */
+export function readAgainstBaseline(
+  fr: FrequencyResponseData,
+  frequencyHz: number,
+  q: QFactor = 'undetermined'
+): BaselineReading | null {
+  const { frequencies_hz: f, spl_db: spl } = fr;
+  if (f.length < 3 || !(frequencyHz > f[0]) || !(frequencyHz < f[f.length - 1])) return null;
+  const level = levelAt(f, spl, frequencyHz);
+  const exclusion = exclusionFor(f, frequencyHz, halfWidthOctavesForQ(q));
+  if (!(exclusion.below > 0) || !(exclusion.above > 0)) return null;
+  const baseline = flankBaseline(f, spl, frequencyHz, level, exclusion);
+  if (!baseline) return null;
+  const baselineDb = baseline.at(frequencyHz);
+  return { frequency_hz: frequencyHz, level_db: level, baseline_db: baselineDb, deviation_db: level - baselineDb };
+}
+
+/**
  * Find the peaks or nulls of `fr` between `minHz` and `maxHz` whose deviation
  * from their own baseline reaches `thresholdDb` (negative for nulls).
  *

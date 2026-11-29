@@ -60,9 +60,20 @@ The modal and GLM tools report the same issue list restricted to their range.
 
 One implementation: the right channel is interpolated (log-frequency) at each left-channel frequency. Max deviation (40–200 Hz) drives the progress L/R zone (good ≤ 1 dB, acceptable ≤ 2 dB) and the recommendation's L/R issue (> 2 dB; `significant` from 3 dB). Band level offset (|mean L − mean R|) drives the L/R symmetry rating (< 1 excellent, < 2 good, < 3 fair, otherwise poor).
 
-### Unchanged threshold (before/after)
+### Before/after feature matching
 
-A change counts as unchanged when below 1 dB for features under 6 dB, 2 dB for 6–10 dB, 3 dB from 10 dB.
+`FEATURE_MATCHING` in `src/analysis/rules.ts`; implemented once in `src/analysis/feature-matching.ts` and used by `rew_optimize_room` (`validate_adjustment`, and `check_progress` given a `pre_measurement_id`).
+
+- **Pairing.** A before-feature is the same feature as the nearest after-feature of the same kind (peak or null) within ±1/3 octave, about what a placement change shifts a feature by. When comparing whole issue lists, pairs are one-to-one, closest first.
+- **No after-feature nearby.** The after-level is read from the after-measurement at the before-frequency, against the baseline detection would draw there for a feature of the before-feature's Q (same flanks and exclusion window, see section 1). It is never assumed to be 0 dB: a peak that drops from 3.1 to 2.9 dB, just under the detection threshold, compares as 3.1 → 2.9 dB.
+- **Outcomes.** With `change = before depth − after depth`:
+  - **unchanged** — at the same frequency (within ±1/12 octave), |change| < 1 dB, whatever the size of the feature (measurement repeatability);
+  - **moved** — the matched after-feature is more than 1/12 octave away and its depth is similar: |change| < max(1 dB, 25% of the before depth). The measured depth of a feature that moves shifts with its baseline flanks, so "similar" is wider than repeatability;
+  - **improved** / **worsened** — otherwise, change ≥ 1 dB / ≤ −1 dB.
+- **Next step.** Only *improved* says "Ready to address next issue". *Moved* advises re-measuring and reassessing (run `get_recommendation` on the new measurement). *Unchanged* suggests a different adjustment; *worsened*, the opposite direction.
+- Band-range categories (`sub_integration`, `lr_symmetry`, other) compare the band range before and after under the same 1 dB unchanged rule; they cannot be *moved*.
+
+The GLM pre/post comparison still uses the older size-scaled unchanged threshold (1 dB below 6 dB, 2 dB for 6–10 dB, 3 dB from 10 dB) until it moves to this matching.
 
 ### Speed of sound
 

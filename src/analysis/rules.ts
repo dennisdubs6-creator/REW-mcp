@@ -139,8 +139,34 @@ export type FrequencyRange = readonly [number, number];
 // ============================================================================
 
 /**
+ * How a before-feature is paired with an after-feature (docs/analysis-rules.md,
+ * "Before/after feature matching"):
+ *
+ * - An after-feature of the same kind within `match_window_octaves` of the
+ *   before-feature (about what a placement change shifts a feature by) is the
+ *   same feature; the nearest one wins.
+ * - At the same frequency (within `same_frequency_octaves`), a change in
+ *   depth under `unchanged_db` (measurement repeatability) is "unchanged",
+ *   whatever the size of the feature; otherwise improved or worsened.
+ * - Further away with a similar depth it has "moved". Similar is a change
+ *   under `unchanged_db` or `moved_depth_fraction` of the before depth,
+ *   whichever is larger: a feature's measured depth shifts by more than
+ *   repeatability when its baseline flanks move with it.
+ */
+export const FEATURE_MATCHING = {
+  match_window_octaves: 1 / 3,
+  same_frequency_octaves: 1 / 12,
+  unchanged_db: 1,
+  moved_depth_fraction: 0.25
+} as const;
+
+/**
  * Change below which a feature counts as unchanged, scaled by its size:
  * < 6 dB → 1 dB, 6–10 dB → 2 dB, ≥ 10 dB → 3 dB.
+ *
+ * Still used by the GLM pre/post comparison until it moves to the shared
+ * feature matching (`src/analysis/feature-matching.ts`), whose threshold is
+ * `FEATURE_MATCHING.unchanged_db`.
  */
 export function getUnchangedThreshold(deviationDb: number): number {
   const abs = Math.abs(deviationDb);

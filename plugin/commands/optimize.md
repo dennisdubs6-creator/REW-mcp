@@ -45,11 +45,14 @@ Call `rew_optimize_room` with action `validate_adjustment`. Provide:
 - `target_frequency_hz`: the frequency of the issue that was addressed
 - `target_category`: the category of the issue (peak, null, sub_integration, lr_symmetry)
 
-Present the validation result:
-- **Success**: 50%+ reduction in the issue. Congratulate the user and move to the next issue.
-- **Partial**: Some improvement but less than 50%. Suggest trying a larger adjustment or a different approach. Ask if the user wants to try again or move on.
-- **Unchanged**: Minimal change. The adjustment may not have been large enough, or this issue may not be addressable with this approach. Suggest an alternative.
-- **Worsened**: The change made things worse. Tell the user to revert to the previous position and try a different direction.
+Present the validation result (`improvement_type`), which compares the same feature before and after:
+- **Improved**: the feature is at least 1 dB smaller. Tell the user how much (`pre_value_db` → `post_value_db`) and move to the next issue.
+- **Unchanged**: less than 1 dB of change, within measurement repeatability. The adjustment may not have been large enough, or this issue may not be addressable with this approach. Suggest an alternative.
+- **Worsened**: the feature is at least 1 dB larger. Tell the user to revert to the previous position and try a different direction.
+- **Moved**: the feature is still there at about the same depth, at a different frequency (`after_feature.frequency_hz`). It has shifted, not gone. Re-measure to confirm, then go back to step 1 with the new measurement to reassess.
+- **not_measurable**: the measurements have no data at the issue frequency; give the `reason` and re-measure.
+
+When `after_feature.detected` is false, no feature is detected near the original frequency any more; `post_value_db` is the level the new measurement actually has there.
 
 ### 4. Check Progress
 

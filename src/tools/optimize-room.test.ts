@@ -286,7 +286,7 @@ describe('executeOptimizeRoom - validate_adjustment', () => {
     expect(result.data?.next_action).toBeTruthy();
   });
 
-  it('should classify 50%+ improvement as success', async () => {
+  it('should classify a peak reduced by 1 dB or more as improved', async () => {
     const preMeasurement = createMockMeasurement(10, 'pre', 100);
     const postMeasurement = createMockMeasurement(4, 'post', 100);
 
@@ -305,7 +305,8 @@ describe('executeOptimizeRoom - validate_adjustment', () => {
     });
 
     expect(result.status).toBe('success');
-    expect(result.data?.improvement_type).toBe('success');
+    expect(result.data?.improvement_type).toBe('improved');
+    expect(result.data?.next_action).toContain('Ready to address next issue');
   });
 
   it('should include "opposite direction" guidance for worsened case', async () => {

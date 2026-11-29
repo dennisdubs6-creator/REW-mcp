@@ -259,17 +259,25 @@ export interface OptimizationRecommendationPayload {
 }
 
 // 15. Optimization: validated
-export interface OptimizationValidatedPayload {
-  improvement_type: 'success' | 'partial' | 'unchanged' | 'worsened';
-  metric_name: string;
-  pre_value_db: number;
-  post_value_db: number;
-  improvement_db: number;
-  improvement_percent: number;
-  summary: string;
-  next_action: string;
-  explanation: string;
-}
+export type OptimizationValidatedPayload =
+  | {
+      improvement_type: 'improved' | 'unchanged' | 'worsened' | 'moved';
+      metric_name: string;
+      pre_value_db: number;
+      post_value_db: number;
+      improvement_db: number;
+      improvement_percent: number | null;
+      summary: string;
+      next_action: string;
+      explanation: string;
+    }
+  | {
+      improvement_type: 'not_measurable';
+      metric_name: string;
+      reason: string;
+      summary: string;
+      next_action: string;
+    };
 
 // 16. Optimization: progress
 /** A progress criterion that was not measured (input absent or unusable). */

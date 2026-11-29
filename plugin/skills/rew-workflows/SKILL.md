@@ -41,8 +41,8 @@ The REW MCP server exposes tools across six categories. Each tool follows an act
 
 - **`rew_optimize_room`** -- Iterative optimization guidance. Three actions:
   - `get_recommendation` -- Return the single highest-priority placement or settings recommendation. One at a time for scientific rigor.
-  - `validate_adjustment` -- Compare pre/post measurement at a target frequency to classify result as success (>50% reduction), partial, unchanged, or worsened.
-  - `check_progress` -- Evaluate zone-based success criteria (smoothness 40-200 Hz, L/R balance, sub integration). Returns `should_stop` when every measured criterion is in the "good" zone; criteria without the measurements they need are `not_measured` and excluded.
+  - `validate_adjustment` -- Compare pre/post measurement at a target frequency to classify what happened to the same feature: improved, unchanged (under 1 dB), worsened, or moved (same depth, different frequency: re-measure and reassess). Only improved means move on.
+  - `check_progress` -- Evaluate zone-based success criteria (smoothness 40-200 Hz, L/R balance, sub integration); with `pre_measurement_id`, also lists `feature_changes` (each earlier peak/null's outcome). Returns `should_stop` when every measured criterion is in the "good" zone; criteria without the measurements they need are `not_measured` and excluded.
 
 ### Data
 
