@@ -4,9 +4,9 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] An 80 Hz crossover is found at about 80 Hz when the mains have a null at 250 Hz
-- [ ] Delay is estimated across the crossover region; a sub 10 ms late is not reported as '+2.5 ms' without an ambiguity flag and the alternatives
-- [ ] A sub-only impulse response does not produce a 'significant reflection' from its own ringing
-- [ ] Full suite and lint pass
+- [x] An 80 Hz crossover is found at about 80 Hz when the mains have a null at 250 Hz
+- [x] Delay is estimated across the crossover region; a sub 10 ms late is not reported as '+2.5 ms' without an ambiguity flag and the alternatives
+- [x] A sub-only impulse response does not produce a 'significant reflection' from its own ringing
+- [x] Full suite and lint pass

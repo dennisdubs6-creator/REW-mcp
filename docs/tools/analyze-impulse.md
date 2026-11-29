@@ -95,6 +95,18 @@ Analyzes impulse response and Energy Time Curve (ETC) data to detect early refle
           "required": ["delay_ms", "level_relative_db", "severity"]
         }
       },
+      "reflection_search": {
+        "type": "object",
+        "description": "How reflections were searched for (see Band-limited measurements)",
+        "properties": {
+          "method": { "type": "string", "enum": ["samples", "envelope"] },
+          "band_limited": { "type": "boolean" },
+          "upper_band_edge_hz": { "type": ["number", "null"] },
+          "blanking_ms": { "type": "number" },
+          "note": { "type": "string" }
+        },
+        "required": ["method", "band_limited", "blanking_ms"]
+      },
       "initial_time_delay_gap": {
         "type": "object",
         "properties": {
@@ -571,6 +583,27 @@ def calculate_clarity_metrics(ir_samples: list,
         'd50_percent': round(d50, 1)
     }
 ```
+
+### Band-limited measurements (e.g. a sub)
+
+A sub-only (or otherwise band-limited) impulse response rings for several
+periods of its own upper band edge; searched sample by sample, those lobes look
+like early reflections. The tool therefore estimates the measurement's upper
+band edge (the highest frequency within 20 dB of the 1/3-octave-smoothed
+spectrum's maximum, from a 200 ms window starting 5 ms before the peak):
+
+- **Full range** (band edge at or above a quarter of Nyquist):
+  `reflection_search.method` is `samples`; reflections are local maxima of
+  |sample| from 0.5 ms after the direct sound.
+- **Band-limited** (band edge below a quarter of Nyquist):
+  `reflection_search.method` is `envelope`; reflections are local maxima of
+  the Hilbert envelope, levels are relative to the direct sound's envelope
+  peak, the blanking period is three periods of the band edge
+  (`blanking_ms`, about 21 ms for an 80 Hz sub) and reflections closer than
+  one period are merged. Arrivals inside the blanking period cannot be
+  separated from the direct sound's own ringing; they show up as peaks and
+  nulls in the frequency response instead. `reflection_search.note` and the
+  ITD note say so.
 
 ## Reflection Severity Classification
 

@@ -50,10 +50,46 @@ Provides delay and polarity recommendations for optimal summation.
 
 Returns analysis with:
 - `crossover_analysis` - Detected crossover, phase alignment quality
-- `timing_recommendations` - Optimal delay adjustment
+- `timing_recommendations` - Delay adjustment, or the alternatives when it is ambiguous
 - `polarity_recommendation` - Whether to invert polarity
 - `summation_prediction` - Expected improvement at crossover
 - `recommendations` - Human-readable action items
+
+### Crossover
+
+Without `crossover_hz`, the crossover is where the sub and mains responses
+intersect (sub minus mains, 1/6-octave smoothed, crossing from positive to
+negative below 500 Hz; with several crossings, the one with the sub clearly
+above below it and the mains clearly above above it wins), so a null in the
+mains away from the crossover does not move it. `crossover_source` is
+`intersection`, `specified`, or `rolloff` (the responses never cross: the
+geometric mean of the -6 dB roll-off points, with a warning and low
+confidence). `overlap_range_hz` is the band around the crossover where sub
+and mains are within 12 dB of each other; `mains_rolloff_hz` and
+`sub_rolloff_hz` are -3 dB points relative to each side's own passband median.
+
+### Delay and polarity
+
+Phase at the crossover is matched by a family of settings one period apart,
+and, with the sub polarity flipped, the same family shifted by half a period
+(6.25 ms apart at 80 Hz). The phase slope of sub relative to mains across the
+overlap band (their relative group delay, `group_delay_difference_ms`) picks
+one, so delay and polarity are decided together:
+
+- `timing_recommendations.status: "assessed"` - the slope is within a quarter
+  of the spacing of one setting (and fits a straight line to within 30° RMS).
+  `adjustment_needed_ms`, `optimal_delay_ms` and `invert_polarity` give that
+  setting; `polarity_recommendation` follows it. A negative `optimal_delay_ms`
+  means delaying the mains instead.
+- `timing_recommendations.status: "ambiguous"` - the slope could not be fitted,
+  does not fit a straight line, or falls between two settings. No single delay
+  is given: `alternatives` lists the settings that align phase at the
+  crossover (nearest the slope first, each with `invert_polarity`), `reason`
+  says why, `polarity_recommendation` is `cannot_assess` (it depends on the
+  alternative), and `summation_prediction.predicted_dip_after_optimization_db`
+  and `improvement_db` are `null`. The advice is to try the first alternatives
+  and keep the one whose combined measurement is smoothest through the
+  crossover.
 
 Phase alignment, timing, polarity and summation need phase data in both the
 mains and the sub measurement (REW writes 0.0 for every phase value when it has

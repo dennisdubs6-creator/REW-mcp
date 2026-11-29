@@ -10,6 +10,7 @@ import type {
   CrossoverAnalysis,
   PolarityRecommendation,
   TimingRecommendation,
+  AmbiguousTiming,
   SummationPrediction
 } from '../analysis/sub-integration.js';
 import type { ConfidenceLevel, Severity } from '../types/index.js';
@@ -47,10 +48,12 @@ export interface SubIntegrationData {
 }
 
 /**
- * Detect phase inversion based on phase difference at crossover
+ * Detect phase inversion at the crossover.
  *
- * Phase inversion is detected when phase difference is 150-210 degrees (near 180°).
- * This is distinct from normal phase misalignment.
+ * The sub is called inverted only when the polarity recommendation (which
+ * comes from the delay chosen by the phase slope across the overlap band) says
+ * to flip it: a 180° difference at one frequency can equally be a half-cycle
+ * delay. The 150-210° band only sets the confidence and wording.
  */
 export function detectPhaseInversion(
   crossover: CrossoverAnalysis,
@@ -66,8 +69,7 @@ export function detectPhaseInversion(
   const phaseDifferenceDeg = crossover.phase_difference_deg;
   const phaseDiff = Math.abs(phaseDifferenceDeg);
 
-  // Phase inversion range: 150-210 degrees (near 180)
-  const isInverted = phaseDiff >= 150 && phaseDiff <= 210;
+  const isInverted = polarity.invert_recommended;
 
   let confidence: ConfidenceLevel;
   if (phaseDiff >= 165 && phaseDiff <= 195) {
@@ -83,7 +85,7 @@ export function detectPhaseInversion(
 
   let explanation: string;
   if (isInverted) {
-    explanation = `Phase difference of ${phaseDifferenceDeg.toFixed(1)}° at crossover (${crossover.detected_crossover_hz.toFixed(0)} Hz) indicates polarity inversion. Sub and mains are out of phase.`;
+    explanation = `Phase difference of ${phaseDifferenceDeg.toFixed(1)}° at crossover (${crossover.detected_crossover_hz.toFixed(0)} Hz), with the delay that matches the phase slope, indicates polarity inversion. Sub and mains are out of phase.`;
   } else if (phaseDiff > 90) {
     explanation = `Phase difference of ${phaseDifferenceDeg.toFixed(1)}° at crossover suggests timing misalignment, not polarity inversion.`;
   } else {
@@ -138,6 +140,18 @@ function summarizeTiming(
   return `Sub needs ${amount} ms ${direction} for optimal alignment at crossover.`;
 }
 
+/** One delay alternative in words, e.g. "-4.0 ms (sub delay 0.0 → -4.0 ms)" or "+2.3 ms with polarity flipped". */
+function describeAlternative(alternative: AmbiguousTiming['alternatives'][number]): string {
+  const sign = alternative.adjustment_needed_ms >= 0 ? '+' : '';
+  return `${sign}${alternative.adjustment_needed_ms.toFixed(1)} ms${alternative.invert_polarity ? ' with polarity flipped' : ''}`;
+}
+
+/** Summary sentence for a delay the phase slope could not pin to one cycle. */
+function summarizeAmbiguousTiming(timing: AmbiguousTiming): string {
+  const options = timing.alternatives.map(describeAlternative).join(', ');
+  return `Sub delay is ambiguous: ${timing.reason} Candidate sub delay changes: ${options}.`;
+}
+
 /**
  * Generate recommendations from sub integration analysis
  */
@@ -160,12 +174,16 @@ function generateRecommendations(
 
   // Priority 2: Timing adjustment (settings fix)
   if (Math.abs(analysis.timing_recommendations.adjustment_needed_ms) >= 0.5) {
-    const adjustment = analysis.timing_recommendations.adjustment_needed_ms;
+    const timing = analysis.timing_recommendations;
+    const adjustment = timing.adjustment_needed_ms;
     const direction = adjustment > 0 ? 'add' : 'reduce';
     const amount = Math.abs(adjustment).toFixed(1);
+    const mainsNote = timing.optimal_delay_ms < 0
+      ? `; a negative setting means delay the mains by ${Math.abs(timing.optimal_delay_ms).toFixed(1)} ms instead`
+      : '';
 
     recommendations.push({
-      action: `${direction === 'add' ? 'Add' : 'Reduce'} subwoofer delay by ${amount} ms (from ${analysis.timing_recommendations.current_delay_ms.toFixed(1)} ms to ${analysis.timing_recommendations.optimal_delay_ms.toFixed(1)} ms)`,
+      action: `${direction === 'add' ? 'Add' : 'Reduce'} subwoofer delay by ${amount} ms (from ${timing.current_delay_ms.toFixed(1)} ms to ${timing.optimal_delay_ms.toFixed(1)} ms${mainsNote})`,
       expected_impact: `Improved phase alignment at ${analysis.crossover_analysis.detected_crossover_hz.toFixed(0)} Hz crossover`,
       priority: phaseInversion.is_inverted ? 2 : 1,
       fixability: 'settings',
@@ -188,7 +206,7 @@ function generateRecommendations(
   if (analysis.summation_prediction.current_dip_at_crossover_db > 6) {
     recommendations.push({
       action: `Significant crossover dip detected (${analysis.summation_prediction.current_dip_at_crossover_db.toFixed(1)} dB) - apply timing and polarity adjustments before considering placement changes`,
-      expected_impact: `Predicted improvement: ${analysis.summation_prediction.improvement_db.toFixed(1)} dB reduction in dip`,
+      expected_impact: `Predicted improvement: ${(analysis.summation_prediction.improvement_db ?? 0).toFixed(1)} dB reduction in dip`,
       priority: 4,
       fixability: 'settings',
       category: 'sub_integration'
@@ -248,6 +266,10 @@ export function interpretSubIntegration(
     analysis.polarity_recommendation
   );
 
+  if (analysis.timing_recommendations.status === 'ambiguous') {
+    return interpretAmbiguousTiming(analysis, analysis.timing_recommendations, phaseInversion);
+  }
+
   const assessed = asAssessed(analysis);
   if (assessed === null || phaseInversion.status === 'cannot_assess') {
     const reason = phaseInversion.status === 'cannot_assess'
@@ -272,8 +294,9 @@ export function interpretSubIntegration(
     summary += ` ${phaseInversion.explanation}`;
   }
 
-  if (assessed.summation_prediction.improvement_db > 1) {
-    summary += ` Optimizing timing and polarity can improve summation by ${assessed.summation_prediction.improvement_db.toFixed(1)} dB.`;
+  const improvementDb = assessed.summation_prediction.improvement_db;
+  if (improvementDb !== null && improvementDb > 1) {
+    summary += ` Optimizing timing and polarity can improve summation by ${improvementDb.toFixed(1)} dB.`;
   }
 
   // Generate recommendations
@@ -294,6 +317,45 @@ export function interpretSubIntegration(
   };
 }
 
+/**
+ * Interpret a sub integration whose delay is ambiguous by whole cycles: say so,
+ * list the alternatives, and recommend verifying them rather than one setting.
+ */
+function interpretAmbiguousTiming(
+  analysis: SubIntegrationAnalysis,
+  timing: AmbiguousTiming,
+  phaseInversion: PhaseInversionDetection | CannotAssess
+): InterpretedResult<SubIntegrationData> {
+  const crossover = analysis.crossover_analysis;
+  const crossoverHz = crossover.detected_crossover_hz.toFixed(0);
+  const summary = `${summarizeCrossover(crossover)} ${summarizeAmbiguousTiming(timing)}`;
+  const options = timing.alternatives.slice(0, 2).map(describeAlternative).join(' or ');
+
+  const currentDip = analysis.summation_prediction.status === 'assessed'
+    ? analysis.summation_prediction.current_dip_at_crossover_db
+    : 0;
+  let severity: Severity = 'negligible';
+  if (currentDip > 6) severity = 'significant';
+  else if (crossover.phase_alignment_quality === 'poor') severity = 'moderate';
+  else if (crossover.phase_alignment_quality === 'fair') severity = 'minor';
+
+  const recommendations: Recommendation[] = severity === 'negligible' ? [] : [{
+    action: `Sub delay is ambiguous by whole cycles at ${crossoverHz} Hz: try ${options}, re-measure mains and sub together after each, and keep the setting with the smoothest response through the crossover`,
+    expected_impact: `Each alternative aligns phase at ${crossoverHz} Hz; only a combined measurement shows which one also aligns the rest of the crossover region`,
+    priority: 1,
+    fixability: 'settings',
+    category: 'sub_integration'
+  }];
+
+  return {
+    data: { analysis, phase_inversion: phaseInversion },
+    summary,
+    recommendations,
+    severity,
+    confidence: 'low'
+  };
+}
+
 /** A sub-integration analysis whose phase statements were all assessed. */
 interface AssessedSubIntegration extends SubIntegrationAnalysis {
   timing_recommendations: TimingRecommendation;
@@ -304,6 +366,6 @@ interface AssessedSubIntegration extends SubIntegrationAnalysis {
 /** The analysis narrowed to its assessed form, or null when any phase statement could not be assessed. */
 function asAssessed(analysis: SubIntegrationAnalysis): AssessedSubIntegration | null {
   const { timing_recommendations: t, polarity_recommendation: p, summation_prediction: s } = analysis;
-  if (t.status === 'cannot_assess' || p.status === 'cannot_assess' || s.status === 'cannot_assess') return null;
+  if (t.status !== 'assessed' || p.status !== 'assessed' || s.status !== 'assessed') return null;
   return { ...analysis, timing_recommendations: t, polarity_recommendation: p, summation_prediction: s };
 }

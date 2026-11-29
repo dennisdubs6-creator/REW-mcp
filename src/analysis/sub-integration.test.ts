@@ -69,6 +69,23 @@ function createMainsResponse(crossover: number = 80): FrequencyResponseData {
   return createTestFR(freqs, spl, phase);
 }
 
+/**
+ * Mains and sub with the same phase curve (so they sum like a matched
+ * crossover), the sub lagging by `subDelayMs`.
+ */
+function createAlignedPair(subDelayMs: number = 0, crossover: number = 80): {
+  mains: FrequencyResponseData;
+  sub: FrequencyResponseData;
+} {
+  const mains = createMainsResponse(crossover);
+  const sub = createSubResponse(crossover);
+  const shared = (f: number): number => 90 - 0.5 * f;
+  return {
+    mains: { ...mains, phase_degrees: mains.frequencies_hz.map(shared) },
+    sub: { ...sub, phase_degrees: sub.frequencies_hz.map(f => shared(f) - 360 * f * (subDelayMs / 1000)) }
+  };
+}
+
 describe('Subwoofer Integration Analysis', () => {
   describe('estimateCrossoverFrequency', () => {
     it('should estimate crossover from rolloff points', () => {
@@ -136,40 +153,41 @@ describe('Subwoofer Integration Analysis', () => {
   });
 
   describe('calculateOptimalDelay', () => {
-    it('should return timing recommendations', () => {
-      const mains = createMainsResponse(80);
-      const sub = createSubResponse(80);
-      
+    it('should resolve the whole cycle from the phase slope', () => {
+      // 10 ms late at 80 Hz is 0.8 cycle: the wrapped phase alone suggests +2.5 ms
+      const { mains, sub } = createAlignedPair(10);
+
       const timing = calculateOptimalDelay(mains, sub, 80, 0);
-      
-      expect(typeof timing.current_delay_ms).toBe('number');
-      expect(typeof timing.optimal_delay_ms).toBe('number');
-      expect(typeof timing.adjustment_needed_ms).toBe('number');
-      expect(timing.alignment_method_used).toBe('phase_match');
+
+      expect(timing.status).toBe('assessed');
+      if (timing.status !== 'assessed') return;
+      expect(timing.adjustment_needed_ms).toBeCloseTo(-10, 1);
+      expect(timing.invert_polarity).toBe(false);
+      expect(timing.alignment_method_used).toBe('phase_slope');
     });
 
     it('should account for current delay', () => {
-      const mains = createMainsResponse(80);
-      const sub = createSubResponse(80);
-      
+      const { mains, sub } = createAlignedPair(4);
+
       const timing = calculateOptimalDelay(mains, sub, 80, 5);
-      
+
       expect(timing.current_delay_ms).toBe(5);
-      // Adjustment needed should equal optimal minus current
-      expect(timing.adjustment_needed_ms).toBe(
-        Math.round((timing.optimal_delay_ms - 5) * 10) / 10
-      );
+      if (timing.status !== 'assessed') throw new Error('expected an assessed delay');
+      expect(timing.adjustment_needed_ms).toBeCloseTo(-4, 1);
+      expect(timing.optimal_delay_ms).toBeCloseTo(1, 1);
     });
 
-    it('should clamp extreme delay values', () => {
+    it('should list cycle-equivalent alternatives instead of one delay when the slope cannot be fitted', () => {
       const mains = createTestFR([80], [70], [0]);
-      const sub = createTestFR([80], [70], [180]); // 180° out of phase
-      
+      const sub = createTestFR([80], [70], [180]); // 180° out of phase at one frequency only
+
       const timing = calculateOptimalDelay(mains, sub, 80, 0);
-      
-      // Should be clamped to reasonable range
-      expect(timing.optimal_delay_ms).toBeGreaterThanOrEqual(-20);
-      expect(timing.optimal_delay_ms).toBeLessThanOrEqual(20);
+
+      expect(timing.status).toBe('ambiguous');
+      if (timing.status !== 'ambiguous') return;
+      const settings = timing.alternatives.map(a => `${a.adjustment_needed_ms}${a.invert_polarity ? 'i' : ''}`);
+      expect(settings).toContain('0i');
+      expect(settings.some(s => s === '6.3' || s === '-6.3' || s === '6.2' || s === '-6.2')).toBe(true);
     });
   });
 
@@ -262,8 +280,7 @@ describe('Subwoofer Integration Analysis', () => {
     });
 
     it('should accept options', () => {
-      const mains = createMainsResponse(80);
-      const sub = createSubResponse(80);
+      const { mains, sub } = createAlignedPair(0);
       
       const analysis = analyzeSubIntegration(mains, sub, {
         crossover_hz: 100,
@@ -272,7 +289,10 @@ describe('Subwoofer Integration Analysis', () => {
       });
       
       expect(analysis.crossover_analysis.detected_crossover_hz).toBe(100);
+      expect(analysis.timing_recommendations.status).toBe('assessed');
+      if (analysis.timing_recommendations.status !== 'assessed') return;
       expect(analysis.timing_recommendations.current_delay_ms).toBe(3);
+      if (analysis.polarity_recommendation.status !== 'assessed') throw new Error('expected assessed polarity');
       expect(analysis.polarity_recommendation.current_polarity).toBe('inverted');
     });
 
@@ -291,8 +311,7 @@ describe('Subwoofer Integration Analysis', () => {
     });
 
     it('should predict summation improvement', () => {
-      const mains = createMainsResponse(80);
-      const sub = createSubResponse(80);
+      const { mains, sub } = createAlignedPair(4);
       
       const analysis = analyzeSubIntegration(mains, sub);
       

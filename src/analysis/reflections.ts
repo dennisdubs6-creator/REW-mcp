@@ -6,6 +6,7 @@
 
 import type { ImpulseResponseData, EarlyReflection, ConfidenceLevel } from '../types/index.js';
 import { SPEED_OF_SOUND_M_S as SPEED_OF_SOUND } from './rules.js';
+import { analyticEnvelope, nextPowerOfTwo, powerSpectrum } from './fft.js';
 
 /**
  * Find direct sound peak
@@ -33,10 +34,153 @@ export function findDirectSound(ir: ImpulseResponseData): {
   };
 }
 
+/** How reflections are searched for in one impulse response. */
+export interface ReflectionSearch {
+  /**
+   * 'samples': peaks of |sample| (a full-range measurement, where a reflection
+   * is a short spike). 'envelope': peaks of the Hilbert envelope (a
+   * band-limited measurement such as a sub, whose own response rings for
+   * several periods of its upper band edge).
+   */
+  method: 'samples' | 'envelope';
+  band_limited: boolean;
+  /** Highest frequency within 20 dB of the spectrum's maximum (1/3-octave smoothed). */
+  upper_band_edge_hz: number | null;
+  /** Time after the direct sound in which no reflection is searched for. */
+  blanking_ms: number;
+}
+
+/** Blanking after the direct sound of a full-range measurement. */
+const FULL_RANGE_BLANKING_MS = 0.5;
+/** The upper band edge is the highest frequency within this many dB of the spectrum's maximum. */
+const BAND_EDGE_DB = 20;
+/** A measurement whose upper band edge is below this fraction of Nyquist is band-limited. */
+const BAND_LIMITED_FRACTION_OF_NYQUIST = 0.25;
+/** A band-limited direct sound rings for a few periods of its upper band edge: blank that long. */
+const BLANKING_PERIODS = 3;
+/** Length of the IR, from just before the direct sound, used to estimate its spectrum. */
+const SPECTRUM_WINDOW_S = 0.2;
+/** Time before the direct sound included in the spectrum and envelope segments. */
+const PRE_DIRECT_S = 0.005;
+
+/**
+ * Highest frequency at which the IR's spectrum (1/3-octave smoothed, from a
+ * 200 ms window starting just before the direct sound) is within 20 dB of its
+ * maximum. Null when the IR has no energy.
+ */
+export function estimateUpperBandEdge(ir: ImpulseResponseData): number | null {
+  const { samples, sample_rate_hz, peak_index } = ir;
+  if (!samples || samples.length === 0 || sample_rate_hz <= 0) return null;
+  const start = Math.max(0, peak_index - Math.round(PRE_DIRECT_S * sample_rate_hz));
+  const end = Math.min(samples.length, start + Math.round(SPECTRUM_WINDOW_S * sample_rate_hz));
+  const size = nextPowerOfTwo(Math.max(end - start, 2));
+  const power = powerSpectrum(samples.slice(start, end), size);
+  const binHz = sample_rate_hz / size;
+  const nyquist = sample_rate_hz / 2;
+
+  // 1/3-octave bands on a 1/6-octave grid from 20 Hz to Nyquist
+  const bands: Array<{ centreHz: number; powerDb: number }> = [];
+  const halfBand = Math.pow(2, 1 / 6);
+  for (let centre = 20; centre <= nyquist; centre *= Math.pow(2, 1 / 6)) {
+    const kLow = Math.max(1, Math.ceil(centre / halfBand / binHz));
+    const kHigh = Math.min(power.length - 1, Math.floor((centre * halfBand) / binHz));
+    let sum = 0;
+    let count = 0;
+    for (let k = kLow; k <= kHigh; k++) {
+      sum += power[k];
+      count++;
+    }
+    if (count === 0) {
+      // Band narrower than one bin: use the nearest bin
+      const k = Math.min(power.length - 1, Math.max(1, Math.round(centre / binHz)));
+      sum = power[k];
+      count = 1;
+    }
+    bands.push({ centreHz: centre, powerDb: 10 * Math.log10(sum / count + 1e-300) });
+  }
+  if (bands.length === 0) return null;
+  const maxDb = Math.max(...bands.map(b => b.powerDb));
+  if (!isFinite(maxDb) || maxDb <= -2990) return null;
+  let edge = bands[0].centreHz;
+  for (const band of bands) {
+    if (band.powerDb >= maxDb - BAND_EDGE_DB) edge = band.centreHz;
+  }
+  return edge;
+}
+
+/**
+ * Decide how to search an IR for reflections: a band-limited measurement (upper
+ * band edge below a quarter of Nyquist) is searched on its envelope, with a
+ * blanking period of three periods of its upper band edge.
+ */
+export function reflectionSearch(ir: ImpulseResponseData): ReflectionSearch {
+  const edge = estimateUpperBandEdge(ir);
+  const nyquist = ir.sample_rate_hz / 2;
+  if (edge === null || edge >= BAND_LIMITED_FRACTION_OF_NYQUIST * nyquist) {
+    return { method: 'samples', band_limited: false, upper_band_edge_hz: edge, blanking_ms: FULL_RANGE_BLANKING_MS };
+  }
+  return {
+    method: 'envelope',
+    band_limited: true,
+    upper_band_edge_hz: edge,
+    blanking_ms: Math.max(FULL_RANGE_BLANKING_MS, (BLANKING_PERIODS / edge) * 1000)
+  };
+}
+
+/** The level trace reflections are picked from, indexed in IR samples. */
+interface LevelTrace {
+  levelAt(index: number): number;
+  firstIndex: number;
+  lastIndex: number;
+  directIndex: number;
+  directLevel: number;
+}
+
+/** |sample|, with the direct sound at the IR's peak. */
+function sampleTrace(samples: number[], directIndex: number): LevelTrace {
+  return {
+    levelAt: i => Math.abs(samples[i]),
+    firstIndex: 0,
+    lastIndex: samples.length - 1,
+    directIndex,
+    directLevel: Math.abs(samples[directIndex])
+  };
+}
+
+/**
+ * Hilbert envelope of the segment from just before the direct sound to the end
+ * of the search window, with the direct sound at the envelope's maximum within
+ * half a period of the band edge of the IR peak.
+ */
+function envelopeTrace(ir: ImpulseResponseData, peakIndex: number, endIndex: number, edgeHz: number): LevelTrace {
+  const { samples, sample_rate_hz } = ir;
+  const start = Math.max(0, peakIndex - Math.round(PRE_DIRECT_S * sample_rate_hz));
+  const end = Math.min(samples.length, endIndex + 1);
+  const envelope = analyticEnvelope(samples.slice(start, end));
+  const halfPeriod = Math.max(1, Math.round((0.5 / edgeHz) * sample_rate_hz));
+  let directIndex = peakIndex;
+  for (let i = Math.max(start, peakIndex - halfPeriod); i <= Math.min(end - 1, peakIndex + halfPeriod); i++) {
+    if (envelope[i - start] > envelope[directIndex - start]) directIndex = i;
+  }
+  return {
+    levelAt: i => envelope[i - start],
+    firstIndex: start,
+    lastIndex: end - 1,
+    directIndex,
+    directLevel: envelope[directIndex - start]
+  };
+}
+
 /**
  * Detect reflections after direct sound using local-envelope non-maximum suppression
  * so each acoustic reflection is reported once at its peak rather than once per
  * oscillating waveform half-cycle.
+ *
+ * A full-range IR is searched on |sample| from 0.5 ms after the direct sound.
+ * A band-limited IR (e.g. a sub) is searched on its Hilbert envelope, with a
+ * blanking period and minimum separation scaled to its bandwidth, so the
+ * measurement's own ringing is not reported as a reflection (see
+ * {@link reflectionSearch}).
  */
 export function detectReflections(
   ir: ImpulseResponseData,
@@ -55,17 +199,26 @@ export function detectReflections(
     return [];
   }
 
-  const directPeak = findDirectSound(ir);
-  const peak_index = directPeak.peak_sample_index;
-  const directLevel = directPeak.level_db;
-
+  const peakIndex = findDirectSound(ir).peak_sample_index;
   const maxSamples = Math.floor((maxTime / 1000) * sample_rate_hz);
-  const blankingSamples = Math.max(10, Math.floor(0.0005 * sample_rate_hz)); // 0.5 ms after direct peak
-  const minSepSamples = Math.max(1, Math.floor((minSeparationMs / 1000) * sample_rate_hz));
+  const search = reflectionSearch(ir);
+  const trace = search.method === 'envelope' && search.upper_band_edge_hz !== null
+    ? envelopeTrace(ir, peakIndex, peakIndex + maxSamples + 1, search.upper_band_edge_hz)
+    : sampleTrace(samples, peakIndex);
+
+  const directIndex = trace.directIndex;
+  const directLevel = 20 * Math.log10(trace.directLevel + 1e-10);
+  const blankingSamples = search.method === 'envelope'
+    ? Math.floor((search.blanking_ms / 1000) * sample_rate_hz)
+    : Math.max(10, Math.floor((search.blanking_ms / 1000) * sample_rate_hz));
+  const separationMs = search.method === 'envelope' && search.upper_band_edge_hz !== null
+    ? Math.max(minSeparationMs, 1000 / search.upper_band_edge_hz)
+    : minSeparationMs;
+  const minSepSamples = Math.max(1, Math.floor((separationMs / 1000) * sample_rate_hz));
 
   // Search for candidate local maxima after direct sound
-  const searchStart = peak_index + blankingSamples;
-  const searchEnd = Math.min(peak_index + maxSamples, samples.length - 1);
+  const searchStart = Math.max(trace.firstIndex + 1, directIndex + blankingSamples);
+  const searchEnd = Math.min(directIndex + maxSamples, trace.lastIndex);
 
   interface CandidatePeak {
     index: number;
@@ -76,18 +229,15 @@ export function detectReflections(
 
   const candidates: CandidatePeak[] = [];
 
-  for (let i = Math.max(1, searchStart); i < searchEnd; i++) {
-    const currentAbs = Math.abs(samples[i]);
-    const prevAbs = Math.abs(samples[i - 1]);
-    const nextAbs = Math.abs(samples[i + 1]);
-
-    // Local maximum (>= nextAbs handles flat 2-sample peaks cleanly)
-    if (currentAbs > prevAbs && currentAbs >= nextAbs) {
-      const levelDb = 20 * Math.log10(currentAbs + 1e-10);
+  for (let i = searchStart; i < searchEnd; i++) {
+    const current = trace.levelAt(i);
+    // Local maximum (>= next handles flat 2-sample peaks cleanly)
+    if (current > trace.levelAt(i - 1) && current >= trace.levelAt(i + 1)) {
+      const levelDb = 20 * Math.log10(current + 1e-10);
       const relativeDb = levelDb - directLevel;
 
       if (relativeDb >= thresholdDb) {
-        candidates.push({ index: i, absVal: currentAbs, levelDb, relativeDb });
+        candidates.push({ index: i, absVal: current, levelDb, relativeDb });
       }
     }
   }
@@ -107,7 +257,7 @@ export function detectReflections(
   selected.sort((a, b) => a.index - b.index);
 
   return selected.map(peak => {
-    const delayMs = ((peak.index - peak_index) / sample_rate_hz) * 1000;
+    const delayMs = ((peak.index - directIndex) / sample_rate_hz) * 1000;
     const pathLength = (delayMs / 1000) * SPEED_OF_SOUND;
 
     return {

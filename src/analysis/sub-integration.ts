@@ -10,8 +10,16 @@ import type { CannotAssess } from '../types/availability.js';
 
 export interface CrossoverAnalysis {
   detected_crossover_hz: number;
+  /**
+   * Where the crossover came from: given by the caller, the frequency where the
+   * sub and mains responses intersect, or (when they do not intersect) the
+   * geometric mean of their -6 dB roll-off points.
+   */
+  crossover_source: 'specified' | 'intersection' | 'rolloff';
+  /** -3 dB points relative to each response's own passband level, nearest the crossover. */
   mains_rolloff_hz: number;
   sub_rolloff_hz: number;
+  /** Band around the crossover where sub and mains are within 12 dB of each other (both contribute to the sum). */
   overlap_range_hz: [number, number];
   /** Phase values are null, and the quality 'cannot_assess', when either measurement has no phase data. */
   phase_at_crossover_mains_deg: number | null;
@@ -22,13 +30,48 @@ export interface CrossoverAnalysis {
   phase_unavailable_reason?: string;
 }
 
+/** One sub delay and polarity setting that aligns sub and mains phase at the crossover. */
+export interface DelayAlternative {
+  /** Change to the sub delay, in ms (negative: reduce sub delay, or delay the mains instead). */
+  adjustment_needed_ms: number;
+  /** Resulting sub delay setting, in ms. */
+  optimal_delay_ms: number;
+  /** Whether this setting also flips the sub polarity from its measured state. */
+  invert_polarity: boolean;
+}
+
+/**
+ * A delay recommendation whose whole-cycle ambiguity was resolved: the phase
+ * slope (relative group delay) across the overlap band picks one of the
+ * settings that align phase at the crossover.
+ */
 export interface TimingRecommendation {
   status: 'assessed';
   current_delay_ms: number;
   optimal_delay_ms: number;
   adjustment_needed_ms: number;
-  alignment_method_used: 'ir_peak' | 'group_delay' | 'phase_match';
+  /** Whether the recommended delay assumes flipping the sub polarity. */
+  invert_polarity: boolean;
+  /** Delay change indicated by the phase slope of sub relative to mains across the overlap band, in ms. */
+  group_delay_difference_ms: number;
+  alignment_method_used: 'phase_slope';
   confidence: ConfidenceLevel;
+}
+
+/**
+ * The phase at the crossover is matched by several settings a whole (or half,
+ * with a polarity flip) cycle apart, and the phase slope across the overlap
+ * band could not tell which is right. No single delay is recommended.
+ */
+export interface AmbiguousTiming {
+  status: 'ambiguous';
+  current_delay_ms: number;
+  /** Delay change indicated by the phase slope, or null when it could not be fitted. */
+  group_delay_difference_ms: number | null;
+  /** Settings that align phase at the crossover, nearest the phase-slope estimate first. */
+  alternatives: DelayAlternative[];
+  reason: string;
+  confidence: 'low';
 }
 
 export interface PolarityRecommendation {
@@ -43,17 +86,20 @@ export interface PolarityRecommendation {
 export interface SummationPrediction {
   status: 'assessed';
   current_dip_at_crossover_db: number;
-  predicted_dip_after_optimization_db: number;
-  improvement_db: number;
+  /** Null when the delay is ambiguous, so there is no single optimised setting to predict. */
+  predicted_dip_after_optimization_db: number | null;
+  improvement_db: number | null;
 }
 
 /**
  * Sub integration. Timing, polarity and summation are phase statements: each
  * is 'cannot_assess', with the reason, when either measurement lacks phase data.
+ * When the delay is ambiguous by whole cycles, timing is 'ambiguous' with the
+ * alternatives, and polarity (which depends on the chosen delay) is 'cannot_assess'.
  */
 export interface SubIntegrationAnalysis {
   crossover_analysis: CrossoverAnalysis;
-  timing_recommendations: TimingRecommendation | CannotAssess;
+  timing_recommendations: TimingRecommendation | AmbiguousTiming | CannotAssess;
   polarity_recommendation: PolarityRecommendation | CannotAssess;
   summation_prediction: SummationPrediction | CannotAssess;
   confidence: ConfidenceLevel;
@@ -72,6 +118,15 @@ function dbToLinear(db: number): number {
  */
 function linearToDb(linear: number): number {
   return 20 * Math.log10(Math.max(linear, 1e-10));
+}
+
+/**
+ * Magnitude of a complex sum of mains and sub, floored 40 dB below their
+ * arithmetic sum. A perfect (synthetic) cancellation would otherwise read as a
+ * 200 dB dip; a real measurement never cancels below its own noise.
+ */
+function summedMagnitude(re: number, im: number, mainsMag: number, subMag: number): number {
+  return Math.max(Math.sqrt(re * re + im * im), (mainsMag + subMag) * 0.01);
 }
 
 /**
@@ -278,27 +333,154 @@ export function missingPhaseReason(
     're-export the measurements from REW with phase included.';
 }
 
+/** Highest frequency searched for the sub/mains intersection (the bass-management region). */
+const CROSSOVER_SEARCH_MAX_HZ = 500;
+/** Sub and mains within this many dB of each other both contribute to the sum: the overlap band. */
+const OVERLAP_LEVEL_DIFFERENCE_DB = 12;
+/** Fewest points in the overlap band for a phase-slope fit. */
+const MIN_SLOPE_POINTS = 5;
+/** Largest RMS phase residual (degrees) of the slope fit for the slope to choose the cycle. */
+const MAX_SLOPE_RESIDUAL_DEG = 30;
+
+/** Sub minus mains level in dB at a frequency. */
+function levelDifferenceDb(mains: FrequencyResponseData, sub: FrequencyResponseData, frequencyHz: number): number {
+  return interpolateSPL(sub, frequencyHz) - interpolateSPL(mains, frequencyHz);
+}
+
+/** Mean of `values[i]` over the points whose frequency lies in [lowHz, highHz]. */
+function meanOver(frequencies: number[], values: number[], lowHz: number, highHz: number): number | null {
+  // Tolerance so band edges that fall on grid points are included on both sides
+  const low = lowHz * (1 - 1e-9);
+  const high = highHz * (1 + 1e-9);
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < frequencies.length; i++) {
+    if (frequencies[i] >= low && frequencies[i] <= high) {
+      sum += values[i];
+      count++;
+    }
+  }
+  return count > 0 ? sum / count : null;
+}
+
 /**
- * Estimate crossover frequency from mains and sub measurements
+ * Frequency where the sub and mains responses intersect: the level difference
+ * (sub minus mains, smoothed to 1/6 octave) crosses from positive to negative.
+ * When it crosses more than once (a null or peak near the crossover), the
+ * crossing with sub clearly above mains below it and mains clearly above sub
+ * above it (over half an octave each side) wins. Null when they never cross.
+ */
+export function findResponseIntersection(
+  mains: FrequencyResponseData,
+  sub: FrequencyResponseData
+): number | null {
+  if (mains.frequencies_hz.length < 2 || sub.frequencies_hz.length < 2) return null;
+  const lowHz = Math.max(mains.frequencies_hz[0], sub.frequencies_hz[0], 1e-6);
+  const highHz = Math.min(
+    mains.frequencies_hz[mains.frequencies_hz.length - 1],
+    sub.frequencies_hz[sub.frequencies_hz.length - 1],
+    CROSSOVER_SEARCH_MAX_HZ
+  );
+  const grid = sub.frequencies_hz.filter(f => f >= lowHz && f <= highHz);
+  if (grid.length < 2) return null;
+
+  const raw = grid.map(f => levelDifferenceDb(mains, sub, f));
+  const sixthOctave = Math.pow(2, 1 / 12);
+  const smoothed = grid.map(f => meanOver(grid, raw, f / sixthOctave, f * sixthOctave) ?? 0);
+
+  const halfOctave = Math.SQRT2;
+  let best: { frequencyHz: number; score: number } | null = null;
+  for (let i = 0; i < grid.length - 1; i++) {
+    if (!(smoothed[i] > 0 && smoothed[i + 1] <= 0)) continue;
+    const ratio = smoothed[i] / (smoothed[i] - smoothed[i + 1]);
+    const frequencyHz = Math.pow(10, Math.log10(grid[i]) + ratio * (Math.log10(grid[i + 1]) - Math.log10(grid[i])));
+    const below = meanOver(grid, smoothed, frequencyHz / halfOctave, frequencyHz) ?? 0;
+    const above = meanOver(grid, smoothed, frequencyHz, frequencyHz * halfOctave) ?? 0;
+    const score = below - above;
+    if (best === null || score > best.score) best = { frequencyHz, score };
+  }
+  return best?.frequencyHz ?? null;
+}
+
+/**
+ * Estimate crossover frequency from mains and sub measurements: where their
+ * responses intersect, or, when they do not, the geometric mean of their
+ * -6 dB roll-off points.
  */
 export function estimateCrossoverFrequency(
   mains: FrequencyResponseData,
   sub: FrequencyResponseData
 ): number {
-  // Find where sub rolls off (high end)
+  return estimateCrossover(mains, sub).frequencyHz;
+}
+
+function estimateCrossover(
+  mains: FrequencyResponseData,
+  sub: FrequencyResponseData
+): { frequencyHz: number; source: 'intersection' | 'rolloff' } {
+  const intersection = findResponseIntersection(mains, sub);
+  if (intersection !== null) return { frequencyHz: intersection, source: 'intersection' };
   const subHighRolloff = findRolloffFrequency(sub, -6, 'ascending');
-  
-  // Find where mains rolls off (low end)
   const mainsLowRolloff = findRolloffFrequency(mains, -6, 'descending');
-  
-  // Crossover is typically in the overlap region
-  // Use geometric mean of the rolloff points
-  if (subHighRolloff > 0 && mainsLowRolloff > 0) {
-    return Math.sqrt(subHighRolloff * mainsLowRolloff);
+  return { frequencyHz: Math.sqrt(Math.max(subHighRolloff, 1e-6) * Math.max(mainsLowRolloff, 1e-6)), source: 'rolloff' };
+}
+
+/**
+ * The -3 dB point of one side of the crossover, relative to that side's own
+ * passband level (the median level from one to three octaves into its passband),
+ * searched outward from the crossover. A null in the passband does not move it.
+ */
+function passbandRolloff(fr: FrequencyResponseData, crossoverHz: number, side: 'sub' | 'mains'): number {
+  const { frequencies_hz, spl_db } = fr;
+  if (frequencies_hz.length === 0) return crossoverHz;
+  const [bandLow, bandHigh] = side === 'sub' ? [crossoverHz / 8, crossoverHz / 2] : [crossoverHz * 2, crossoverHz * 8];
+  let passband = spl_db.filter((_, i) => frequencies_hz[i] >= bandLow && frequencies_hz[i] <= bandHigh);
+  if (passband.length === 0) {
+    passband = spl_db.filter((_, i) => (side === 'sub' ? frequencies_hz[i] < crossoverHz : frequencies_hz[i] > crossoverHz));
   }
-  
-  // Fallback to typical crossover
-  return 80;
+  if (passband.length === 0) return crossoverHz;
+  const sorted = [...passband].sort((a, b) => a - b);
+  const target = sorted[Math.floor(sorted.length / 2)] - 3;
+
+  // Walk from the crossover into the passband until the level reaches the target
+  const step = side === 'sub' ? Math.pow(2, -1 / 48) : Math.pow(2, 1 / 48);
+  const limit = side === 'sub' ? frequencies_hz[0] : frequencies_hz[frequencies_hz.length - 1];
+  let previousHz = crossoverHz;
+  let previousDb = interpolateSPL(fr, crossoverHz);
+  if (previousDb >= target) return crossoverHz;
+  for (let f = crossoverHz * step; side === 'sub' ? f >= limit : f <= limit; f *= step) {
+    const level = interpolateSPL(fr, f);
+    if (level >= target) {
+      const ratio = (target - previousDb) / (level - previousDb);
+      return previousHz + ratio * (f - previousHz);
+    }
+    previousHz = f;
+    previousDb = level;
+  }
+  return limit;
+}
+
+/**
+ * The band around the crossover where sub and mains are within 12 dB of each
+ * other, walked outward from the crossover on a 1/48-octave grid.
+ */
+function findOverlapBand(
+  mains: FrequencyResponseData,
+  sub: FrequencyResponseData,
+  crossoverHz: number
+): [number, number] {
+  const lowLimit = Math.max(mains.frequencies_hz[0] ?? crossoverHz, sub.frequencies_hz[0] ?? crossoverHz);
+  const highLimit = Math.min(
+    mains.frequencies_hz[mains.frequencies_hz.length - 1] ?? crossoverHz,
+    sub.frequencies_hz[sub.frequencies_hz.length - 1] ?? crossoverHz
+  );
+  const step = Math.pow(2, 1 / 48);
+  const within = (f: number): boolean => Math.abs(levelDifferenceDb(mains, sub, f)) <= OVERLAP_LEVEL_DIFFERENCE_DB;
+  let low = crossoverHz;
+  while (low / step >= lowLimit && within(low / step)) low /= step;
+  let high = crossoverHz;
+  while (high * step <= highLimit && within(high * step)) high *= step;
+  return [low, high];
 }
 
 /**
@@ -309,23 +491,22 @@ export function analyzeCrossover(
   sub: FrequencyResponseData,
   crossoverHz?: number
 ): CrossoverAnalysis {
-  const detectedCrossover = crossoverHz || estimateCrossoverFrequency(mains, sub);
-  
-  // Find rolloff points
-  const subHighRolloff = findRolloffFrequency(sub, -3, 'ascending');
-  const mainsLowRolloff = findRolloffFrequency(mains, -3, 'descending');
+  const estimate = crossoverHz ? null : estimateCrossover(mains, sub);
+  const detectedCrossover = crossoverHz || estimate!.frequencyHz;
+  const crossoverSource = estimate?.source ?? 'specified';
 
-  // Determine overlap range
-  const overlapLow = Math.min(subHighRolloff, mainsLowRolloff) * 0.5;
-  const overlapHigh = Math.max(subHighRolloff, mainsLowRolloff) * 1.5;
+  const subHighRolloff = passbandRolloff(sub, detectedCrossover, 'sub');
+  const mainsLowRolloff = passbandRolloff(mains, detectedCrossover, 'mains');
+  const overlapRange = findOverlapBand(mains, sub, detectedCrossover);
 
   const noPhase = missingPhaseReason(mains, sub);
   if (noPhase !== null) {
     return {
       detected_crossover_hz: detectedCrossover,
+      crossover_source: crossoverSource,
       mains_rolloff_hz: mainsLowRolloff,
       sub_rolloff_hz: subHighRolloff,
-      overlap_range_hz: [overlapLow, overlapHigh],
+      overlap_range_hz: overlapRange,
       phase_at_crossover_mains_deg: null,
       phase_at_crossover_sub_deg: null,
       phase_difference_deg: null,
@@ -333,16 +514,16 @@ export function analyzeCrossover(
       phase_unavailable_reason: noPhase
     };
   }
-  
+
   // Get phase at crossover
   const phaseMainsAtCrossover = interpolatePhase(mains, detectedCrossover);
   const phaseSubAtCrossover = interpolatePhase(sub, detectedCrossover);
   const phaseDifference = calculatePhaseDifference(phaseSubAtCrossover, phaseMainsAtCrossover);
-  
+
   // Assess phase alignment quality
   let phaseQuality: 'excellent' | 'good' | 'fair' | 'poor';
   const absPhaseDiff = Math.abs(phaseDifference);
-  
+
   if (absPhaseDiff <= 30) {
     phaseQuality = 'excellent';
   } else if (absPhaseDiff <= 60) {
@@ -352,12 +533,13 @@ export function analyzeCrossover(
   } else {
     phaseQuality = 'poor';
   }
-  
+
   return {
     detected_crossover_hz: detectedCrossover,
+    crossover_source: crossoverSource,
     mains_rolloff_hz: mainsLowRolloff,
     sub_rolloff_hz: subHighRolloff,
-    overlap_range_hz: [overlapLow, overlapHigh],
+    overlap_range_hz: overlapRange,
     phase_at_crossover_mains_deg: phaseMainsAtCrossover,
     phase_at_crossover_sub_deg: phaseSubAtCrossover,
     phase_difference_deg: phaseDifference,
@@ -366,121 +548,219 @@ export function analyzeCrossover(
 }
 
 /**
- * Calculate optimal delay for sub/mains alignment
+ * Fit a straight line to the unwrapped sub-minus-mains phase across a band,
+ * weighted towards equal levels. The slope is the relative group delay; it is
+ * returned as the sub delay change (ms) that would cancel it. Null when the
+ * band holds too few points.
+ */
+function fitPhaseSlope(
+  mains: FrequencyResponseData,
+  sub: FrequencyResponseData,
+  band: [number, number],
+  invertPolarity: boolean
+): { adjustmentMs: number; residualDeg: number; points: number } | null {
+  const grid = sub.frequencies_hz.filter(f => f >= band[0] && f <= band[1]);
+  if (grid.length < MIN_SLOPE_POINTS) return null;
+
+  const unwrapped: number[] = [];
+  for (const f of grid) {
+    const wrapped = normalizePhase(interpolatePhase(sub, f) + (invertPolarity ? 180 : 0) - interpolatePhase(mains, f));
+    if (unwrapped.length === 0) {
+      unwrapped.push(wrapped);
+    } else {
+      const previous = unwrapped[unwrapped.length - 1];
+      unwrapped.push(previous + normalizePhase(wrapped - previous));
+    }
+  }
+  const weights = grid.map(f => {
+    const differenceDb = Math.abs(levelDifferenceDb(mains, sub, f));
+    return dbToLinear(-differenceDb);
+  });
+
+  let sw = 0, sx = 0, sy = 0;
+  for (let i = 0; i < grid.length; i++) {
+    sw += weights[i];
+    sx += weights[i] * grid[i];
+    sy += weights[i] * unwrapped[i];
+  }
+  const meanX = sx / sw;
+  const meanY = sy / sw;
+  let sxx = 0, sxy = 0;
+  for (let i = 0; i < grid.length; i++) {
+    sxx += weights[i] * (grid[i] - meanX) * (grid[i] - meanX);
+    sxy += weights[i] * (grid[i] - meanX) * (unwrapped[i] - meanY);
+  }
+  if (sxx <= 0) return null;
+  const slopeDegPerHz = sxy / sxx;
+  let residualSq = 0;
+  for (let i = 0; i < grid.length; i++) {
+    const fitted = meanY + slopeDegPerHz * (grid[i] - meanX);
+    residualSq += weights[i] * (unwrapped[i] - fitted) * (unwrapped[i] - fitted);
+  }
+  // A sub delay change of d seconds adds -360·f·d degrees, so cancelling slope s needs d = s / 360
+  return {
+    adjustmentMs: (slopeDegPerHz / 360) * 1000,
+    residualDeg: Math.sqrt(residualSq / sw),
+    points: grid.length
+  };
+}
+
+const roundMs = (ms: number): number => Math.round(ms * 10) / 10;
+
+/**
+ * Calculate optimal delay for sub/mains alignment.
  *
- * Uses phase matching at crossover frequency with group delay cross-check.
- * When invertPolarity is true, accounts for a 180-degree polarity flip first
- * so delay and polarity adjustments reinforce rather than cancel each other.
+ * Phase at the crossover is matched by a family of settings: delays one period
+ * apart, and, with the sub polarity flipped, the same family shifted by half a
+ * period. The phase slope (relative group delay) across the overlap band picks
+ * one. When the slope cannot be fitted, does not fit a straight line, or falls
+ * between two settings, the result is 'ambiguous' and lists the alternatives
+ * instead of presenting one of them as the answer.
  */
 export function calculateOptimalDelay(
   mains: FrequencyResponseData,
   sub: FrequencyResponseData,
   crossoverHz: number,
   currentDelayMs: number = 0,
-  invertPolarity: boolean = false
-): TimingRecommendation {
-  let confidence: ConfidenceLevel = 'high';
+  overlapRangeHz?: [number, number]
+): TimingRecommendation | AmbiguousTiming {
+  const band = overlapRangeHz ?? findOverlapBand(mains, sub, crossoverHz);
+  const periodMs = 1000 / crossoverHz;
+  const phaseDiff = calculatePhaseDifference(interpolatePhase(sub, crossoverHz), interpolatePhase(mains, crossoverHz));
+  // A sub delay change of d ms shifts sub phase by -360·f·d/1000 degrees
+  const baseMs = (phaseDiff / 360) * periodMs;
 
-  // Get phase at and around crossover
-  const phaseMainsAtCrossover = interpolatePhase(mains, crossoverHz);
-  const rawPhaseSubAtCrossover = interpolatePhase(sub, crossoverHz);
-  const phaseSubAtCrossover = invertPolarity
-    ? normalizePhase(rawPhaseSubAtCrossover + 180)
-    : rawPhaseSubAtCrossover;
+  const slope = fitPhaseSlope(mains, sub, band, false);
+  const centreMs = slope?.adjustmentMs ?? baseMs;
 
-  // Also check phase at frequencies around crossover for group delay estimation
-  const freqOffset = Math.max(1, crossoverHz * 0.1); // 10% offset
-  const phaseMainsLow = interpolatePhase(mains, crossoverHz - freqOffset);
-  const phaseMainsHigh = interpolatePhase(mains, crossoverHz + freqOffset);
-  const phaseSubLow = interpolatePhase(sub, crossoverHz - freqOffset);
-  const phaseSubHigh = interpolatePhase(sub, crossoverHz + freqOffset);
+  // Phase-matching settings within one period either side of the slope estimate
+  const alternatives: DelayAlternative[] = [];
+  for (const invert of [false, true]) {
+    const offsetMs = baseMs + (invert ? periodMs / 2 : 0);
+    const kLow = Math.ceil((centreMs - periodMs - offsetMs) / periodMs);
+    const kHigh = Math.floor((centreMs + periodMs - offsetMs) / periodMs);
+    for (let k = kLow; k <= kHigh; k++) {
+      const adjustment = offsetMs + k * periodMs;
+      alternatives.push({
+        adjustment_needed_ms: roundMs(adjustment),
+        optimal_delay_ms: roundMs(currentDelayMs + adjustment),
+        invert_polarity: invert
+      });
+    }
+  }
+  alternatives.sort((a, b) => Math.abs(a.adjustment_needed_ms - centreMs) - Math.abs(b.adjustment_needed_ms - centreMs));
 
-  // Estimate group delay (derivative of phase in degrees with respect to frequency):
-  // tau_g = -d(phi_rad)/(2*pi*df) = -d(phi_deg)/(360*df) seconds
-  const df = 2 * freqOffset;
-  const mainsGroupDelay = -normalizePhase(phaseMainsHigh - phaseMainsLow) / (360 * df);
-  const subGroupDelay = -normalizePhase(phaseSubHigh - phaseSubLow) / (360 * df);
+  const nearest = alternatives[0];
+  const distanceMs = Math.abs(nearest.adjustment_needed_ms - centreMs);
+  // Neighbouring settings are half a period apart; the slope must sit within a quarter of that
+  const resolvable = periodMs / 8;
 
-  // Group delay difference in seconds (how much sub lags mains; negative means sub arrives early)
-  const groupDelayDiffS = mainsGroupDelay - subGroupDelay;
-
-  // Calculate delay needed for phase alignment at crossover:
-  // Positive delay adds phase shift -360 * f * delay_s, so delay_s = (phi_sub - phi_mains) / (360 * f)
-  const phaseDiff = calculatePhaseDifference(phaseSubAtCrossover, phaseMainsAtCrossover);
-  const phaseDelayMs = crossoverHz > 0 ? (phaseDiff / (360 * crossoverHz)) * 1000 : 0;
-
-  let optimalDelayMs = currentDelayMs + phaseDelayMs;
-
-  // Clamp to reasonable range
-  if (optimalDelayMs < -20) {
-    optimalDelayMs = -20;
-    confidence = 'medium';
-  } else if (optimalDelayMs > 20) {
-    optimalDelayMs = 20;
-    confidence = 'medium';
+  let reason: string | null = null;
+  if (slope === null) {
+    reason = `Too few points in the overlap band (${band[0].toFixed(0)}-${band[1].toFixed(0)} Hz) to fit the phase slope`;
+  } else if (slope.residualDeg > MAX_SLOPE_RESIDUAL_DEG) {
+    reason = `The sub-minus-mains phase is not a straight line across the overlap band (${slope.residualDeg.toFixed(0)}° RMS from the fit), so the group delay does not identify the cycle`;
+  } else if (distanceMs > resolvable) {
+    reason = `The phase slope indicates ${slope.adjustmentMs.toFixed(1)} ms, between settings that align phase at ${crossoverHz.toFixed(0)} Hz`;
   }
 
-  // If group delay suggests a very different value, reduce confidence
-  const groupDelayMs = groupDelayDiffS * 1000;
-  if (Math.abs(groupDelayMs - phaseDelayMs) > 5) {
-    confidence = 'medium';
+  if (reason !== null) {
+    return {
+      status: 'ambiguous',
+      current_delay_ms: currentDelayMs,
+      group_delay_difference_ms: slope ? roundMs(slope.adjustmentMs) : null,
+      alternatives: alternatives.slice(0, 4),
+      reason: `${reason}. Settings ${(periodMs / 2).toFixed(1)} ms apart (a half cycle at ${crossoverHz.toFixed(0)} Hz, with a polarity flip) all align phase at the crossover; verify with a combined measurement before choosing one.`,
+      confidence: 'low'
+    };
   }
 
+  const confidence: ConfidenceLevel =
+    distanceMs <= resolvable / 2 && slope!.residualDeg <= MAX_SLOPE_RESIDUAL_DEG / 2 ? 'high' : 'medium';
   return {
     status: 'assessed',
     current_delay_ms: currentDelayMs,
-    optimal_delay_ms: Math.round(optimalDelayMs * 10) / 10,
-    adjustment_needed_ms: Math.round((optimalDelayMs - currentDelayMs) * 10) / 10,
-    alignment_method_used: 'phase_match',
+    optimal_delay_ms: nearest.optimal_delay_ms,
+    adjustment_needed_ms: nearest.adjustment_needed_ms,
+    invert_polarity: nearest.invert_polarity,
+    group_delay_difference_ms: roundMs(slope!.adjustmentMs),
+    alignment_method_used: 'phase_slope',
     confidence
   };
+}
+
+/** Level in dB of mains plus sub at one frequency, with a sub delay change and optional polarity flip. */
+function summedLevelDb(
+  mains: FrequencyResponseData,
+  sub: FrequencyResponseData,
+  frequencyHz: number,
+  delayMs: number,
+  invertPolarity: boolean
+): number {
+  const mainsMag = dbToLinear(interpolateSPL(mains, frequencyHz));
+  const subMag = dbToLinear(interpolateSPL(sub, frequencyHz));
+  const mainsPhase = interpolatePhase(mains, frequencyHz) * Math.PI / 180;
+  const subPhase = interpolatePhase(sub, frequencyHz) * Math.PI / 180
+    - 2 * Math.PI * frequencyHz * (delayMs / 1000)
+    + (invertPolarity ? Math.PI : 0);
+  const re = mainsMag * Math.cos(mainsPhase) + subMag * Math.cos(subPhase);
+  const im = mainsMag * Math.sin(mainsPhase) + subMag * Math.sin(subPhase);
+  return linearToDb(summedMagnitude(re, im, mainsMag, subMag));
 }
 
 /**
  * Analyze polarity recommendation
  *
  * Determines if flipping sub polarity from its current measured state
- * would improve summation at crossover.
+ * would improve summation at crossover, after an optional sub delay change.
  * Note: The measured `sub` phase already reflects `currentPolarity`.
  */
 export function analyzePolarity(
   mains: FrequencyResponseData,
   sub: FrequencyResponseData,
   crossoverHz: number,
-  currentPolarity: 'normal' | 'inverted' = 'normal'
+  currentPolarity: 'normal' | 'inverted' = 'normal',
+  delayAdjustmentMs: number = 0
 ): PolarityRecommendation {
-  // Get magnitude and phase at crossover (as currently measured)
-  const mainsMag = dbToLinear(interpolateSPL(mains, crossoverHz));
-  const subMag = dbToLinear(interpolateSPL(sub, crossoverHz));
-  const mainsPhase = interpolatePhase(mains, crossoverHz) * Math.PI / 180;
-  const subPhase = interpolatePhase(sub, crossoverHz) * Math.PI / 180;
-
-  // Combined magnitude with current measured polarity
-  const currentReal = mainsMag * Math.cos(mainsPhase) + subMag * Math.cos(subPhase);
-  const currentImag = mainsMag * Math.sin(mainsPhase) + subMag * Math.sin(subPhase);
-  const currentMag = Math.sqrt(currentReal * currentReal + currentImag * currentImag);
-
-  // Combined magnitude if we flip polarity by 180 degrees from current state
-  const invertedReal = mainsMag * Math.cos(mainsPhase) + subMag * Math.cos(subPhase + Math.PI);
-  const invertedImag = mainsMag * Math.sin(mainsPhase) + subMag * Math.sin(subPhase + Math.PI);
-  const invertedMag = Math.sqrt(invertedReal * invertedReal + invertedImag * invertedImag);
-
-  const currentDb = linearToDb(currentMag);
-  const invertedDb = linearToDb(invertedMag);
+  const currentDb = summedLevelDb(mains, sub, crossoverHz, delayAdjustmentMs, false);
+  const invertedDb = summedLevelDb(mains, sub, crossoverHz, delayAdjustmentMs, true);
   const improvement = invertedDb - currentDb;
-
   const shouldInvert = improvement > 1; // Only recommend if improvement > 1 dB
+  return polarityRecommendation(currentPolarity, shouldInvert, improvement);
+}
 
+function polarityRecommendation(
+  currentPolarity: 'normal' | 'inverted',
+  invert: boolean,
+  improvementDb: number
+): PolarityRecommendation {
   return {
     status: 'assessed',
     current_polarity: currentPolarity,
-    recommended_polarity: shouldInvert
+    recommended_polarity: invert
       ? (currentPolarity === 'normal' ? 'inverted' : 'normal')
       : currentPolarity,
-    invert_recommended: shouldInvert,
-    expected_improvement_db: Math.round(Math.max(0, improvement) * 10) / 10,
-    confidence: Math.abs(improvement) > 3 ? 'high' : 'medium'
+    invert_recommended: invert,
+    expected_improvement_db: Math.round(Math.max(0, improvementDb) * 10) / 10,
+    confidence: Math.abs(improvementDb) > 3 ? 'high' : 'medium'
   };
+}
+
+/**
+ * Polarity that goes with a resolved delay: the flip is part of the chosen
+ * setting, and its benefit is the summation gain at the crossover with that delay.
+ */
+function polarityForTiming(
+  mains: FrequencyResponseData,
+  sub: FrequencyResponseData,
+  crossoverHz: number,
+  currentPolarity: 'normal' | 'inverted',
+  timing: TimingRecommendation
+): PolarityRecommendation {
+  const withFlip = summedLevelDb(mains, sub, crossoverHz, timing.adjustment_needed_ms, true);
+  const withoutFlip = summedLevelDb(mains, sub, crossoverHz, timing.adjustment_needed_ms, false);
+  const improvement = withFlip - withoutFlip;
+  return polarityRecommendation(currentPolarity, timing.invert_polarity, improvement);
 }
 
 /**
@@ -518,7 +798,7 @@ export function predictCombinedResponse(
     // Sum in complex domain
     const realPart = mainsMag * Math.cos(mainsPhase) + subMag * Math.cos(subPhase);
     const imagPart = mainsMag * Math.sin(mainsPhase) + subMag * Math.sin(subPhase);
-    const combinedMag = Math.sqrt(realPart * realPart + imagPart * imagPart);
+    const combinedMag = summedMagnitude(realPart, imagPart, mainsMag, subMag);
     const combinedPhase = Math.atan2(imagPart, realPart) * 180 / Math.PI;
     
     frequencies_hz.push(freq);
@@ -574,7 +854,7 @@ export function analyzeSubIntegration(
 ): SubIntegrationAnalysis {
   const warnings: string[] = [];
   let overallConfidence: ConfidenceLevel = 'high';
-  
+
   // Validate inputs
   if (mains.frequencies_hz.length === 0) {
     warnings.push('No frequency data in mains measurement');
@@ -584,12 +864,20 @@ export function analyzeSubIntegration(
     warnings.push('No frequency data in sub measurement');
     overallConfidence = 'low';
   }
-  
+
   const currentDelayMs = options.current_sub_delay_ms || 0;
   const currentPolarity = options.current_sub_polarity || 'normal';
-  
+
   // Analyze crossover
   const crossoverAnalysis = analyzeCrossover(mains, sub, options.crossover_hz);
+  const crossoverHz = crossoverAnalysis.detected_crossover_hz;
+  if (crossoverAnalysis.crossover_source === 'rolloff') {
+    warnings.push(
+      `The sub and mains responses do not cross below ${CROSSOVER_SEARCH_MAX_HZ} Hz; the crossover (${crossoverHz.toFixed(0)} Hz) ` +
+      'is estimated from their roll-off points. Check the sub and mains levels.'
+    );
+    overallConfidence = 'low';
+  }
 
   // Phase, polarity, delay and summation all need phase data on both sides
   const noPhase = missingPhaseReason(mains, sub);
@@ -606,30 +894,40 @@ export function analyzeSubIntegration(
     };
   }
 
-  // Get polarity recommendation first so timing accounts for any recommended 180-deg flip
-  const polarityRecommendation = analyzePolarity(
-    mains,
-    sub,
-    crossoverAnalysis.detected_crossover_hz,
-    currentPolarity
-  );
-
-  // Get residual timing recommendation after applying recommended polarity flip
+  // Delay and polarity are one decision: the phase slope across the overlap band picks the setting
   const timingRecommendation = calculateOptimalDelay(
     mains,
     sub,
-    crossoverAnalysis.detected_crossover_hz,
+    crossoverHz,
     currentDelayMs,
-    polarityRecommendation.invert_recommended
+    crossoverAnalysis.overlap_range_hz
   );
 
-  // Calculate current and predicted summation using deltas relative to measured sub
-  const currentCombined = predictCombinedResponse(
-    mains,
-    sub,
-    0,
-    false
-  );
+  const currentCombined = predictCombinedResponse(mains, sub, 0, false);
+  const currentDip = calculateDipAtCrossover(currentCombined, crossoverHz);
+
+  if (timingRecommendation.status === 'ambiguous') {
+    warnings.push(`Sub delay is ambiguous: ${timingRecommendation.reason}`);
+    return {
+      crossover_analysis: crossoverAnalysis,
+      timing_recommendations: timingRecommendation,
+      polarity_recommendation: {
+        status: 'cannot_assess',
+        reason: 'Polarity depends on which of the delay alternatives is right (see timing_recommendations.alternatives); ' +
+          'each alternative states whether it flips the sub polarity.'
+      },
+      summation_prediction: {
+        status: 'assessed',
+        current_dip_at_crossover_db: Math.round(currentDip * 10) / 10,
+        predicted_dip_after_optimization_db: null,
+        improvement_db: null
+      },
+      confidence: 'low',
+      warnings
+    };
+  }
+
+  const polarityRecommendation = polarityForTiming(mains, sub, crossoverHz, currentPolarity, timingRecommendation);
 
   const optimizedCombined = predictCombinedResponse(
     mains,
@@ -637,30 +935,28 @@ export function analyzeSubIntegration(
     timingRecommendation.adjustment_needed_ms,
     polarityRecommendation.invert_recommended
   );
-  
-  const currentDip = calculateDipAtCrossover(currentCombined, crossoverAnalysis.detected_crossover_hz);
-  const optimizedDip = calculateDipAtCrossover(optimizedCombined, crossoverAnalysis.detected_crossover_hz);
-  
+  const optimizedDip = calculateDipAtCrossover(optimizedCombined, crossoverHz);
+
   const summationPrediction: SummationPrediction = {
     status: 'assessed',
     current_dip_at_crossover_db: Math.round(currentDip * 10) / 10,
     predicted_dip_after_optimization_db: Math.round(optimizedDip * 10) / 10,
     improvement_db: Math.round((currentDip - optimizedDip) * 10) / 10
   };
-  
+
   // Add warnings based on analysis
   if (crossoverAnalysis.phase_alignment_quality === 'poor') {
     warnings.push('Phase alignment at crossover is poor - consider adjusting sub position');
   }
-  
+
   if (Math.abs(timingRecommendation.adjustment_needed_ms) > 10) {
     warnings.push(`Large delay adjustment needed (${timingRecommendation.adjustment_needed_ms} ms) - verify measurements`);
   }
-  
+
   if (currentDip > 6) {
     warnings.push(`Significant dip at crossover (${currentDip.toFixed(1)} dB) - integration needs attention`);
   }
-  
+
   // Combine confidence from sub-analyses
   if (timingRecommendation.confidence === 'low' || polarityRecommendation.confidence === 'low') {
     overallConfidence = 'low';
@@ -669,7 +965,7 @@ export function analyzeSubIntegration(
       overallConfidence = 'medium';
     }
   }
-  
+
   return {
     crossover_analysis: crossoverAnalysis,
     timing_recommendations: timingRecommendation,

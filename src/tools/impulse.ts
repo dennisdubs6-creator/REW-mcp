@@ -14,6 +14,7 @@ import {
   calculateITDGap,
   calculateClarityMetrics
 } from '../analysis/index.js';
+import { reflectionSearch, type ReflectionSearch } from '../analysis/reflections.js';
 import type { ToolResponse, EarlyReflection, ClarityMetrics, ConfidenceLevel } from '../types/index.js';
 
 // Input schema
@@ -37,6 +38,8 @@ export interface ImpulseResult {
     peak_sample_index: number;
   };
   early_reflections: EarlyReflection[];
+  /** How reflections were searched for: on |sample| (full range) or on the envelope with bandwidth-scaled blanking (band-limited, e.g. a sub). */
+  reflection_search: ReflectionSearch & { note?: string };
   initial_time_delay_gap: {
     itd_ms: number;
     assessment: 'excellent' | 'good' | 'acceptable' | 'short' | 'poor';
@@ -106,6 +109,12 @@ export async function executeImpulse(input: ImpulseInput): Promise<ToolResponse<
     const directSound = findDirectSound(measurement.impulse_response);
 
     // Detect reflections (map schema field reflection_threshold_db -> threshold_db)
+    const search = reflectionSearch(measurement.impulse_response);
+    const searchNote = search.band_limited && search.upper_band_edge_hz !== null
+      ? `Band-limited measurement (upper band edge ${search.upper_band_edge_hz.toFixed(0)} Hz): reflections were searched on the envelope, ` +
+        `and arrivals within ${search.blanking_ms.toFixed(1)} ms of the direct sound cannot be separated from its own ringing, ` +
+        'so they are not reported here; they show up as peaks and nulls in the frequency response instead.'
+      : undefined;
     const reflections = detectReflections(measurement.impulse_response, {
       max_reflection_time_ms: maxReflectionTimeMs,
       threshold_db: reflectionThresholdDb
@@ -133,13 +142,14 @@ export async function executeImpulse(input: ImpulseInput): Promise<ToolResponse<
     // Calculate ITD gap (convert Infinity to analysis window ceiling for valid JSON serialization)
     const itdGap = calculateITDGap(directSound.arrival_time_ms, enhancedReflections);
     const itdMsSerializable = isFinite(itdGap.itd_ms) ? itdGap.itd_ms : maxReflectionTimeMs;
-    const itdNote = !isFinite(itdGap.itd_ms)
+    const itdAssessmentNote = !isFinite(itdGap.itd_ms)
       ? `No early reflections above ${reflectionThresholdDb} dB detected within ${maxReflectionTimeMs} ms window`
       : itdGap.assessment === 'excellent' || itdGap.assessment === 'good'
         ? 'Good separation between direct sound and first reflection'
         : itdGap.assessment === 'acceptable'
           ? 'Acceptable but could be improved with repositioning'
           : 'First reflection too close - may cause imaging issues';
+    const itdNote = searchNote ? `${itdAssessmentNote}. ${searchNote}` : itdAssessmentNote;
     
     // Calculate clarity metrics
     const clarityMetrics = calculateClarityMetrics(measurement.impulse_response);
@@ -229,6 +239,7 @@ export async function executeImpulse(input: ImpulseInput): Promise<ToolResponse<
       analysis_confidence: measurement.data_quality.confidence,
       direct_sound: directSound,
       early_reflections: enhancedReflections,
+      reflection_search: searchNote ? { ...search, note: searchNote } : search,
       initial_time_delay_gap: {
         itd_ms: itdMsSerializable,
         assessment: itdGap.assessment,

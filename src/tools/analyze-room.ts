@@ -409,7 +409,9 @@ function generateOverallSummary(
 
   if (sections.sub_integration) {
     const phaseInversion = sections.sub_integration.data.phase_inversion;
-    if (phaseInversion.status === 'cannot_assess') {
+    if (sections.sub_integration.data.analysis.timing_recommendations.status === 'ambiguous') {
+      summary += `Sub integration: delay is ambiguous by whole cycles at the crossover - verify the alternatives with a combined measurement. `;
+    } else if (phaseInversion.status === 'cannot_assess') {
       summary += `Sub integration: cannot assess phase, polarity or delay without phase data. `;
     } else if (phaseInversion.is_inverted) {
       summary += `Phase inversion detected at subwoofer crossover - polarity flip recommended. `;
