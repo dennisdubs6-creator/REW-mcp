@@ -19,6 +19,8 @@ import {
   startRewServer
 } from './test-support/index.js';
 import type { FrequencyResponseSpec, MeasurementFixture, RewTestServer, ToolJson } from './test-support/index.js';
+import { detectIssues } from './analysis/peaks-nulls.js';
+import type { FrequencyResponseData } from './types/index.js';
 
 interface ReportedIssue {
   kind: 'peak' | 'null';
@@ -182,6 +184,61 @@ describe('Comparison-findings ticket 06: feature frequency and baseline', () => 
         `${kind} at ${hz} Hz`
       ).toBe(true);
     }
-    expect(elapsedMs).toBeLessThan(2000);
+    // The 2 s bound is the ticket's figure for a development machine (about
+    // 0.4 s there; 15 s before this ticket). A CI runner, or any run under
+    // coverage instrumentation, is several times slower, so the bound is not
+    // asserted there: the scaling test below guards the same regression on
+    // any machine.
+    if (!slowedRun()) expect(elapsedMs).toBeLessThan(2000);
+  });
+
+  it('detection time grows far slower than the square of the number of points', { timeout: 180_000 }, () => {
+    // 8 times the points. Measured on this code: about 13 times the time (18
+    // under coverage). On the code before this ticket, whose flank scan read
+    // every point for every candidate: about 86 times. The bound sits between,
+    // with a factor of two on each side, and does not depend on the machine.
+    const small = fastestDetectionMs(4_096, 3);
+    const large = fastestDetectionMs(32_768, 2);
+    expect(large / small).toBeLessThan(40);
   });
 });
+
+/** True on a CI runner or under coverage instrumentation, where wall-clock bounds for a development machine do not hold. */
+function slowedRun(): boolean {
+  const worker = (globalThis as { __vitest_worker__?: { config?: { coverage?: { enabled?: boolean } } } }).__vitest_worker__;
+  return Boolean(process.env.CI) || worker?.config?.coverage?.enabled === true;
+}
+
+/** The linear-spaced response of the timing tests: `points` points up to 24 kHz, four features and seeded noise. */
+function linearResponse(points: number): FrequencyResponseData {
+  const random = createSeededRandom(6);
+  const spacingHz = 24_000 / points;
+  const frequencies_hz: number[] = [];
+  const spl_db: number[] = [];
+  for (let i = 1; i <= points; i++) {
+    const hz = i * spacingHz;
+    frequencies_hz.push(hz);
+    spl_db.push(
+      75 +
+      parametricDb(hz, 63, 9, 8) +
+      parametricDb(hz, 110, -15, 8) +
+      parametricDb(hz, 1000, 6, 4) +
+      parametricDb(hz, 3000, -10, 5) +
+      0.3 * random.gaussian()
+    );
+  }
+  return { frequencies_hz, spl_db, phase_degrees: frequencies_hz.map(() => 0) };
+}
+
+/** Fastest of `runs` detections on a fresh `points`-point response, in ms (the fastest run is the least disturbed). */
+function fastestDetectionMs(points: number, runs: number): number {
+  detectIssues(linearResponse(points)); // warm up
+  let fastest = Infinity;
+  for (let run = 0; run < runs; run++) {
+    const response = linearResponse(points); // a new object each run, so nothing cached is reused
+    const started = performance.now();
+    detectIssues(response);
+    fastest = Math.min(fastest, performance.now() - started);
+  }
+  return fastest;
+}
