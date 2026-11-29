@@ -18,6 +18,8 @@ import {
   type FrequencyRange
 } from './rules.js';
 import { bandStats } from './band-stats.js';
+import { markNoiseLimitedNulls } from './signal-to-noise.js';
+import type { SignalToNoise } from '../types/signal-to-noise.js';
 
 type FeatureKind = 'peak' | 'null';
 
@@ -622,15 +624,21 @@ export function detectNulls(
  * Detect the issue list for a measurement: peaks and nulls under the shared
  * detection thresholds over `range` (default: the full analysed range).
  * Every tool that reports peaks or nulls calls this, so they all agree.
+ *
+ * With the measurement's signal-to-noise (`signalToNoiseOf`), a null whose
+ * bottom is within 10 dB of the noise in its band is marked
+ * `depth_is_lower_bound` (src/analysis/signal-to-noise.ts).
  */
 export function detectIssues(
   fr: FrequencyResponseData,
   range: FrequencyRange = FREQUENCY_RANGES.full,
-  thresholds: { peak_db: number; null_db: number } = DETECTION_THRESHOLDS
+  thresholds: { peak_db: number; null_db: number } = DETECTION_THRESHOLDS,
+  signalToNoise?: SignalToNoise
 ): DetectedIssues {
   const window = { min_frequency_hz: range[0], max_frequency_hz: range[1] };
   const peaks = detectPeaks(fr, { ...window, threshold_db: thresholds.peak_db });
-  const nulls = detectNulls(fr, { ...window, threshold_db: thresholds.null_db });
+  const detectedNulls = detectNulls(fr, { ...window, threshold_db: thresholds.null_db });
+  const nulls = signalToNoise ? markNoiseLimitedNulls(fr, detectedNulls, signalToNoise) : detectedNulls;
 
   const issues: DetectedIssue[] = [
     ...peaks.map(p => ({
@@ -645,7 +653,8 @@ export function detectIssues(
       frequency_hz: n.frequency_hz,
       magnitude_db: n.depth_db,
       q_factor: n.q_factor,
-      severity: n.severity
+      severity: n.severity,
+      ...(n.depth_is_lower_bound && { depth_is_lower_bound: true as const })
     }))
   ].sort((a, b) => a.frequency_hz - b.frequency_hz);
 

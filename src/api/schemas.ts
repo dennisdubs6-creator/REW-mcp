@@ -88,7 +88,9 @@ export const MeasurementSummarySchema = z.object({
   has_ir: z.boolean().optional(),
   has_fr: z.boolean().optional(),
   hasImpulse: z.boolean().optional(),
-  hasFrequencyResponse: z.boolean().optional()
+  hasFrequencyResponse: z.boolean().optional(),
+  /** REW's own broadband signal-to-noise, dB, when it sends one (semantics not documented); anything but a number reads as absent. */
+  signalToNoisedB: z.number().optional().catch(undefined)
 }).passthrough();
 
 export type MeasurementSummary = z.infer<typeof MeasurementSummarySchema>;

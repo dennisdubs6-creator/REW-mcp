@@ -218,9 +218,27 @@ On success the tool returns the result object below. On failure it returns
     "measurement_name": "Left Speaker Pre-GLM",
     "export_date": "2024-01-20T14:30:00Z",
     "source_description": "Microphone (Umik-1), Right channel"
+  },
+  "signal_to_noise": {
+    "status": "not_measured",
+    "reason": "The measurement has no impulse response, so there is no tail to read the noise from. ..."
   }
 }
 ```
+
+`signal_to_noise` is the per-octave-band signal-to-noise from an impulse
+response's tail (`docs/analysis-rules.md` "Signal-to-noise"). For an
+impulse-response export it is `{ "status": "measured", "method", "bands": [{ "center_hz", "status": "measured", "snr_db" } | { "center_hz", "status": "not_measurable", "reason" }] }`.
+Without an impulse response it is `not_measured` and carries no number. The
+noise is the response's own tail, not the room's ambient noise.
+
+`rew_api_get_measurement` runs the same data-quality checks on a measurement
+fetched from REW (point count, range, monotonic frequencies, phase, short
+impulse response, resolution), so its `data_quality` matches ingest of the
+same data instead of a fixed `high`. It also returns `signal_to_noise`
+(`not_measured` unless `include_ir: true`) and, when REW's measurement summary
+carries `signalToNoisedB`, `rew_signal_to_noise: { broadband_db, note }`:
+REW's own broadband figure, recorded only and not graded from.
 
 ### Error Response
 

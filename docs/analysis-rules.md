@@ -96,6 +96,21 @@ A broadband level offset is separated from frequency-dependent asymmetry. The of
 
 In the GLM pre/post comparison an *improved* peak reduced by at least 50% of its pre-GLM height is listed as a correction; a smaller reduction is a partial improvement; *unchanged*, *worsened* and *moved* peaks are never corrections. The GLM effectiveness score is the mean measured reduction (0–100% of pre-GLM height) over the pre-GLM peaks that did not move; with none, it is `not_measurable` with a reason.
 
+### Signal-to-noise
+
+Implemented in `src/analysis/signal-to-noise.ts`; reported as `signal_to_noise` by `rew_ingest_measurement`, `rew_api_get_measurement`, `rew_analyze_room`, `rew_analyze_room_modes` and `rew_optimize_room` (`get_recommendation`).
+
+- **What "noise" is here.** The stationary floor the impulse response decays into, found in each octave band by the same Lundeby search decay analysis uses (`searchNoiseFloor`, section 4). It is the noise in this measurement's impulse response. It is *not* the room's ambient noise measured on its own (an RTA or SPL reading with nothing playing), and it is not REW's `signalToNoisedB`.
+- **Bands.** Octave bands with nominal centres 31.5 Hz to 16 kHz, edges at the centre × 2^(±½), up to 90 % of Nyquist. Each band is the impulse response through the decay band filter (6th-order Butterworth, run over the time-reversed response).
+- **Signal.** The band's energy above the noise: the squared filtered response from its peak to where the decay meets the noise, less the noise energy, plus the extrapolated decay beyond that point.
+- **Noise.** The noise energy per sample times the impulse response's full length: the noise a frequency response computed from the whole response holds.
+- **Figure.** `snr_db = 10·log10(signal / noise)` per band. It is how far the band's frequency response stands above the noise in it. A longer impulse response holds more noise and reads lower; a frequency response REW computed from a shorter window holds less, so the figure errs low. On synthetic responses with noise 40 dB below the peak it is within 3 dB of the true band ratio from 63 Hz to 4 kHz (`src/ticket-cf-13-signal-to-noise-limits-claims.test.ts`).
+- **Not measurable.** A band is `not_measurable`, with the reason, when the filter cannot settle in the response, no noise floor is found, or the decay is still falling at the end (the noise is below what the response shows). In a narrow low band a noise-dominated tail can fluctuate enough to read as still decaying; the band then has no figure. No figure is ever substituted.
+- **Not measured.** Without an impulse response, or with no measurable band, `signal_to_noise` is `{ "status": "not_measured", "reason" }`: no number anywhere, never 0 dB.
+- **Nulls near the noise.** A stored measurement's frequency response is taken to be the same measurement as its impulse response (as `rew_api_get_measurement` with `include_ir: true` returns them), so a band's energy-mean level in the frequency response stands for the band's energy. The noise level in the frequency response's dB scale is that level less the band's `snr_db`. A null whose bottom is less than 10 dB above it (`SNR_NULL_MARGIN_DB`, a default to revisit) is noise-limited: it carries `depth_is_lower_bound: true` and `noise_level_db`, its text reads "at least N dB", and the call lists `low_snr`. Noise fills a null in, so the true null may be deeper.
+- **In cause grading.** A noise-limited depth is a lower bound, never a measurement. If even the lower bound is deeper than a surface can cut (its deepest null plus 3 dB), the surface is still ruled out (`explains_depth: false`); otherwise `explains_depth` is `null` (unknown), so the depth never supports a `likely` grade.
+- **REW's figure.** When REW's measurement summary carries `signalToNoisedB`, `rew_api_get_measurement` records it as `rew_signal_to_noise.broadband_db` and on the stored measurement. What REW measures with it was not verified, so nothing is graded from it; it is not the per-band figure.
+
 ### Speed of sound
 
 c = 343 m/s (≈ 1125.3 ft/s), used for room modes, reflection path lengths and quarter-wavelength boundary distances.

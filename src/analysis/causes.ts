@@ -45,6 +45,12 @@ export interface FeatureForCauses {
   frequency_hz: number;
   /** A null's depth below its baseline, dB (positive); checked against what a boundary can cut. */
   depth_db?: number;
+  /**
+   * True when the null reaches the noise (src/analysis/signal-to-noise.ts): it
+   * is at least `depth_db` deep, so its depth can rule a surface out but never
+   * supports a grade.
+   */
+  depth_is_lower_bound?: boolean;
 }
 
 /**
@@ -111,10 +117,19 @@ export function boundaryMatchChance(frequencyHz: number, predictions: PredictedN
  * `deepestDb`: no deeper than that plus `BOUNDARY_NULL_GRADING.depth_margin_db`.
  * Null when the depth is not known. The one place a null's depth enters the
  * boundary-null grade.
+ *
+ * A noise-limited depth (`depthIsLowerBound`) is only a lower bound: deeper
+ * than the surface can cut still rules it out (false), but otherwise the true
+ * depth is unknown (null), so it never raises a grade.
  */
-export function boundaryExplainsDepth(depthDb: number | undefined, deepestDb: number): boolean | null {
+export function boundaryExplainsDepth(
+  depthDb: number | undefined,
+  deepestDb: number,
+  depthIsLowerBound = false
+): boolean | null {
   if (depthDb === undefined || !isFinite(depthDb)) return null;
-  return depthDb <= deepestDb + BOUNDARY_NULL_GRADING.depth_margin_db;
+  const explains = depthDb <= deepestDb + BOUNDARY_NULL_GRADING.depth_margin_db;
+  return depthIsLowerBound && explains ? null : explains;
 }
 
 /**
@@ -162,7 +177,8 @@ function matchingBoundaryNulls(
   frequencyHz: number,
   depthDb: number | undefined,
   placement: CausePlacement,
-  dimensionsM: RoomDimensions
+  dimensionsM: RoomDimensions,
+  depthIsLowerBound = false
 ): { matches: PredictedBoundaryNull[]; chance: number } {
   const predicted = firstOrderReflections(placement.source, placement.listener, dimensionsM)
     .map(reflection => ({ reflection, predicted: predictedBoundaryNull(reflection) }));
@@ -178,7 +194,7 @@ function matchingBoundaryNulls(
         predicted_range_hz: p.range_hz,
         path_difference_m: reflection.path_difference_m,
         deepest_null_db: deepest,
-        explains_depth: boundaryExplainsDepth(depthDb, deepest),
+        explains_depth: boundaryExplainsDepth(depthDb, deepest, depthIsLowerBound),
         confirmed_by_impulse_response: confirmed === undefined ? null : confirmed.includes(reflection.surface)
       };
     });
@@ -208,12 +224,15 @@ function describePrediction(p: PredictedBoundaryNull): string {
 }
 
 /** What the depth, the chance and the impulse response say about one matching surface. */
-function describeSupport(p: PredictedBoundaryNull, depthDb: number | undefined): string {
+function describeSupport(p: PredictedBoundaryNull, depthDb: number | undefined, depthIsLowerBound = false): string {
   const name = `the ${surfaceName(p.surface)}`;
   const parts: string[] = [];
   if (p.explains_depth === false) {
-    parts.push(`this null is ${depthDb!.toFixed(1)} dB deep, more than ${p.deepest_null_db.toFixed(1)} dB ` +
-      `plus ${BOUNDARY_NULL_GRADING.depth_margin_db} dB, so ${name} alone cannot explain its depth`);
+    parts.push(`this null is ${depthIsLowerBound ? 'at least ' : ''}${depthDb!.toFixed(1)} dB deep, more than ` +
+      `${p.deepest_null_db.toFixed(1)} dB plus ${BOUNDARY_NULL_GRADING.depth_margin_db} dB, so ${name} alone cannot explain its depth`);
+  } else if (p.explains_depth === null && depthIsLowerBound) {
+    parts.push(`the null reaches the measurement's noise, so its true depth is unknown and whether ${name} can cut it ` +
+      'is not checked; its depth supports no grade');
   } else if (p.explains_depth === null) {
     parts.push(`the null's depth was not given, so whether ${name} can cut it is not checked`);
   }
@@ -281,7 +300,8 @@ function sbirCandidate(
   frequencyHz: number,
   depthDb: number | undefined,
   dimensionsM?: RoomDimensions,
-  placement?: CausePlacement
+  placement?: CausePlacement,
+  depthIsLowerBound = false
 ): CandidateCause | undefined {
   const metres = SPEED_OF_SOUND_M_S / (4 * frequencyHz);
   const feet = metres / METRES_PER_FOOT;
@@ -289,13 +309,13 @@ function sbirCandidate(
     `${hz(frequencyHz)} (quarter-wave cancellation)`;
 
   if (placement && dimensionsM) {
-    const { matches, chance } = matchingBoundaryNulls(frequencyHz, depthDb, placement, dimensionsM);
+    const { matches, chance } = matchingBoundaryNulls(frequencyHz, depthDb, placement, dimensionsM, depthIsLowerBound);
     const chanceText = `the predicted ranges of the six surfaces cover ${percent(chance)} of the ±½-octave band around ` +
       `${hz(frequencyHz)}, so a null at a random frequency would match one ${percent(chance)} of the time`;
     if (matches.length > 0) {
       const likely = matches.some(p => supportsLikely(p, chance));
       const support = matches
-        .map(p => describeSupport(p, depthDb))
+        .map(p => describeSupport(p, depthDb, depthIsLowerBound))
         .filter(text => text.length > 0);
       if (placement.impulse_reflection_surfaces === undefined) {
         support.push('the measurement has no impulse response that could show the reflection');
@@ -306,11 +326,12 @@ function sbirCandidate(
         evidence:
           `The given positions of speaker ${placement.speaker_id} and the listener predict a boundary null here from ` +
           `${matches.map(describePrediction).join(' and from ')}; this null is at ${hz(frequencyHz)}` +
-          (depthDb !== undefined ? `, ${depthDb.toFixed(1)} dB deep` : '') + `. Chance: ${chanceText}` +
+          (depthDb !== undefined ? `, ${depthIsLowerBound ? 'at least ' : ''}${depthDb.toFixed(1)} dB deep` : '') +
+          `. Chance: ${chanceText}` +
           (support.length > 0 ? `; ${support.join('; ')}` : '') + '. ' +
           (likely
             ? 'A prediction from a rigid rectangular room: confirm by changing that distance and re-measuring.'
-            : matches.some(p => p.confirmed_by_impulse_response === true)
+            : matches.some(p => p.confirmed_by_impulse_response === true && p.explains_depth === false)
               ? 'The null is deeper than that reflection can cut, so another cause adds to it: confirm by changing that distance and re-measuring.'
               : 'A position match alone does not make it likely: confirm by changing that distance and re-measuring.'),
         quarter_wave_distance: { metres, feet },
@@ -437,14 +458,14 @@ export function assessCauses(
   const listed: Array<CandidateCause | undefined> = below
     ? [
         roomModeCandidate(feature.kind, f, dimensionsM, placed ? placement : undefined),
-        feature.kind === 'null' ? sbirCandidate(f, feature.depth_db, dimensionsM, placement) : boundaryGainCandidate()
+        feature.kind === 'null' ? sbirCandidate(f, feature.depth_db, dimensionsM, placement, feature.depth_is_lower_bound === true) : boundaryGainCandidate()
       ]
     : feature.kind === 'null'
       ? [
           reflectionCandidate(),
           speakerResponseCandidate(feature.kind, transition.hz),
           placed && f <= BOUNDARY_NULL_GRADING.max_frequency_hz
-            ? sbirCandidate(f, feature.depth_db, dimensionsM, placement)
+            ? sbirCandidate(f, feature.depth_db, dimensionsM, placement, feature.depth_is_lower_bound === true)
             : undefined
         ]
       : [speakerResponseCandidate(feature.kind, transition.hz), reflectionCandidate()];

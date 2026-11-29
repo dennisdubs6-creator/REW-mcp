@@ -5,6 +5,7 @@
  */
 
 import type { CauseAssessment } from './causes.js';
+import type { SignalToNoise } from './signal-to-noise.js';
 
 // ============================================================================
 // Speaker and Measurement Metadata
@@ -139,6 +140,13 @@ export interface StoredMeasurement {
    * when it was not measured; validation then assumes 1 dB.
    */
   repeatability?: MeasurementRepeatability;
+  /**
+   * REW's own broadband `signalToNoisedB` from its measurement summary, when
+   * REW sent one (`rew_api_get_measurement`). Recorded only: what REW measures
+   * with it is not verified, so no claim is graded from it. The per-band
+   * figure is computed from the impulse response (src/analysis/signal-to-noise.ts).
+   */
+  rew_signal_to_noise_db?: number;
 }
 
 // ============================================================================
@@ -317,6 +325,14 @@ export interface DetectedNull {
   mode_correlation_assessment?: ModeCorrelationAssessment;
   /** Candidate causes, graded from the evidence given (set by the tools that advise on it). */
   causes?: CauseAssessment;
+  /**
+   * Present (true) when the null's bottom is within 10 dB of the noise in its
+   * octave band (src/analysis/signal-to-noise.ts): the null is at least
+   * `depth_db` deep, and its depth does not raise any cause's grade.
+   */
+  depth_is_lower_bound?: true;
+  /** The noise level in its band, in the frequency response's dB scale; present with `depth_is_lower_bound`. */
+  noise_level_db?: number;
 }
 
 // ============================================================================
@@ -569,4 +585,6 @@ export interface IngestResult {
   quick_stats: QuickStats;
   data_quality: DataQuality;
   parsed_file_metadata: ParsedFileMetadata;
+  /** Per octave band from the impulse response's tail; `not_measured` (no figure) without an impulse response. */
+  signal_to_noise: SignalToNoise;
 }

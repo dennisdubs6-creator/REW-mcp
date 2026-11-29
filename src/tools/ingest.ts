@@ -9,7 +9,8 @@ import { parseREWExport } from '../parser/index.js';
 import { measurementStore } from '../store/measurement.js';
 import { calculateQuickStats, lowResolutionWarning, pointsPerOctave } from '../analysis/index.js';
 import { MIN_POINTS_PER_OCTAVE_FOR_PEAKS } from '../analysis/rules.js';
-import type { StoredMeasurement, IngestResult, ToolResponse } from '../types/index.js';
+import type { StoredMeasurement, IngestResult, ToolResponse, DataQuality, FrequencyResponseData } from '../types/index.js';
+import { signalToNoiseOf } from '../analysis/signal-to-noise.js';
 import type { ParseResult, ParsedImpulseResponse } from '../parser/index.js';
 import { tuiEventBus } from '../events/index.js';
 
@@ -64,16 +65,7 @@ export async function executeIngest(input: IngestInput): Promise<ToolResponse<In
     
     // Resolution is computed once here and carried on the measurement for every analysis.
     const hasFR = parsed.frequency_response.frequencies_hz.length > 0;
-    const points_per_octave = hasFR ? pointsPerOctave(parsed.frequency_response.frequencies_hz) : 0;
-    const data_quality = hasFR && points_per_octave < MIN_POINTS_PER_OCTAVE_FOR_PEAKS
-      ? {
-          ...parsed.data_quality,
-          warnings: [
-            ...parsed.data_quality.warnings,
-            { type: 'peaks_may_be_missed', message: lowResolutionWarning(points_per_octave), severity: 'warning' as const }
-          ]
-        }
-      : parsed.data_quality;
+    const { data_quality, points_per_octave } = withResolutionCheck(parsed.data_quality, parsed.frequency_response);
 
     const measurement: StoredMeasurement = {
       id,
@@ -120,7 +112,8 @@ export async function executeIngest(input: IngestInput): Promise<ToolResponse<In
       },
       quick_stats,
       data_quality,
-      parsed_file_metadata: parsed.parsed_metadata
+      parsed_file_metadata: parsed.parsed_metadata,
+      signal_to_noise: signalToNoiseOf(measurement)
     };
     
     tuiEventBus.emit('workflow:measurement_ingested', {
@@ -152,6 +145,30 @@ export async function executeIngest(input: IngestInput): Promise<ToolResponse<In
       suggestion: 'Check server logs for details'
     };
   }
+}
+
+/**
+ * The last data-quality check, on top of the parser's: a frequency response
+ * under the resolution peak detection needs gets a `peaks_may_be_missed`
+ * warning. Returns the response's points per octave (0 without one). Ingest
+ * and `rew_api_get_measurement` both end with it.
+ */
+export function withResolutionCheck(
+  quality: DataQuality,
+  fr: FrequencyResponseData
+): { data_quality: DataQuality; points_per_octave: number } {
+  if (fr.frequencies_hz.length === 0) return { data_quality: quality, points_per_octave: 0 };
+  const points_per_octave = pointsPerOctave(fr.frequencies_hz);
+  const data_quality = points_per_octave < MIN_POINTS_PER_OCTAVE_FOR_PEAKS
+    ? {
+        ...quality,
+        warnings: [
+          ...quality.warnings,
+          { type: 'peaks_may_be_missed', message: lowResolutionWarning(points_per_octave), severity: 'warning' as const }
+        ]
+      }
+    : quality;
+  return { data_quality, points_per_octave };
 }
 
 /**

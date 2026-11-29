@@ -12,7 +12,22 @@ import { MeasurementIdSchema } from '../api/schemas.js';
 import { measurementStore } from '../store/measurement.js';
 import { calculateQuickStats } from '../analysis/peaks-nulls.js';
 import { REWApiError } from '../api/rew-api-error.js';
-import type { StoredMeasurement, ToolResponse } from '../types/index.js';
+import { combineDataQuality, frequencyResponseQuality, impulseResponseQuality } from '../parser/index.js';
+import { withResolutionCheck } from './ingest.js';
+import { impulseSignalToNoise } from '../analysis/signal-to-noise.js';
+import type { DataQuality, StoredMeasurement, ToolResponse } from '../types/index.js';
+import type { SignalToNoise } from '../types/signal-to-noise.js';
+
+/** Why `rew_signal_to_noise` is recorded and not graded from. */
+const REW_SNR_NOTE =
+  "REW's own broadband figure from its measurement summary (signalToNoisedB). What REW measures with it is not " +
+  'documented here, so it is recorded only: no claim is graded from it. signal_to_noise is the per-band figure.';
+
+/** Per-band signal-to-noise when the impulse response was not fetched. */
+const IR_NOT_FETCHED: SignalToNoise = {
+  status: 'not_measured',
+  reason: 'The impulse response was not fetched, so there is no tail to read the noise from. Fetch with include_ir: true to measure it.'
+};
 
 // Input schema
 export const ApiGetMeasurementInputSchema = z.object({
@@ -45,6 +60,12 @@ export interface ApiGetMeasurementResult {
     has_impulse_data: boolean;
     overall_level_db: number;
   };
+  /** The same checks an ingested file gets; not a fixed `high`. */
+  data_quality: DataQuality;
+  /** Per octave band from the impulse response's tail; `not_measured` (no figure) without one. */
+  signal_to_noise: SignalToNoise;
+  /** REW's broadband figure, only when its measurement summary carries one. */
+  rew_signal_to_noise?: { broadband_db: number; note: string };
   quick_stats?: {
     bass_avg_db: number;
     midrange_avg_db: number;
@@ -111,6 +132,16 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
     // Calculate quick stats
     const quick_stats = calculateQuickStats(frequencyResponse);
 
+    // The same data-quality checks an ingested export gets
+    const checked = combineDataQuality(
+      // REW's frequency-response endpoint always offers a phase array; the client fills zeros when it sends none
+      frequencyResponseQuality(frequencyResponse.frequencies_hz, frequencyResponse.phase_degrees, true),
+      ...(impulseResponse ? [impulseResponseQuality(impulseResponse.samples.length)] : [])
+    );
+    const { data_quality, points_per_octave } = withResolutionCheck(checked, frequencyResponse);
+    const signal_to_noise = impulseResponse ? impulseSignalToNoise(impulseResponse) : IR_NOT_FETCHED;
+    const rewSnr = measurementData.signal_to_noise_db;
+
     // Determine data type
     let data_type: 'frequency_response' | 'impulse_response' | 'combined';
     if (frequencyResponse.frequencies_hz.length > 0 && impulseResponse) {
@@ -139,18 +170,16 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
           notes: metadata.notes || `Fetched from REW API: ${measurementData.name}`
         },
         timestamp: new Date().toISOString(),
-        frequency_response: frequencyResponse,
+        frequency_response: { ...frequencyResponse, points_per_octave },
         impulse_response: impulseResponse || undefined,
         quick_stats,
-        data_quality: {
-          confidence: 'high',
-          warnings: []
-        },
+        data_quality,
         parsed_file_metadata: {
           source_description: `REW API: ${measurementData.name}`,
           measurement_name: measurementData.name
         },
-        rew_uuid: validated.measurement_uuid
+        rew_uuid: validated.measurement_uuid,
+        ...(rewSnr !== undefined && { rew_signal_to_noise_db: rewSnr })
       };
 
       measurementStore.store(storedMeasurement);
@@ -173,6 +202,9 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
         overall_level_db: frequencyResponse.spl_db.reduce((a, b) => a + b, 0) / frequencyResponse.spl_db.length
       },
       quick_stats,
+      data_quality,
+      signal_to_noise,
+      ...(rewSnr !== undefined && { rew_signal_to_noise: { broadband_db: rewSnr, note: REW_SNR_NOTE } }),
       stored: validated.store_measurement
     };
 

@@ -9,6 +9,8 @@ import { z } from 'zod';
 import { measurementStore, measurementNotFound } from '../store/measurement.js';
 import { tuiEventBus } from '../events/index.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
+import { signalToNoiseOf } from '../analysis/signal-to-noise.js';
+import type { SignalToNoise } from '../types/signal-to-noise.js';
 import { compareFeatures } from '../analysis/feature-matching.js';
 import { broadbandLevelOffset, channelDeviation, deviationAfterOffset } from '../analysis/band-stats.js';
 import { FREQUENCY_RANGES, LR_DEVIATION_DB, LR_LEVEL_TRIM_MIN_DB } from '../analysis/rules.js';
@@ -102,6 +104,8 @@ export interface GetRecommendationResult extends GuardrailFields {
   total_issues: number;
   /** The shared peak/null issue list for the measurement. */
   detected_issues: IssueList;
+  /** The measurement's per-band signal-to-noise; null depths are checked against it. */
+  signal_to_noise: SignalToNoise;
   /** The speaker and listener positions the causes were graded with, as given. */
   room_positions_used?: RoomPositionsUsed;
   /** Max left/right deviation in the balance band, when L/R measurements were given. */
@@ -214,7 +218,8 @@ async function getRecommendation(
   const featureCauses: CauseAssessment[] = [];
 
   // 1. Detect peaks and nulls (shared issue list; each keeps its own severity)
-  const detected = detectIssues(measurement.frequency_response);
+  const signalToNoise = signalToNoiseOf(measurement);
+  const detected = detectIssues(measurement.frequency_response, undefined, undefined, signalToNoise);
 
   // Each detected peak and null reaches the recommendation generator as data
   // (kind, frequency, depth, Q) with its candidate causes, graded from the
@@ -231,7 +236,11 @@ async function getRecommendation(
   const placed = causePlacement(placement.status === 'used' ? placement.placement : undefined, dimensionsM, measurement.impulse_response);
   features.forEach(feature => {
     const causes = assessCauses(
-      { kind: feature.kind, frequency_hz: feature.frequency_hz, ...(feature.kind === 'null' && { depth_db: feature.magnitude_db }) },
+      {
+        kind: feature.kind,
+        frequency_hz: feature.frequency_hz,
+        ...(feature.kind === 'null' && { depth_db: feature.magnitude_db, depth_is_lower_bound: feature.depth_is_lower_bound })
+      },
       dimensionsM,
       placed
     );
@@ -342,6 +351,7 @@ async function getRecommendation(
     causes: featureCauses,
     features: detected.list.issues,
     subIntegration: subAnalysisResult,
+    nullNoise: { measurementId: measurement.id, signalToNoise, nulls: detected.nulls },
     gaps
   });
 
@@ -365,6 +375,7 @@ async function getRecommendation(
         priority_rank: 1,
         total_issues: 0,
         detected_issues: detected.list,
+        signal_to_noise: signalToNoise,
         ...positionsUsed,
         lr_deviation_db: lrDeviationDb,
         sub_integration: subNotAssessed,
@@ -411,6 +422,7 @@ async function getRecommendation(
       priority_rank: 1,
       total_issues: allIssues.length,
       detected_issues: detected.list,
+      signal_to_noise: signalToNoise,
       ...positionsUsed,
       lr_deviation_db: lrDeviationDb,
       sub_integration: subNotAssessed,

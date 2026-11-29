@@ -362,6 +362,8 @@ Axial modes are typically strongest and most problematic.
   "analysis_type": "room_mode_analysis",
   "analysis_confidence": "high",
 
+  "signal_to_noise": { "status": "not_measured", "reason": "The measurement has no impulse response, ..." },
+
   "detected_issues": {
     "frequency_range_hz": [20, 300],
     "thresholds": { "peak_db": 3, "null_db": -3 },
@@ -458,6 +460,12 @@ Axial modes are typically strongest and most problematic.
       "causes": { "...": "as above" }
     }
   ],
+
+  // With an impulse response in the measurement (rew_api_get_measurement include_ir: true),
+  // signal_to_noise is measured per octave band and a null whose bottom is within 10 dB of
+  // the noise in its band adds "depth_is_lower_bound": true and "noise_level_db": it is at
+  // least depth_db deep, the call lists low_snr, and its depth raises no cause's grade
+  // (docs/analysis-rules.md "Signal-to-noise"). Without one, snr_not_measured is listed.
   
   "theoretical_room_modes": [
     {

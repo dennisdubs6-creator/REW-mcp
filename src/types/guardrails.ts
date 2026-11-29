@@ -36,7 +36,9 @@
  * - `alignment_fallback`: the target alignment band held no measurement points;
  * - `partial_range`: the requested range extends beyond the measured data;
  * - `feature_within_repeatability`: a change is under twice the measured repeatability, so it counts as unchanged;
- * - `repeatability_not_measured`: no measured repeatability, the 1 dB unchanged bound is assumed.
+ * - `repeatability_not_measured`: no measured repeatability, the 1 dB unchanged bound is assumed;
+ * - `low_snr`: a null's bottom is within 10 dB of the noise in its band, so it is at least that deep;
+ * - `snr_not_measured`: no per-band signal-to-noise (no impulse response, or no noise floor in a null's band), so null depths are not checked against the noise.
  */
 export type LimitationCode =
   | 'low_frequency_resolution'
@@ -68,7 +70,9 @@ export type LimitationCode =
   | 'alignment_fallback'
   | 'partial_range'
   | 'feature_within_repeatability'
-  | 'repeatability_not_measured';
+  | 'repeatability_not_measured'
+  | 'low_snr'
+  | 'snr_not_measured';
 
 export interface ConfidenceLimitation {
   code: LimitationCode;

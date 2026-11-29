@@ -33,6 +33,8 @@ import {
   type GLMComparisonResult
 } from '../interpretation/glm-comparison.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
+import { signalToNoiseOf } from '../analysis/signal-to-noise.js';
+import type { SignalToNoise } from '../types/signal-to-noise.js';
 import type { CauseAssessment } from '../types/causes.js';
 import { causePlacement } from '../analysis/causes.js';
 import type { DetectedIssue } from '../types/issues.js';
@@ -74,6 +76,8 @@ export interface AnalyzeRoomResult extends GuardrailFields {
   overall_severity: 'significant' | 'moderate' | 'minor' | 'negligible';
   /** The shared issue list (same as every other analysis tool reports). */
   detected_issues: IssueList;
+  /** The primary measurement's per-band signal-to-noise; null depths are checked against it. */
+  signal_to_noise: SignalToNoise;
   /** The speaker and listener positions the causes were graded with, as given. */
   room_positions_used?: RoomPositionsUsed;
   /** With `chart: true`: the SVG chart of the measured response, read with resources/read. */
@@ -154,7 +158,8 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     let subAnalysisForLimits: SubIntegrationAnalysis | undefined;
 
     // 1. Peaks and Nulls Analysis (always run on primary measurement)
-    const detected = detectIssues(primaryMeasurement.frequency_response);
+    const signalToNoise = signalToNoiseOf(primaryMeasurement);
+    const detected = detectIssues(primaryMeasurement.frequency_response, undefined, undefined, signalToNoise);
     const { peaks, nulls } = detected;
     // Converted to metres once, here; every analysis below takes metres
     const dimensionsM = roomDimensionsInMetres(validated.room_dimensions);
@@ -355,6 +360,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       overall_summary: overallSummary,
       overall_severity: overallSeverity,
       detected_issues: detected.list,
+      signal_to_noise: signalToNoise,
       top_recommendations: topRecommendations,
       analysis_sections: analysisSections,
       ...(placement.status === 'used' && { room_positions_used: placement.positions_used }),
@@ -367,6 +373,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
         causes: [...peaksNullsInterpretation.data.peaks, ...peaksNullsInterpretation.data.nulls].map(f => f.causes),
         features: detected.list.issues,
         subIntegration: subAnalysisForLimits,
+        nullNoise: { measurementId: primaryMeasurement.id, signalToNoise, nulls },
         gaps
       })
     };

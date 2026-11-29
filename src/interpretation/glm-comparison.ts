@@ -11,6 +11,7 @@
  */
 
 import { detectIssues } from '../analysis/peaks-nulls.js';
+import { signalToNoiseOf } from '../analysis/signal-to-noise.js';
 import { bandRangeDb } from '../analysis/band-stats.js';
 import { compareFeatures } from '../analysis/feature-matching.js';
 import { measuredRepeatability, repeatabilityPhrase } from '../analysis/repeatability.js';
@@ -109,7 +110,9 @@ export function compareGLMCalibration(
     FREQUENCY_RANGES.glm,
     measuredRepeatability(preMeasurement, postMeasurement)
   );
-  const postNulls = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm).nulls;
+  const postNulls = detectIssues(
+    postMeasurement.frequency_response, FREQUENCY_RANGES.glm, undefined, signalToNoiseOf(postMeasurement)
+  ).nulls;
 
   const glm_successes: GLMCorrection[] = [];
   const glm_observations: GLMObservation[] = [];
@@ -346,7 +349,11 @@ function averageReduction(corrections: GLMCorrection[]): number {
  */
 function createGLMBeyondScope(null_: DetectedNull, room: GLMRoomContext): GLMBeyondScope {
   // Graded with the caller's room evidence (none from rew_interpret_with_glm_context)
-  const causes = assessCauses({ kind: 'null', frequency_hz: null_.frequency_hz, depth_db: null_.depth_db }, room.dimensionsM, room.placement);
+  const causes = assessCauses(
+    { kind: 'null', frequency_hz: null_.frequency_hz, depth_db: null_.depth_db, depth_is_lower_bound: null_.depth_is_lower_bound },
+    room.dimensionsM,
+    room.placement
+  );
   const advice = adviseOnFeature(nullAsIssue(null_), causes, { glmInUse: true });
 
   const recommended_solutions: GLMBeyondScope['recommended_solutions'] = [{
@@ -397,7 +404,9 @@ function createGLMBeyondScope(null_: DetectedNull, room: GLMRoomContext): GLMBey
  * Lists no corrections and reports effectiveness as not measurable.
  */
 export function analyzePostOnly(postMeasurement: StoredMeasurement, room: GLMRoomContext = {}): GLMComparisonResult {
-  const { peaks, nulls } = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm);
+  const { peaks, nulls } = detectIssues(
+    postMeasurement.frequency_response, FREQUENCY_RANGES.glm, undefined, signalToNoiseOf(postMeasurement)
+  );
 
   const glm_persistent = nulls
     .filter(n => n.depth_db >= SEVERITY_BANDS_DB.significant)

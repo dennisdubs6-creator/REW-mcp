@@ -48,7 +48,8 @@ function hz(frequency: number): string {
 export function featureLabel(feature: DetectedIssue): string {
   const kind = feature.kind === 'peak' ? 'Peak' : 'Null';
   const q = typeof feature.q_factor === 'number' ? `Q ${feature.q_factor.toFixed(1)}` : 'Q undetermined';
-  return `${kind} at ${hz(feature.frequency_hz)} (${feature.magnitude_db.toFixed(1)} dB, ${q})`;
+  const atLeast = feature.depth_is_lower_bound ? 'at least ' : '';
+  return `${kind} at ${hz(feature.frequency_hz)} (${atLeast}${feature.magnitude_db.toFixed(1)} dB, ${q})`;
 }
 
 /** Short name of a candidate cause for an action sentence. */

@@ -65,6 +65,12 @@ export interface MeasurementData {
     start_time?: string;
     notes?: string;
   };
+  /**
+   * REW's `signalToNoisedB` from the measurement summary, when it sends a
+   * finite number. REW's own broadband figure; what it measures is not
+   * documented, so it is recorded, not graded from.
+   */
+  signal_to_noise_db?: number;
 }
 
 export interface FrequencyResponseOptions {
@@ -757,6 +763,9 @@ export class REWApiClient {
     }
 
     const data = response.data as Record<string, unknown>;
+    // REW 0.9.9's MeasurementSummary; a missing or non-numeric figure is left out, never 0
+    const summary = MeasurementSummarySchema.safeParse(data);
+    const snr = summary.success ? summary.data.signalToNoisedB : undefined;
 
     return {
       uuid: (data.uuid as string) || uuid,
@@ -765,7 +774,8 @@ export class REWApiClient {
         sample_rate_hz: data.sampleRate as number | undefined,
         start_time: data.startTime as string | undefined,
         notes: data.notes as string | undefined
-      }
+      },
+      ...(snr !== undefined && Number.isFinite(snr) && { signal_to_noise_db: snr })
     };
   }
 
