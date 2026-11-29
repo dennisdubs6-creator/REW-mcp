@@ -42,8 +42,8 @@ This document compiles authoritative external sources used in this documentation
 | Resource | URL | Content |
 |----------|-----|---------|
 | MCP Documentation | https://modelcontextprotocol.io/ | Main documentation site |
-| Tools Specification | https://modelcontextprotocol.io/specification/2025-06-18/server/tools | Tool definition spec |
-| Resources | https://modelcontextprotocol.io/specification/2025-06-18/server/resources | Resource handling |
+| Tools Specification | https://modelcontextprotocol.io/specification/2025-11-25/server/tools | Tool definition, `outputSchema`, `structuredContent`, error handling |
+| Resources | https://modelcontextprotocol.io/specification/2025-11-25/server/resources | Resource handling |
 
 ### MCP Tool Requirements (from specification)
 
@@ -220,5 +220,5 @@ This documentation should be updated when:
 
 Last verified: January 2024
 REW version referenced: 5.31+
-MCP specification version: 2025-06-18
+MCP specification version: 2025-11-25 (`@modelcontextprotocol/sdk` 1.32.2)
 GLM version referenced: GLM 4

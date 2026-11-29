@@ -338,7 +338,8 @@ describe('the generator is stopped on every failure path', () => {
 
   it('workflow check_levels stops the generator when Check levels is refused', async () => {
     server.use(http.post(`${BASE}/measure/command`, () => HttpResponse.json({ message: 'no' }, { status: 500 })));
-    await rew.callOk('rew_api_measure_workflow', { action: 'check_levels' });
+    const out = await rew.call('rew_api_measure_workflow', { action: 'check_levels' });
+    expect(out.isError).toBe(true);
     expect(rewState.sent.filter(s => s.path === '/generator/command').map(s => s.body)).toEqual([{ command: 'Stop', parameters: [] }]);
   });
 });
@@ -391,7 +392,7 @@ function toolFiles(): Map<string, string> {
     for (const name of m[1].split(',').map(n => n.trim())) fileOf.set(name, `${m[2]}.ts`);
   }
   const files = new Map<string, string>();
-  for (const m of index.matchAll(/case '(\w+)':\s*result = await (\w+)\(/g)) {
+  for (const m of index.matchAll(/^\s+(rew_\w+): (\w+),?$/gm)) {
     const file = fileOf.get(m[2]);
     if (file) files.set(m[1], file);
   }

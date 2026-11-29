@@ -86,17 +86,19 @@ answer `validation_error`. Accepted ids are still passed through
 
 ## Output
 
-Returns connection status:
-- `status` - "connected" or "error"
+On success:
+- `status` - `"connected""
 - `rew_version` - REW version string from `GET /version` (e.g. `"5.40 Beta 153"`); absent if REW does not answer it
 - `measurements_available` - Number of measurements in REW. Both the keyed object REW 5.40 (API 0.9.9) returns from `GET /measurements` and the array older versions return are counted. Any other response fails the connection with a message saying what was received.
 - `api_capabilities` - Pro features, blocking mode availability. REW's API does not report the licence, so `pro_features` is always `false`; a Pro-only command answers with a licence error instead.
-- `error_message` - Why the connection failed (on `status: "error"`)
 - `diagnostics` - Connection diagnostics (see below)
+
+A failed connection is an error result (`isError: true`):
+`{ "status": "error", "error_type": "connection_error", "message": "<why it failed>", "suggestion", "details": { "diagnostics": {...} } }`.
 
 ### Diagnostics Object
 
-When connection fails, the diagnostics object provides detailed troubleshooting info:
+The diagnostics object, in a success and in a failed connection's `details`:
 - `server_responding` - Whether any server responded at the URL
 - `openapi_available` - Whether the REW OpenAPI spec was found
 - `api_version` - API version from OpenAPI spec (if available)

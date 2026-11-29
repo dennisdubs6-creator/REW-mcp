@@ -4,8 +4,10 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
 
 ## MCP Tool Definition
 
-> **Reference**: MCP Tools Specification (Protocol Version 2025-06-18)
-> https://modelcontextprotocol.io/specification/2025-06-18/server/tools
+> **Reference**: MCP Tools Specification (Protocol Version 2025-11-25)
+> https://modelcontextprotocol.io/specification/2025-11-25/server/tools
+>
+> The `outputSchema` below is a hand-written guide to the fields. The schema the server declares in `tools/list` is generated from `GLMInterpretResult` (`src/tools/glm-interpret.ts`); where the two differ, the declared one is right.
 
 ```json
 {

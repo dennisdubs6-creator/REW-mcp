@@ -4,8 +4,10 @@ Parses and stores REW measurement data for subsequent analysis.
 
 ## MCP Tool Definition
 
-> **Reference**: MCP Tools Specification (Protocol Version 2025-06-18)
-> https://modelcontextprotocol.io/specification/2025-06-18/server/tools
+> **Reference**: MCP Tools Specification (Protocol Version 2025-11-25)
+> https://modelcontextprotocol.io/specification/2025-11-25/server/tools
+>
+> The `outputSchema` below is a hand-written guide to the fields. The schema the server declares in `tools/list` is generated from `IngestResult` (`src/types/index.ts`); where the two differ, the declared one is right.
 
 ```json
 {
@@ -183,7 +185,8 @@ User-provided context for the measurement:
 
 ## Output Specification
 
-On success the tool returns the result object below. On failure it returns
+On success the tool returns the result object below, as JSON text and as
+`structuredContent`. On failure it returns
 `{ "status": "error", "error_type", "message", "suggestion" }` with
 `isError: true`.
 

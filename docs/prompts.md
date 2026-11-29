@@ -2,8 +2,10 @@
 
 This document describes the prompts exposed by the REW MCP server (source: `src/prompts/`).
 
-> **Reference**: MCP Prompts Specification (Protocol Version 2025-06-18)
-> https://modelcontextprotocol.io/specification/2025-06-18/server/prompts
+> **Reference**: MCP Prompts Specification (Protocol Version 2025-11-25)
+> https://modelcontextprotocol.io/specification/2025-11-25/server/prompts
+>
+> The server declares the `prompts` capability without `listChanged`: the four prompts are fixed and no `notifications/prompts/list_changed` is sent.
 
 ## Overview
 

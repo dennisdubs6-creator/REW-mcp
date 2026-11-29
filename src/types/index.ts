@@ -560,6 +560,8 @@ export interface ToolResponse<T> {
   error_type?: string;
   message?: string;
   suggestion?: string;
+  /** On an error: what the tool knows about the failure, e.g. a connection's diagnostics. */
+  details?: unknown;
 }
 
 export interface IngestResult {

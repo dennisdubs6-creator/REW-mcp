@@ -27,14 +27,13 @@ export const ApiConnectInputSchema = z.object({
 export type ApiConnectInput = z.infer<typeof ApiConnectInputSchema>;
 
 export interface ApiConnectResult {
-  status: 'connected' | 'error';
+  status: 'connected';
   rew_version?: string;
   measurements_available: number;
   api_capabilities: {
     pro_features: boolean;
     blocking_mode: boolean;
   };
-  error_message?: string;
   diagnostics?: {
     server_responding: boolean;
     openapi_available: boolean;
@@ -83,17 +82,13 @@ export async function executeApiConnect(input: ApiConnectInput): Promise<ToolRes
 
     if (!connectionStatus.connected) {
       activeClient = null;
-      
+
       return {
-        status: 'success',
-        data: {
-          status: 'error',
-          measurements_available: 0,
-          api_capabilities: {
-            pro_features: false,
-            blocking_mode: false
-          },
-          error_message: connectionStatus.error_message || 'Failed to connect to REW API',
+        status: 'error',
+        error_type: 'connection_error',
+        message: connectionStatus.error_message || 'Failed to connect to REW API',
+        suggestion: 'Start REW with its API enabled (Preferences → API → Start, or launch REW with -api), then connect again',
+        details: {
           diagnostics: {
             server_responding: healthCheck.server_responding,
             openapi_available: healthCheck.openapi_available,

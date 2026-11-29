@@ -14,7 +14,7 @@ The REW MCP server exposes tools across six categories. Each tool follows an act
 ### Setup
 
 - **`rew_api_connect`** -- Establish connection to a running REW instance. Default port 4735. Must call before any other API tool. Returns REW version, measurement count, and capability flags (pro_features, blocking_mode).
-- **`rew_api_audio`** -- Configure audio devices. Actions: `status`, `list_devices`, `set_input`, `set_output`, `set_sample_rate`. Use to select the measurement microphone and output device before measuring.
+- **`rew_api_audio`** -- Configure audio devices. Actions: `status`, `list_devices`, `set_input`, `set_output`, `set_sample_rate`, `get_channels`, `set_input_channel`, `set_output_mapping`, `get_output_cal`. Use to select the measurement microphone and output device before measuring.
 - **`rew_api_check_levels`** -- Read input levels and classify into zones: CLIPPING, HOT, OPTIMAL (-20 to -10 dBFS), LOW, VERY_LOW. Blocks measurement for CLIPPING or VERY_LOW zones. Provides per-channel RMS/peak and L/R mismatch detection (>3 dB triggers warning).
 
 ### Sound and the level cap
@@ -30,7 +30,7 @@ Every tool that plays sound (`rew_api_measure` sweep/spl, `rew_api_generator` st
 
 - **`rew_api_measure`** -- Direct measurement control. Actions: `status`, `sweep`, `spl`, `cancel`, `configure`. Sweep measurements require REW Pro license.
 - **`rew_api_measurement_session`** -- Guided L/R/Sub measurement sequence with persistent session state. Actions: `start_session` (create new session, get UUID), `measure` (trigger measurement for a channel: left/right/sub), `get_status` (check progress or list active sessions), `stop_session`. Enforces sequence order: left -> right -> sub -> complete. Auto-names measurements with session prefix.
-- **`rew_api_measure_workflow`** -- Orchestrated measurement workflow. Actions: `setup` (auto-configure devices), `check_levels`, `calibrate_level`, `measure` (single sweep), `measure_sequence` (L/R or multi-position). Handles device selection, blocking mode, and result retrieval.
+- **`rew_api_measure_workflow`** -- Orchestrated measurement workflow. Actions: `setup` (auto-configure devices), `check_levels`, `calibrate_level`, `measure` (single sweep), `measure_sequence` (L/R or multi-position), `get_status`. Handles device selection, blocking mode, and result retrieval.
 
 ### Analysis
 

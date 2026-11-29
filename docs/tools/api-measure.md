@@ -104,8 +104,12 @@ Without `mode`, return the current mode as `playback_mode` /
 `configure` refuses a `level_db` above the cap before sending anything.
 
 Every action returns `action`, `success` and `message`; `sweep` and `spl`
-add `playback`. A sweep refused for
-lack of a Pro license sets `pro_license_required: true`. A swept measurement
+add `playback`. An action REW does not carry out (a refused sweep, a setting
+REW would not take) is an error result (`isError: true`):
+`{ "status": "error", "error_type": "action_failed", "message", "details" }`,
+with that report, `success: false`, in `details`. A sweep refused for lack of
+a Pro license has `error_type: "license_error"` and
+`details.pro_license_required: true`. A swept measurement
 exists only in REW until fetched with `rew_api_get_measurement`.
 
 ## Level cap

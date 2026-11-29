@@ -5,7 +5,14 @@
  */
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  CallToolRequestSchema,
+  ErrorCode,
+  ListToolsRequestSchema,
+  McpError,
+  type CallToolResult,
+  type Tool
+} from '@modelcontextprotocol/sdk/types.js';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 
 import { executeIngest, IngestInputSchema } from './ingest.js';
@@ -37,6 +44,8 @@ import { executeApiGroups, ApiGroupsInputSchema } from './api-groups.js';
 import { executeApiRTA, ApiRTAInputSchema } from './api-rta.js';
 import { CHART_MIME_TYPE, type ChartReference } from '../charts/chart-store.js';
 import { DEFAULT_MAX_LEVEL_DBFS, MAX_LEVEL_ENV } from './level-cap.js';
+import { OUTPUT_SCHEMAS } from './output-schemas.generated.js';
+import type { ToolResponse } from '../types/index.js';
 
 /**
  * MCP tool annotations (`ToolAnnotations` in @modelcontextprotocol/sdk). A
@@ -74,6 +83,94 @@ function chartLink(data: unknown): { type: 'resource_link'; uri: string; name: s
   return { type: 'resource_link', uri: chart.uri, name: chart.title ?? 'Response chart', mimeType: CHART_MIME_TYPE };
 }
 
+/** Each tool's handler. Inputs are validated by the tool itself. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const TOOL_HANDLERS: Record<string, (args: any) => Promise<ToolResponse<unknown>>> = {
+  rew_ingest_measurement: executeIngest,
+  rew_compare_measurements: executeCompare,
+  rew_analyze_room_modes: executeRoomModes,
+  rew_analyze_decay: executeDecay,
+  rew_analyze_impulse: executeImpulse,
+  rew_interpret_with_glm_context: executeGLMInterpret,
+  rew_average_measurements: executeAveraging,
+  rew_api_connect: executeApiConnect,
+  rew_api_list_measurements: executeApiListMeasurements,
+  rew_api_get_measurement: executeApiGetMeasurement,
+  rew_compare_to_target: executeTargetCompare,
+  rew_api_measure: executeApiMeasure,
+  rew_api_audio: executeApiAudio,
+  rew_api_generator: executeApiGenerator,
+  rew_api_spl_meter: executeApiSPLMeter,
+  rew_api_measure_workflow: executeApiMeasureWorkflow,
+  rew_api_calibrate_spl: executeApiCalibrateSPL,
+  rew_api_check_levels: executeApiCheckLevels,
+  rew_api_measurement_session: executeApiMeasurementSession,
+  rew_analyze_room: executeAnalyzeRoom,
+  rew_optimize_room: executeOptimizeRoom,
+  rew_api_measurement_commands: executeApiMeasurementCommands,
+  rew_api_measurement_eq: executeApiMeasurementEQ,
+  rew_api_import: executeApiImport,
+  rew_api_eq: executeApiEQ,
+  rew_api_groups: executeApiGroups,
+  rew_api_rta: executeApiRTA
+};
+
+/** Adds the generated `outputSchema` to each tool that returns structured content. */
+function withOutputSchemas<T extends { name: string }>(tools: T[]): Array<T & Pick<Tool, 'outputSchema'>> {
+  return tools.map((tool) => {
+    const outputSchema = OUTPUT_SCHEMAS[tool.name];
+    return outputSchema ? { ...tool, outputSchema } : tool;
+  });
+}
+
+/**
+ * The error a tool result reports, if it reports one. A live REW tool states a
+ * REW action that did not succeed as `success: false` in its data; that is an
+ * error, not a successful call.
+ */
+function errorOf(result: ToolResponse<unknown>): ToolResponse<unknown> | undefined {
+  if (result.status === 'error') return result;
+  const data = result.data as { success?: unknown; message?: unknown; pro_license_required?: unknown } | null | undefined;
+  if (data && typeof data === 'object' && data.success === false) {
+    return {
+      status: 'error',
+      error_type: data.pro_license_required === true ? 'license_error' : 'action_failed',
+      message: typeof data.message === 'string' ? data.message : 'The REW action did not succeed',
+      details: data
+    };
+  }
+  return undefined;
+}
+
+/**
+ * The MCP result for a tool response. A success carries its data as JSON text
+ * and, for a tool with an output schema, as `structuredContent` (the same
+ * object). An error carries `isError: true` and one JSON text block:
+ * `{status: "error", error_type, message, suggestion?, details?}`.
+ */
+function toCallToolResult(name: string, result: ToolResponse<unknown>): CallToolResult {
+  const error = errorOf(result);
+  if (error) {
+    const { status, error_type, message, suggestion, details } = error;
+    return {
+      content: [{ type: 'text', text: JSON.stringify({ status, error_type, message, suggestion, details }) }],
+      isError: true
+    };
+  }
+  const text = JSON.stringify(result.data);
+  const chart = chartLink(result.data);
+  return {
+    content: [
+      { type: 'text', text },
+      // A chart asked for with chart: true is also linked, for clients that show resource links
+      ...(chart ? [chart] : [])
+    ],
+    // Parsed from the text, so it is exactly what a client reading the text sees
+    ...(OUTPUT_SCHEMAS[name] ? { structuredContent: JSON.parse(text) as Record<string, unknown> } : {}),
+    isError: false
+  };
+}
+
 /**
  * Register all tools with the MCP server
  */
@@ -81,7 +178,7 @@ export function registerTools(server: Server): void {
   // List tools handler
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     return {
-      tools: [
+      tools: withOutputSchemas([
         {
           name: 'rew_ingest_measurement',
           title: 'REW Measurement Ingestion',
@@ -177,7 +274,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_api_audio',
           title: 'Configure REW Audio',
-          description: 'Configure REW audio devices via API. Actions: status, list_devices, set_input, set_output, set_sample_rate. Use to select measurement mic and output device. Annotated for its set actions, which change REW\'s devices, sample rate and channels.',
+          description: 'Configure REW audio devices via API. Actions: status, list_devices, set_input, set_output, set_sample_rate, get_channels, set_input_channel (channel), set_output_mapping (mapping), get_output_cal. Use to select measurement mic and output device. Annotated for its set actions, which change REW\'s devices, sample rate and channels.',
           inputSchema: zodToJsonSchema(ApiAudioInputSchema),
           annotations: annotate('Configure REW Audio', CHANGES_REW_SETTING)
         },
@@ -198,7 +295,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_api_measure_workflow',
           title: 'REW Measurement Workflow',
-          description: 'Complete measurement workflow orchestration. Actions: setup (auto-configure devices), check_levels (verify signal chain), calibrate_level (target SPL), measure (single sweep), measure_sequence (L/R or multi-position). Handles device selection, blocking mode, and result retrieval automatically. Note: Sweep measurements require REW Pro license. Plays sound: check_levels, calibrate_level, measure and measure_sequence play noise or sweeps; annotated for them. ' + CAP,
+          description: 'Complete measurement workflow orchestration. Actions: setup (auto-configure devices), check_levels (verify signal chain), calibrate_level (target SPL), measure (single sweep), measure_sequence (L/R or multi-position), get_status (devices and measurement count). Handles device selection, blocking mode, and result retrieval automatically. Note: Sweep measurements require REW Pro license. Plays sound: check_levels, calibrate_level, measure and measure_sequence play noise or sweeps; annotated for them. ' + CAP,
           inputSchema: zodToJsonSchema(ApiMeasureWorkflowInputSchema),
           annotations: annotate('REW Measurement Workflow', PLAYS_SOUND)
         },
@@ -272,158 +369,29 @@ export function registerTools(server: Server): void {
           inputSchema: zodToJsonSchema(ApiRTAInputSchema),
           annotations: annotate('Real-Time Analyzer', CHANGES_REW_SETTING)
         }
-      ]
+      ])
     };
   });
 
   // Call tool handler
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
-    
+    const execute = TOOL_HANDLERS[name];
+    if (!execute) {
+      // A tool that does not exist is a protocol error (MCP 2025-11-25, "Error Handling")
+      throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${name}`);
+    }
+
+    let result: ToolResponse<unknown>;
     try {
-      let result;
-      
-      switch (name) {
-        case 'rew_ingest_measurement':
-          result = await executeIngest(args as any);
-          break;
-          
-        case 'rew_compare_measurements':
-          result = await executeCompare(args as any);
-          break;
-          
-        case 'rew_analyze_room_modes':
-          result = await executeRoomModes(args as any);
-          break;
-          
-        case 'rew_analyze_decay':
-          result = await executeDecay(args as any);
-          break;
-          
-        case 'rew_analyze_impulse':
-          result = await executeImpulse(args as any);
-          break;
-          
-        case 'rew_interpret_with_glm_context':
-          result = await executeGLMInterpret(args as any);
-          break;
-          
-        case 'rew_average_measurements':
-          result = await executeAveraging(args as any);
-          break;
-          
-        case 'rew_api_connect':
-          result = await executeApiConnect(args as any);
-          break;
-          
-        case 'rew_api_list_measurements':
-          result = await executeApiListMeasurements(args as any);
-          break;
-          
-        case 'rew_api_get_measurement':
-          result = await executeApiGetMeasurement(args as any);
-          break;
-          
-        case 'rew_compare_to_target':
-          result = await executeTargetCompare(args as any);
-          break;
-          
-        case 'rew_api_measure':
-          result = await executeApiMeasure(args as any);
-          break;
-          
-        case 'rew_api_audio':
-          result = await executeApiAudio(args as any);
-          break;
-          
-        case 'rew_api_generator':
-          result = await executeApiGenerator(args as any);
-          break;
-          
-        case 'rew_api_spl_meter':
-          result = await executeApiSPLMeter(args as any);
-          break;
-          
-        case 'rew_api_measure_workflow':
-          result = await executeApiMeasureWorkflow(args as any);
-          break;
-
-        case 'rew_api_calibrate_spl':
-          result = await executeApiCalibrateSPL(args as any);
-          break;
-
-        case 'rew_api_check_levels':
-          result = await executeApiCheckLevels(args as any);
-          break;
-
-        case 'rew_api_measurement_session':
-          result = await executeApiMeasurementSession(args as any);
-          break;
-
-        case 'rew_analyze_room':
-          result = await executeAnalyzeRoom(args as any);
-          break;
-
-        case 'rew_optimize_room':
-          result = await executeOptimizeRoom(args as any);
-          break;
-
-        case 'rew_api_measurement_commands':
-          result = await executeApiMeasurementCommands(args as any);
-          break;
-
-        case 'rew_api_measurement_eq':
-          result = await executeApiMeasurementEQ(args as any);
-          break;
-
-        case 'rew_api_import':
-          result = await executeApiImport(args as any);
-          break;
-
-        case 'rew_api_eq':
-          result = await executeApiEQ(args as any);
-          break;
-
-        case 'rew_api_groups':
-          result = await executeApiGroups(args as any);
-          break;
-
-        case 'rew_api_rta':
-          result = await executeApiRTA(args as any);
-          break;
-
-        default:
-          // Per MCP spec: Protocol errors (unknown tool) should throw Error
-          // to be handled as JSON-RPC error, not tool execution error
-          throw new Error(`Unknown tool: ${name}`)
-      }
-      
-      // Format response per MCP specification
-      const chart = result.status === 'success' ? chartLink(result.data) : undefined;
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify(result.status === 'success' ? result.data : result)
-          },
-          // A chart asked for with chart: true is also linked, for clients that show resource links
-          ...(chart ? [chart] : [])
-        ],
-        isError: result.status === 'error'
-      };
-      
+      result = await execute(args ?? {});
     } catch (error) {
-      return {
-        content: [{
-          type: 'text',
-          text: JSON.stringify({
-            status: 'error',
-            error_type: 'internal_error',
-            message: error instanceof Error ? error.message : 'Unknown error occurred'
-          })
-        }],
-        isError: true
+      result = {
+        status: 'error',
+        error_type: 'internal_error',
+        message: error instanceof Error ? error.message : 'Unknown error occurred'
       };
     }
+    return toCallToolResult(name, result);
   });
 }

@@ -4,8 +4,10 @@ Analyzes the impulse response of a stored measurement to detect early reflection
 
 ## MCP Tool Definition
 
-> **Reference**: MCP Tools Specification (Protocol Version 2025-06-18)
-> https://modelcontextprotocol.io/specification/2025-06-18/server/tools
+> **Reference**: MCP Tools Specification (Protocol Version 2025-11-25)
+> https://modelcontextprotocol.io/specification/2025-11-25/server/tools
+>
+> The `outputSchema` below is a hand-written guide to the fields. The schema the server declares in `tools/list` is generated from `ImpulseResult` (`src/tools/impulse.ts`); where the two differ, the declared one is right.
 
 ```json
 {

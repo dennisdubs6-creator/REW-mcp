@@ -139,10 +139,11 @@ describe('a Pro-only command REW refuses says a Pro licence is needed', () => {
       http.post(`${BASE}/measure/command`, () => new HttpResponse(text, { status, headers: { 'Content-Type': 'text/plain' } })),
       ...sweepReadHandlers()
     );
-    const out = await r.callOk('rew_api_measure', { action: 'sweep' });
+    const { isError, json: out } = await r.call('rew_api_measure', { action: 'sweep' });
 
-    expect(out.success).toBe(false);
-    expect(out.pro_license_required).toBe(true);
+    expect(isError).toBe(true);
+    expect(out.error_type).toBe('license_error');
+    expect(out.details.pro_license_required).toBe(true);
     expect(String(out.message)).toMatch(/Pro upgrade licence/);
     expect(String(out.message)).toContain(`HTTP ${status}`);
     if (text) expect(String(out.message)).toContain(text);

@@ -64,11 +64,17 @@ afterEach(async () => {
 });
 afterAll(() => server.close());
 
-async function connectWith(measurementsBody: unknown) {
+async function connectOutcome(measurementsBody: unknown) {
   server.use(...rewHandlers(measurementsBody));
   const started = await startRewServer();
   rew = started;
-  return started.callOk('rew_api_connect', {});
+  return started.call('rew_api_connect', {});
+}
+
+async function connectWith(measurementsBody: unknown) {
+  const { isError, json } = await connectOutcome(measurementsBody);
+  if (isError) throw new Error(`rew_api_connect failed: ${JSON.stringify(json)}`);
+  return json;
 }
 
 describe('rew_api_connect on REW 0.9.9', () => {
@@ -90,10 +96,12 @@ describe('rew_api_connect on REW 0.9.9', () => {
   });
 
   it('reports an unrecognised measurement list instead of zero measurements', async () => {
-    const out = await connectWith({ measurements: 'unexpected' });
+    const { isError, json: out } = await connectOutcome({ measurements: 'unexpected' });
+    expect(isError).toBe(true);
     expect(out.status).toBe('error');
-    expect(out.error_message).toMatch(/GET \/measurements/);
-    expect(out.error_message).toMatch(/measurements/);
+    expect(out.error_type).toBe('connection_error');
+    expect(out.message).toMatch(/GET \/measurements/);
+    expect(out.message).toMatch(/measurements/);
   });
 });
 
