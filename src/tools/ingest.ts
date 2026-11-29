@@ -9,6 +9,7 @@ import { parseREWExport } from '../parser/index.js';
 import { measurementStore } from '../store/measurement.js';
 import { calculateQuickStats } from '../analysis/index.js';
 import type { StoredMeasurement, IngestResult, ToolResponse } from '../types/index.js';
+import type { ParseResult, ParsedImpulseResponse } from '../parser/index.js';
 import { tuiEventBus } from '../events/index.js';
 
 // Input schema
@@ -35,14 +36,10 @@ export async function executeIngest(input: IngestInput): Promise<ToolResponse<In
     // Parse the file
     const parsed = parseREWExport(validated.file_contents);
     
-    // Check if we have valid data
-    if (parsed.frequency_response.frequencies_hz.length === 0 && !parsed.impulse_response) {
-      return {
-        status: 'error',
-        error_type: 'parse_error',
-        message: 'No valid frequency response or impulse response data found in file',
-        suggestion: 'Ensure the file is a valid REW text export (Frequency Response or Impulse Response)'
-      };
+    // Reject an export that yielded no usable data for its type
+    const unusable = describeUnusableData(parsed);
+    if (unusable) {
+      return { status: 'error', error_type: 'parse_error', ...unusable };
     }
     
     // Generate ID and create stored measurement
@@ -103,7 +100,8 @@ export async function executeIngest(input: IngestInput): Promise<ToolResponse<In
         has_impulse_data: hasIR,
         overall_level_db: hasFR
           ? parsed.frequency_response.spl_db.reduce((a, b) => a + b, 0) / parsed.frequency_response.spl_db.length
-          : 0
+          : 0,
+        ...(parsed.impulse_response && { impulse_response: summarizeImpulseResponse(parsed.impulse_response) })
       },
       quick_stats,
       data_quality: parsed.data_quality,
@@ -139,6 +137,48 @@ export async function executeIngest(input: IngestInput): Promise<ToolResponse<In
       suggestion: 'Check server logs for details'
     };
   }
+}
+
+/**
+ * Why a parsed export has no usable data for its type, or null when it has some.
+ */
+function describeUnusableData(parsed: ParseResult): { message: string; suggestion: string } | null {
+  const ir = parsed.impulse_response;
+  if (ir) {
+    const irSuggestion = 'Re-export from REW with File → Export → Export impulse response as text and pass the whole file, header and sample values';
+    if (ir.samples.length === 0) {
+      return {
+        message: 'Impulse response export detected, but no impulse response samples could be read',
+        suggestion: irSuggestion
+      };
+    }
+    if (ir.samples.every(s => s === 0)) {
+      return {
+        message: `Impulse response samples are all zero (${ir.samples.length} samples); there is no response to analyse`,
+        suggestion: irSuggestion
+      };
+    }
+    return null;
+  }
+  if (parsed.frequency_response.frequencies_hz.length === 0) {
+    return {
+      message: 'No frequency response points could be read from the file',
+      suggestion: 'Re-export from REW with File → Export → Export measurement as text (frequency response) or Export impulse response as text'
+    };
+  }
+  return null;
+}
+
+/** Sample count, rate (and where it came from), peak and timing of an ingested impulse response. */
+function summarizeImpulseResponse(ir: ParsedImpulseResponse): NonNullable<IngestResult['summary']['impulse_response']> {
+  return {
+    sample_count: ir.samples.length,
+    sample_rate_hz: ir.sample_rate_hz,
+    sample_rate_source: ir.sample_rate_source,
+    peak_index: ir.peak_index,
+    start_time_s: ir.start_time_s,
+    duration_s: ir.duration_s
+  };
 }
 
 /**

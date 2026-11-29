@@ -11,12 +11,16 @@ import type {
   ParsedFileMetadata,
   DataQuality,
   DataQualityWarning,
-  ConfidenceLevel
+  ConfidenceLevel,
+  SampleRateSource
 } from '../types/index.js';
+
+/** An impulse response as the text parser returns it: always says where its sample rate came from. */
+export type ParsedImpulseResponse = ImpulseResponseData & { sample_rate_source: SampleRateSource };
 
 export interface ParseResult {
   frequency_response: FrequencyResponseData;
-  impulse_response?: ImpulseResponseData;
+  impulse_response?: ParsedImpulseResponse;
   parsed_metadata: ParsedFileMetadata;
   data_quality: DataQuality;
 }
@@ -72,6 +76,10 @@ export function detectFormat(content: string): 'frequency_response' | 'impulse_r
     if (lower.startsWith('*') && /sample\s*rate/.test(lower)) {
       sawSampleRate = true;
     }
+    // REW's standard IR export: un-starred `value // label` header fields
+    if (/\/\/\s*(?:sample\s*interval|peak\s*index|response\s*length)/.test(lower)) {
+      return 'impulse_response';
+    }
   }
 
   if (sawFreqHeader) {
@@ -108,18 +116,34 @@ export function detectFormat(content: string): 'frequency_response' | 'impulse_r
   return 'unknown';
 }
 
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
 /**
- * Parse metadata from comment lines
+ * Parse metadata from `*` comment lines plus any un-starred header text lines
+ * (REW's standard impulse-response export writes its header without `*`).
  */
-function parseMetadata(content: string): ParsedFileMetadata {
+function parseMetadata(content: string, headerTextLines: string[] = []): ParsedFileMetadata {
   const metadata: ParsedFileMetadata = {};
-  const lines = content.split(/\r?\n/);
+  const commentLines = content
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(l => l.startsWith('*'))
+    .map(l => l.replace(/^\*\s*/, '').trim());
 
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line.startsWith('*')) continue;
+  for (const cleanLine of [...commentLines, ...headerTextLines]) {
+    // REW's "Source:" line names the capture device and channel
+    if (cleanLine.toLowerCase().startsWith('source:')) {
+      metadata.source_description = cleanLine.split(':').slice(1).join(':').trim();
+    }
 
-    const cleanLine = line.replace(/^\*\s*/, '').trim();
+    // REW's "Dated: 05-May-2014 14:12:40"
+    const rewDate = cleanLine.match(/\b(\d{1,2})-([A-Za-z]{3})-(\d{4})\b/);
+    if (rewDate && !metadata.export_date) {
+      const month = MONTHS.indexOf(rewDate[2].toLowerCase());
+      if (month >= 0) {
+        metadata.export_date = `${rewDate[3]}-${String(month + 1).padStart(2, '0')}-${rewDate[1].padStart(2, '0')}`;
+      }
+    }
 
     // REW version (case insensitive for V/v)
     if (cleanLine.toLowerCase().includes('rew') && cleanLine.toLowerCase().includes('v')) {
@@ -304,135 +328,197 @@ export function parseFrequencyResponse(content: string): ParseResult {
   };
 }
 
+/** Standard audio sample rates the parser snaps a derived rate to. */
+const STANDARD_SAMPLE_RATES = [
+  8000, 11025, 16000, 22050, 32000, 44100, 48000,
+  88200, 96000, 176400, 192000, 352800, 384000
+];
+
+/** Sample rate used when neither the header nor timestamps give one. */
+const ASSUMED_SAMPLE_RATE_HZ = 48000;
+
+/** Fields an impulse-response header can carry (Format A `value // label` lines or `* Sample Rate:`). */
+interface ImpulseResponseHeader {
+  sampleRateHz?: number;
+  peakIndex?: number;
+  responseLength?: number;
+  startTimeS?: number;
+}
+
 /**
- * Parse impulse response text export
- * 
- * Supports both formats:
- * - 2-column format: Time (seconds), Amplitude (common REW export)
- * - 1-column format: Header with sample rate, followed by amplitude values only
+ * Snap a derived sample rate to a standard rate within 0.2% (compensates for
+ * rounded sample intervals and timestamps), else round to the nearest hertz.
+ */
+function snapSampleRate(rawRate: number): number {
+  const snapped = STANDARD_SAMPLE_RATES.find(sr => Math.abs(rawRate - sr) / sr <= 0.002);
+  return snapped ?? Math.round(rawRate);
+}
+
+function isPlausibleSampleRate(rate: number): boolean {
+  return rate >= 8000 && rate <= 768000;
+}
+
+/**
+ * Read one header field. Format A writes `48000 // Peak index`; starred
+ * headers may write `* Sample Rate: 48000` or `* 48000 // sample rate`.
+ * Returns true when the line was a header field.
+ */
+function readHeaderField(text: string, header: ImpulseResponseHeader): boolean {
+  const commentAt = text.indexOf('//');
+  if (commentAt >= 0) {
+    const value = parseNumber(text.slice(0, commentAt));
+    const label = text.slice(commentAt + 2).trim().toLowerCase();
+    if (isNaN(value)) return true;
+    if (/sample\s*interval/.test(label)) {
+      if (value > 0 && isPlausibleSampleRate(1 / value)) header.sampleRateHz = snapSampleRate(1 / value);
+    } else if (/sample\s*rate/.test(label)) {
+      if (isPlausibleSampleRate(value)) header.sampleRateHz = snapSampleRate(value);
+    } else if (/peak\s*index/.test(label)) {
+      header.peakIndex = value;
+    } else if (/response\s*length/.test(label)) {
+      header.responseLength = value;
+    } else if (/start\s*time/.test(label)) {
+      header.startTimeS = value;
+    }
+    return true;
+  }
+  const rateMatch = text.match(/sample\s*rate\s*[:=]?\s*(\d+(?:\.\d+)?)/i) ?? text.match(/^(\d{4,6})\s*hz\b/i);
+  if (rateMatch) {
+    const rate = parseFloat(rateMatch[1]);
+    if (isPlausibleSampleRate(rate)) header.sampleRateHz = snapSampleRate(rate);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Parse impulse response text export.
+ *
+ * Supports both formats in docs/file-formats.md section 2:
+ * - Format A (REW standard): un-starred text header, `value // label` header
+ *   fields (peak index, response length, sample interval, start time), then
+ *   one amplitude per line
+ * - Format B: `*` comment header (optionally `* Sample Rate:`), then time and amplitude columns
+ *
+ * Sample rate, peak index and start time come from the header when present.
+ * Without a header rate, Format B derives it from its timestamps and Format A
+ * assumes 48 kHz, recording `sample_rate_source: 'assumed'` and a warning.
  */
 export function parseImpulseResponse(content: string): {
-  impulse_response: ImpulseResponseData;
+  impulse_response: ParsedImpulseResponse;
   parsed_metadata: ParsedFileMetadata;
   data_quality: DataQuality;
 } {
   const warnings: DataQualityWarning[] = [];
+  const header: ImpulseResponseHeader = {};
+  const headerText: string[] = [];
+  const dataLines: string[] = [];
+
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith('*')) {
+      readHeaderField(line.replace(/^\*\s*/, ''), header);
+      continue;
+    }
+    if (line.includes('//')) {
+      readHeaderField(line, header);
+      continue;
+    }
+    if (isNaN(parseNumber(splitDataLine(line, false)[0]))) {
+      headerText.push(line);
+      continue;
+    }
+    dataLines.push(line);
+  }
+
+  // Format from the first data line: one value per line, or time and amplitude.
+  const is1ColumnFormat = dataLines.length > 0 && splitDataLine(dataLines[0], false).length === 1;
+
   const times: number[] = [];
   const samples: number[] = [];
-  
-  const lines = content.split(/\r?\n/);
-
-  // Detect format by checking first few data lines
-  let is1ColumnFormat = false;
-  let headerSampleRate: number | null = null;
-
-  // Look for sample rate in header comments
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line.startsWith('*')) continue;
-    const lower = line.toLowerCase();
-    // Look for sample rate in header (e.g., "* Sample Rate: 48000" or "* 48000 // sample rate")
-    const sampleRateMatch =
-      lower.match(/sample\s*rate[:\s=]+(\d+)/i) ||
-      lower.match(/(\d{4,6})\s*(?:hz\b|\/\/\s*sample\s*rate)/i);
-    if (sampleRateMatch) {
-      const parsedRate = parseInt(sampleRateMatch[1], 10);
-      if (parsedRate >= 8000 && parsedRate <= 768000) {
-        headerSampleRate = parsedRate;
-      }
-    }
-  }
-
-  // Check first data line to determine format (preserving European single-column decimals)
-  const dataLines = lines
-    .map(l => l.trim())
-    .filter(l => l.length > 0 && !l.startsWith('*'));
-  if (dataLines.length > 0) {
-    const firstLineParts = splitDataLine(dataLines[0], false);
-    if (firstLineParts.length === 1 && !isNaN(parseNumber(firstLineParts[0]))) {
-      is1ColumnFormat = true;
-    }
-  }
-
-  // Parse data lines based on detected format
-  for (const trimmed of dataLines) {
-    const parts = splitDataLine(trimmed, !is1ColumnFormat);
-
-    if (is1ColumnFormat && parts.length >= 1) {
-      // 1-column format: amplitude only, generate time from index
+  for (const line of dataLines) {
+    const parts = splitDataLine(line, !is1ColumnFormat);
+    if (is1ColumnFormat) {
       const value = parseNumber(parts[0]);
-      if (isNaN(value)) continue;
-      samples.push(value);
+      if (!isNaN(value)) samples.push(value);
     } else if (parts.length >= 2) {
-      // 2-column format: time, amplitude
       const time = parseNumber(parts[0]);
       const value = parseNumber(parts[1]);
-
       if (isNaN(time) || isNaN(value)) continue;
-
       times.push(time);
       samples.push(value);
     }
   }
 
-  // For 1-column format, generate times from sample rate
-  if (is1ColumnFormat && samples.length > 0) {
-    const sampleRate = headerSampleRate || 48000; // Default to 48kHz
-    for (let i = 0; i < samples.length; i++) {
-      times.push(i / sampleRate);
-    }
-    if (!headerSampleRate) {
-      warnings.push({
-        type: 'assumed_sample_rate',
-        message: 'No sample rate found in header, assuming 48000 Hz',
-        severity: 'warning'
-      });
-    }
-  }
-
-  // Calculate sample rate accurately using headerSampleRate or average sample interval
-  // (avoids timestamp rounding errors like 1 / 0.000021 = 47619 Hz instead of 48000 Hz)
-  const STANDARD_SAMPLE_RATES = [
-    8000, 11025, 16000, 22050, 32000, 44100, 48000,
-    88200, 96000, 176400, 192000, 352800, 384000
-  ];
-  let sample_rate_hz = headerSampleRate || 48000;
+  // Sample rate: header first; Format B may otherwise use its timestamps.
+  let sample_rate_hz = header.sampleRateHz ?? ASSUMED_SAMPLE_RATE_HZ;
+  let sample_rate_source: SampleRateSource = header.sampleRateHz ? 'header' : 'assumed';
   if (!is1ColumnFormat && times.length >= 2) {
     const totalSpan = times[times.length - 1] - times[0];
     if (totalSpan > 0) {
-      const avgDt = totalSpan / (times.length - 1);
-      const rawRate = 1 / avgDt;
-      const estimatedRate = Math.round(rawRate);
-      if (headerSampleRate && Math.abs(rawRate - headerSampleRate) / headerSampleRate <= 0.02) {
-        sample_rate_hz = headerSampleRate;
-      } else {
-        // Snap to standard audio sample rate if within 0.2% (compensates for 6-decimal timestamp rounding)
-        const snapped = STANDARD_SAMPLE_RATES.find(
-          sr => Math.abs(rawRate - sr) / sr <= 0.002
-        );
-        sample_rate_hz = snapped ?? estimatedRate;
+      const rawRate = (times.length - 1) / totalSpan;
+      const headerAgrees = header.sampleRateHz !== undefined &&
+        Math.abs(rawRate - header.sampleRateHz) / header.sampleRateHz <= 0.02;
+      if (!headerAgrees) {
+        sample_rate_hz = snapSampleRate(rawRate);
+        sample_rate_source = 'timestamps';
       }
     }
   }
-  
-  // Find peak
-  let peak_index = 0;
+  if (sample_rate_source === 'assumed' && samples.length > 0) {
+    warnings.push({
+      type: 'assumed_sample_rate',
+      message: `No sample rate found in header, assuming ${ASSUMED_SAMPLE_RATE_HZ} Hz; ` +
+        'times, decay and reflection delays are wrong if the measurement used another rate',
+      severity: 'warning'
+    });
+  }
+
+  if (header.responseLength !== undefined && header.responseLength !== samples.length && samples.length > 0) {
+    warnings.push({
+      type: 'response_length_mismatch',
+      message: `Header gives a response length of ${header.responseLength} samples but ${samples.length} were read; the export may be truncated`,
+      severity: 'warning'
+    });
+  }
+
+  // Largest |sample|: the normalisation reference and the peak when the header gives none.
+  let detectedPeakIndex = 0;
   let maxAbs = 0;
   for (let i = 0; i < samples.length; i++) {
     const abs = Math.abs(samples[i]);
     if (abs > maxAbs) {
       maxAbs = abs;
-      peak_index = i;
+      detectedPeakIndex = i;
     }
   }
-  
+
+  let peak_index = detectedPeakIndex;
+  if (header.peakIndex !== undefined && samples.length > 0) {
+    if (Number.isInteger(header.peakIndex) && header.peakIndex >= 0 && header.peakIndex < samples.length) {
+      peak_index = header.peakIndex;
+    } else {
+      warnings.push({
+        type: 'invalid_peak_index',
+        message: `Header peak index ${header.peakIndex} is outside the ${samples.length} samples read; using the largest sample (index ${detectedPeakIndex})`,
+        severity: 'warning'
+      });
+    }
+  }
+
+  const start_time_s = header.startTimeS ?? (is1ColumnFormat ? 0 : (times[0] ?? 0));
+  const duration_s = is1ColumnFormat
+    ? Math.max(0, samples.length - 1) / sample_rate_hz
+    : (times.length > 0 ? times[times.length - 1] - times[0] : 0);
+
   // Normalize samples
-  const normalizedSamples = maxAbs > 0 
+  const normalizedSamples = maxAbs > 0
     ? samples.map(s => s / maxAbs)
     : samples;
-  
+
   let confidence: ConfidenceLevel = 'high';
-  
+
   if (samples.length < 1000) {
     warnings.push({
       type: 'short_ir',
@@ -441,16 +527,17 @@ export function parseImpulseResponse(content: string): {
     });
     confidence = 'medium';
   }
-  
+
   return {
     impulse_response: {
       samples: normalizedSamples,
       sample_rate_hz,
+      sample_rate_source,
       peak_index,
-      start_time_s: times[0] || 0,
-      duration_s: times.length > 0 ? times[times.length - 1] - times[0] : 0
+      start_time_s,
+      duration_s
     },
-    parsed_metadata: parseMetadata(content),
+    parsed_metadata: parseMetadata(content, headerText),
     data_quality: {
       confidence,
       warnings

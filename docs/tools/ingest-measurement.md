@@ -94,6 +94,22 @@ Parses and stores REW measurement data for subsequent analysis.
           "overall_level_db": {
             "type": "number",
             "description": "Average SPL level"
+          },
+          "impulse_response": {
+            "type": "object",
+            "description": "Present when the export held an impulse response",
+            "properties": {
+              "sample_count": { "type": "integer" },
+              "sample_rate_hz": { "type": "number" },
+              "sample_rate_source": {
+                "type": "string",
+                "enum": ["header", "timestamps", "assumed"],
+                "description": "Where the sample rate came from; 'assumed' means 48 kHz was used because the export gave none"
+              },
+              "peak_index": { "type": "integer", "description": "From the header's Peak index when present, else the largest sample" },
+              "start_time_s": { "type": "number", "description": "From the header's Start time when present" },
+              "duration_s": { "type": "number" }
+            }
           }
         },
         "required": ["data_type", "frequency_range_hz", "data_points"]
@@ -220,13 +236,8 @@ User-provided context for the measurement:
 {
   "status": "error",
   "error_type": "parse_error",
-  "message": "Could not parse file: unrecognized format",
-  "details": {
-    "expected_formats": ["rew_frequency_response_text", "rew_impulse_response_text"],
-    "detected_format": null,
-    "line_number": null
-  },
-  "suggestion": "Ensure file was exported from REW using File → Export → Export measurement as text"
+  "message": "Impulse response export detected, but no impulse response samples could be read",
+  "suggestion": "Re-export from REW with File → Export → Export impulse response as text and pass the whole file, header and sample values"
 }
 ```
 
@@ -423,11 +434,28 @@ Generate unique ID and store in measurement store with:
 }
 ```
 
+### Impulse Response Summary
+
+For an impulse-response export the summary adds:
+
+```json
+"impulse_response": {
+  "sample_count": 131072,
+  "sample_rate_hz": 48000,
+  "sample_rate_source": "header",
+  "peak_index": 48000,
+  "start_time_s": -1.0,
+  "duration_s": 2.7306458333333334
+}
+```
+
+When the export gives no sample rate (a one-column file without its `Sample interval` line), `sample_rate_source` is `"assumed"`, `sample_rate_hz` is 48000, and `data_quality.warnings` contains an `assumed_sample_rate` entry. A `response_length_mismatch` warning means fewer samples were read than the header's `Response length`.
+
 ## Error Conditions
 
 | Error Type | Cause | User Action |
 |------------|-------|-------------|
-| `parse_error` | File format not recognized | Re-export from REW as text |
+| `parse_error` | File format not recognized, or no usable data: zero frequency-response points, zero impulse-response samples, or an all-zero impulse response | Re-export from REW as text |
 | `validation_error` | Invalid metadata values | Check speaker_id and condition values |
 | `insufficient_data` | Too few data points (<10) | Re-export with higher resolution |
 | `corrupt_data` | Non-numeric values in data | Check file integrity |

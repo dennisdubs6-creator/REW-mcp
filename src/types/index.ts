@@ -38,9 +38,14 @@ export interface FrequencyResponseData {
 // Impulse Response Data
 // ============================================================================
 
+/** Where an impulse response's sample rate came from. `assumed` means 48 kHz was used for lack of one. */
+export type SampleRateSource = 'header' | 'timestamps' | 'assumed';
+
 export interface ImpulseResponseData {
   samples: number[];
   sample_rate_hz: number;
+  /** Set by the text parser; absent for IRs built elsewhere (e.g. fetched from the REW API). */
+  sample_rate_source?: SampleRateSource;
   peak_index: number;
   start_time_s: number;
   duration_s: number;

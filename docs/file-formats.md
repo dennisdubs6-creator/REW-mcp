@@ -174,20 +174,33 @@ Common alternative export format with explicit time values:
 
 ### Parsing Rules
 
+**Line classification (both formats):**
+- Lines starting with `*` are comments; `* Sample Rate: 48000` is read as a header field
+- Lines containing `//` are header fields: the number before `//` is the value, the text after it names the field (Format A writes them un-starred)
+- Other lines whose first token is not a number are header text (`Measurement:`, `Source:`, `Dated:`, the REW version line) and feed the parsed file metadata
+- Remaining lines are data
+
 **Format Detection:**
 - If first data line has 1 numeric value → 1-column format
 - If first data line has 2+ numeric values → 2-column format
 
 **1-Column Format:**
-1. Parse header lines until blank line
-2. Extract sample rate from `Sample interval` or `Sample Rate` header
-3. Parse sample values (one per line, scientific notation)
-4. Generate time values from sample indices
+1. Read header fields: `Sample interval (seconds)` (or a `Sample rate` field) gives the sample rate, snapped to a standard rate within 0.2%; `Peak index`, `Start time (seconds)` and `Response length` are read when present
+2. Parse sample values (one per line, scientific notation)
+3. Generate time values as `start_time + index / sample_rate`
+4. If the header gives no sample rate, 48 kHz is assumed: the ingest summary reports `sample_rate_source: "assumed"` and an `assumed_sample_rate` warning is added
+5. If fewer samples are read than `Response length`, a `response_length_mismatch` warning is added
 
 **2-Column Format:**
 1. Parse comment lines starting with `*`
 2. Split each data line by whitespace/tab/comma
 3. Column 1 = time (seconds), Column 2 = amplitude
+4. Sample rate comes from `* Sample Rate:` when it agrees with the timestamps within 2%, otherwise from the timestamps (`sample_rate_source: "timestamps"`)
+
+**Both formats:**
+- The peak index is the header's `Peak index` when present and inside the data, otherwise the largest |sample|
+- Samples are normalised to a peak |sample| of 1.0
+- Ingest fails with `parse_error` when no samples are read or every sample is zero
 
 ---
 
