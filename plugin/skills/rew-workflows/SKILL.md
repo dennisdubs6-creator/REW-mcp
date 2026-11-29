@@ -15,7 +15,7 @@ The REW MCP server exposes tools across six categories. Each tool follows an act
 
 - **`rew_api_connect`** -- Establish connection to a running REW instance. Default port 4735. Must call before any other API tool. Returns REW version, measurement count, and capability flags (pro_features, blocking_mode).
 - **`rew_api_audio`** -- Configure audio devices. Actions: `status`, `list_devices`, `set_input`, `set_output`, `set_sample_rate`, `get_channels`, `set_input_channel`, `set_output_mapping`, `get_output_cal`. Use to select the measurement microphone and output device before measuring.
-- **`rew_api_check_levels`** -- Read input levels and classify into zones: CLIPPING, HOT, OPTIMAL (-20 to -10 dBFS), LOW, VERY_LOW. Blocks measurement for CLIPPING or VERY_LOW zones. Provides per-channel RMS/peak and L/R mismatch detection (>3 dB triggers warning).
+- **`rew_api_check_levels`** -- Read input levels and classify into zones: CLIPPING, HOT, OPTIMAL (-20 to -10 dBFS), LOW, VERY_LOW, or NO_TEST_SIGNAL (quiet and REW's generator is not playing: the noise floor, no gain advice). Play pink noise first to check gain. Blocks measurement for CLIPPING or VERY_LOW zones. Provides per-channel RMS/peak and L/R mismatch detection (>3 dB triggers warning).
 
 ### Sound and the level cap
 

@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Decay names no cause and promises no figure.** `rew_analyze_decay` reports
+  `possible_causes` (each graded `possible`) instead of `likely_cause`,
+  `decay_character` values describe the measurement
+  (`modal_ringing` → `long_decay_at_response_peak`, `severe_resonance` →
+  `very_long_decay`), and recommendations no longer promise a T60.
+- `rew_api_get_measurement` fetches the impulse response by default and goes on
+  without it when REW has none.
+- `rew_analyze_impulse` `direct_sound.arrival_time_ms` → `offset_in_data_ms`
+  (it was the padding before the peak), with `arrival_time` reported as not
+  measurable.
+- A quiet `rew_api_check_levels` reading with REW's generator not playing is
+  `NO_TEST_SIGNAL`: it neither blocks measurement nor advises more gain.
+
+### Added
+
+- `rew_api_get_measurement` returns and stores `rew_record`: REW's title, date,
+  notes, mic calibration and timing reference.
+- Limitations `no_mic_calibration` and `timing_reference_unknown`.
+- `rew_compare_measurements` `comparisons`: every measurement against the
+  reference, not only the first.
+
+### Fixed
+
+- `rew_api_measurement_session` no longer advances when no new measurement
+  appeared, and identifies the sweep by UUID instead of taking the last in the
+  list.
+- A measurement without a mic calibration file is at most medium confidence.
+- Sub phase, polarity and delay are not assessed from sweeps REW says were taken
+  without a timing reference.
+
 ## [2.0.0] - 2026-11-29
 
 2.0.0 is this fork's first version. Tool inputs and outputs changed incompatibly

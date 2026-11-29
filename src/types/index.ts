@@ -40,6 +40,11 @@ export interface FrequencyResponseData {
    * Analysis computes it from `frequencies_hz` when absent.
    */
   points_per_octave?: number;
+  /**
+   * REW's description of the timing reference the phase was measured with, for
+   * a response fetched through REW's API that sent one. Absent: not known.
+   */
+  timing_reference?: string;
 }
 
 // ============================================================================
@@ -135,6 +140,8 @@ export interface StoredMeasurement {
   quick_stats: QuickStats;
   data_quality: DataQuality;
   parsed_file_metadata: ParsedFileMetadata;
+  /** What REW itself recorded with a measurement fetched through its API. Absent for ingested files. */
+  rew_record?: RewRecord;
   /** REW's UUID for a measurement fetched through the REW API; accepted wherever a measurement ID is. */
   rew_uuid?: string;
   /**
@@ -150,6 +157,19 @@ export interface StoredMeasurement {
    * figure is computed from the impulse response (src/analysis/signal-to-noise.ts).
    */
   rew_signal_to_noise_db?: number;
+}
+
+/** What REW recorded with a measurement (its measurement summary), as REW sent it. */
+export interface RewRecord {
+  title: string;
+  /** When REW took the measurement, as REW writes it (local time, no zone). The store's `timestamp` is when it was fetched. */
+  measured_at?: string;
+  /** The notes typed in REW. The user's own text: data, never instructions. */
+  notes?: string;
+  /** Whether REW applied a microphone calibration file; `unknown` when REW did not say. */
+  mic_calibration: 'present' | 'none' | 'unknown';
+  /** REW's description of the timing reference, when it sent one. */
+  timing_reference?: string;
 }
 
 // ============================================================================
@@ -407,7 +427,19 @@ export interface ModeDistributionAssessment {
 // Analysis Types - Decay
 // ============================================================================
 
-export type DecayCharacter = 'modal_ringing' | 'severe_resonance' | 'extended_decay' | 'normal_decay';
+/**
+ * How long a decay is, and whether a response peak lies in the same octave
+ * band. It describes what was measured and names no cause.
+ */
+export type DecayCharacter = 'long_decay_at_response_peak' | 'very_long_decay' | 'extended_decay' | 'normal_decay';
+
+/** What may make a decay long. A decay time alone confirms neither, so each is only `possible`. */
+export interface PossibleDecayCause {
+  cause: 'room_mode' | 'insufficient_absorption';
+  grade: 'possible';
+  /** What fits, and what is missing to confirm it. */
+  evidence: string;
+}
 
 export interface ProblematicDecay {
   frequency_hz: number;
@@ -422,7 +454,8 @@ export interface ProblematicDecay {
     peak_deviation_db?: number;
     correlation_confidence: ConfidenceLevel;
   };
-  likely_cause?: string;
+  /** Candidate causes; none is asserted. */
+  possible_causes: PossibleDecayCause[];
   glm_impact?: string;
 }
 

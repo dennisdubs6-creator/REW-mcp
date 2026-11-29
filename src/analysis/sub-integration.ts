@@ -98,6 +98,8 @@ export interface SummationPrediction {
  * alternatives, and polarity (which depends on the chosen delay) is 'cannot_assess'.
  */
 export interface SubIntegrationAnalysis {
+  /** Whether the two measurements' phase shares a time reference. `unknown`: polarity and delay hold only if it does. */
+  timing_reference: TimingComparability;
   crossover_analysis: CrossoverAnalysis;
   timing_recommendations: TimingRecommendation | AmbiguousTiming | CannotAssess;
   polarity_recommendation: PolarityRecommendation | CannotAssess;
@@ -315,9 +317,29 @@ export function hasPhaseData(fr: FrequencyResponseData): boolean {
   return Array.isArray(fr.phase_degrees) && fr.phase_degrees.some(p => p !== 0);
 }
 
+/** Whether two measurements' phase shares a time reference, so that their relative phase means something. */
+export type TimingComparability = 'referenced' | 'not_referenced' | 'unknown';
+
+/** REW's `timingReference` for a measurement taken without one. */
+function lacksTimingReference(fr: FrequencyResponseData): boolean {
+  return fr.timing_reference !== undefined && /^(no timing reference|none)$/i.test(fr.timing_reference.trim());
+}
+
+/**
+ * Without a timing reference REW places t=0 at each impulse response's own peak
+ * or start (REW help, "Measuring with a timing reference"), which discards the
+ * arrival time that relative phase depends on. `unknown` when a measurement
+ * does not say, as a text export does not.
+ */
+export function timingComparability(mains: FrequencyResponseData, sub: FrequencyResponseData): TimingComparability {
+  if (lacksTimingReference(mains) || lacksTimingReference(sub)) return 'not_referenced';
+  return mains.timing_reference !== undefined && sub.timing_reference !== undefined ? 'referenced' : 'unknown';
+}
+
 /**
  * Why phase, polarity and delay cannot be assessed for this mains/sub pair, or
- * null when both measurements carry phase data.
+ * null when both measurements carry phase data that is not known to lack a
+ * shared time reference.
  */
 export function missingPhaseReason(
   mains: FrequencyResponseData,
@@ -327,7 +349,14 @@ export function missingPhaseReason(
     ...(hasPhaseData(mains) ? [] : ['mains']),
     ...(hasPhaseData(sub) ? [] : ['sub'])
   ];
-  if (missing.length === 0) return null;
+  if (missing.length === 0) {
+    if (timingComparability(mains, sub) !== 'not_referenced') return null;
+    const without = [...(lacksTimingReference(mains) ? ['mains'] : []), ...(lacksTimingReference(sub) ? ['sub'] : [])];
+    return `The ${without.join(' and ')} measurement${without.length > 1 ? 's were' : ' was'} taken without a timing reference. ` +
+      'REW then sets t=0 from that measurement alone, so its phase does not show when the sound arrived and cannot be compared ' +
+      "with the other measurement's. Measure mains and sub with the same acoustic or loopback timing reference in REW, or " +
+      'measure them playing together.';
+  }
   return `No phase data in the ${missing.join(' and ')} measurement${missing.length > 1 ? 's' : ''} ` +
     '(every phase value is 0). Phase alignment, polarity, delay and summation need phase for both mains and sub; ' +
     're-export the measurements from REW with phase included.';
@@ -880,12 +909,14 @@ export function analyzeSubIntegration(
   }
 
   // Phase, polarity, delay and summation all need phase data on both sides
+  const timingReference = timingComparability(mains, sub);
   const noPhase = missingPhaseReason(mains, sub);
   if (noPhase !== null) {
     const cannotAssess: CannotAssess = { status: 'cannot_assess', reason: noPhase };
     warnings.push(noPhase);
     return {
       crossover_analysis: crossoverAnalysis,
+      timing_reference: timingReference,
       timing_recommendations: cannotAssess,
       polarity_recommendation: cannotAssess,
       summation_prediction: cannotAssess,
@@ -910,6 +941,7 @@ export function analyzeSubIntegration(
     warnings.push(`Sub delay is ambiguous: ${timingRecommendation.reason}`);
     return {
       crossover_analysis: crossoverAnalysis,
+      timing_reference: timingReference,
       timing_recommendations: timingRecommendation,
       polarity_recommendation: {
         status: 'cannot_assess',
@@ -968,6 +1000,7 @@ export function analyzeSubIntegration(
 
   return {
     crossover_analysis: crossoverAnalysis,
+    timing_reference: timingReference,
     timing_recommendations: timingRecommendation,
     polarity_recommendation: polarityRecommendation,
     summation_prediction: summationPrediction,

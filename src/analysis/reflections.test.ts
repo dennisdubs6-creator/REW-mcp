@@ -57,7 +57,7 @@ describe('Reflection Analysis', () => {
       const ir = createTestIRWithReflections();
       const direct = findDirectSound(ir);
       
-      expect(direct.arrival_time_ms).toBeCloseTo(0, 1);
+      expect(direct.offset_in_data_ms).toBeCloseTo(0, 1);
       expect(direct.level_db).toBeDefined();
       expect(direct.peak_sample_index).toBe(0);
     });
@@ -113,7 +113,7 @@ describe('Reflection Analysis', () => {
 
   describe('calculateITDGap', () => {
     it('should return infinity for no reflections', () => {
-      const result = calculateITDGap(0, []);
+      const result = calculateITDGap([]);
       expect(result.itd_ms).toBe(Infinity);
       expect(result.assessment).toBe('excellent');
     });
@@ -129,7 +129,7 @@ describe('Reflection Analysis', () => {
         }
       ];
       
-      const result = calculateITDGap(0, reflections);
+      const result = calculateITDGap(reflections);
       expect(result.itd_ms).toBe(25);
       expect(result.assessment).toBe('good');
     });
@@ -145,7 +145,7 @@ describe('Reflection Analysis', () => {
         }
       ];
       
-      const result = calculateITDGap(0, reflections);
+      const result = calculateITDGap(reflections);
       expect(result.assessment).toBe('poor');
     });
   });

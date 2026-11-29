@@ -239,7 +239,7 @@ noise is the response's own tail, not the room's ambient noise.
 fetched from REW (point count, range, monotonic frequencies, phase, short
 impulse response, resolution), so its `data_quality` matches ingest of the
 same data instead of a fixed `high`. It also returns `signal_to_noise`
-(`not_measured` unless `include_ir: true`) and, when REW's measurement summary
+(`not_measured` with `include_ir: false` or without an impulse response in REW) and, when REW's measurement summary
 carries `signalToNoisedB`, `rew_signal_to_noise: { broadband_db, note }`:
 REW's own broadband figure, recorded only and not graded from.
 

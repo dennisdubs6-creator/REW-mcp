@@ -309,7 +309,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_api_check_levels',
           title: 'Check REW Input Levels',
-          description: 'Check input levels for mic gain calibration. Reads RMS/peak dBFS and provides zone-based feedback (Clipping, Hot, Optimal, Low, Very Low) with adjustment guidance. Blocks measurement for clipping or very low conditions. Starts and stops REW\'s input level monitor; plays nothing.',
+          description: 'Check input levels for mic gain calibration. Reads RMS/peak dBFS and provides zone-based feedback (Clipping, Hot, Optimal, Low, Very Low) with adjustment guidance; a quiet reading while the REW generator is not playing is the noise floor (No Test Signal). Blocks measurement for clipping or very low conditions. Starts and stops REW\'s input level monitor; plays nothing.',
           inputSchema: zodToJsonSchema(ApiCheckLevelsInputSchema),
           annotations: annotate('Check REW Input Levels', CHANGES_REW_SETTING)
         },

@@ -15,7 +15,7 @@ import { compareFeatures } from '../analysis/feature-matching.js';
 import { broadbandLevelOffset, channelDeviation, deviationAfterOffset } from '../analysis/band-stats.js';
 import { FREQUENCY_RANGES, LR_DEVIATION_DB, LR_LEVEL_TRIM_MIN_DB } from '../analysis/rules.js';
 import { assessCauses, causePlacement } from '../analysis/causes.js';
-import { analyzeSubIntegration, type SubIntegrationAnalysis } from '../analysis/sub-integration.js';
+import { analyzeSubIntegration, timingComparability, type SubIntegrationAnalysis } from '../analysis/sub-integration.js';
 import { adviseOnFeature } from '../interpretation/feature-advice.js';
 import { prioritizeIssues } from '../interpretation/prioritization.js';
 import {
@@ -51,6 +51,7 @@ import {
   lrNotAnalysedLimitation,
   repeatabilityNotMeasuredLimitation,
   subNotAnalysedLimitation,
+  timingReferenceUnknownLimitation,
   withinRepeatabilityLimitation
 } from '../interpretation/guardrails.js';
 import { CHART_INPUT_DESCRIPTION, featureMarker, measurementCurve, measurementLabel, publishChart } from '../charts/measurement-chart.js';
@@ -612,6 +613,12 @@ async function checkProgressAction(
   const detected = detectIssues(measurement.frequency_response).list;
 
   const gaps: ConfidenceLimitation[] = criteriaNotMeasured(result);
+  if (
+    subMeasurement && result.sub_integration.zone !== 'not_measured' &&
+    timingComparability(measurement.frequency_response, subMeasurement.frequency_response) === 'unknown'
+  ) {
+    gaps.push(timingReferenceUnknownLimitation());
+  }
   if (featureComparison && featureComparison.not_compared.length > 0) {
     const list = featureComparison.not_compared
       .map(f => `${f.kind} at ${f.before.frequency_hz.toFixed(0)} Hz`)

@@ -1,6 +1,6 @@
 # Tool: rew_compare_measurements
 
-Compares two or more measurements to identify improvements, regressions, and unchanged characteristics.
+Compares two or more measurements to identify improvements, regressions, and unchanged characteristics. `comparisons` holds each measurement against the reference; the top-level `frequency_band_analysis` and `overall_assessment` are the first of those pairs.
 
 ## MCP Tool Definition
 

@@ -1245,24 +1245,21 @@ export function estimateDecayAtFrequency(
 }
 
 /**
- * Classify decay character
+ * Describe a decay from its length and whether a response peak lies in its band
  */
 export function classifyDecayCharacter(
   t60: number,
   frequency_hz: number,
   hasCorrelatedPeak: boolean
 ): DecayCharacter {
-  // Modal ringing: long decay at specific frequency with peak
   if (t60 > 0.5 && frequency_hz < 200 && hasCorrelatedPeak) {
-    return 'modal_ringing';
+    return 'long_decay_at_response_peak';
   }
   
-  // Severe resonance: very long decay
   if (t60 > 0.8) {
-    return 'severe_resonance';
+    return 'very_long_decay';
   }
   
-  // Extended decay: longer than ideal but not severe
   if (t60 > 0.4) {
     return 'extended_decay';
   }

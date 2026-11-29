@@ -57,11 +57,12 @@ Analyzes the impulse response of a stored measurement to detect early reflection
       "direct_sound": {
         "type": "object",
         "properties": {
-          "arrival_time_ms": { "type": "number" },
+          "offset_in_data_ms": { "type": "number", "description": "From the first sample of the data to the peak; not an arrival time" },
+          "arrival_time": { "type": "object", "description": "not_measurable, with the reason" },
           "level_db": { "type": "number" },
           "peak_sample_index": { "type": "integer" }
         },
-        "required": ["arrival_time_ms", "level_db"]
+        "required": ["offset_in_data_ms", "arrival_time", "level_db"]
       },
       "early_reflections": {
         "type": "array",
@@ -257,7 +258,8 @@ IR is normalised
   "analysis_confidence": "high",
   
   "direct_sound": {
-    "arrival_time_ms": 0.0,
+    "offset_in_data_ms": 1000.0,
+    "arrival_time": { "status": "not_measurable", "reason": "..." },
     "level_db": 0.0,
     "peak_sample_index": 48000
   },

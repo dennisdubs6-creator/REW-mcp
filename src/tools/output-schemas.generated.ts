@@ -355,9 +355,111 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
         "type": "array",
         "items": {
           "$ref": "#/$defs/FrequencyBandAnalysis"
-        }
+        },
+        "description": "The reference against the first comparison measurement; `comparisons` has every pair."
       },
       "overall_assessment": {
+        "$ref": "#/$defs/ComparisonAssessment",
+        "description": "Of the same pair as `frequency_band_analysis`."
+      },
+      "comparisons": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "measurement_id": {
+              "type": "string"
+            },
+            "frequency_band_analysis": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FrequencyBandAnalysis"
+              }
+            },
+            "overall_assessment": {
+              "$ref": "#/$defs/ComparisonAssessment"
+            }
+          },
+          "required": [
+            "measurement_id",
+            "frequency_band_analysis",
+            "overall_assessment"
+          ]
+        },
+        "description": "The reference against each other measurement, in input order."
+      },
+      "analysis_confidence": {
+        "enum": [
+          "high",
+          "medium",
+          "low",
+          "uncertain"
+        ]
+      },
+      "analysis_limitations": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The `detail` of each `confidence_limitations` entry (kept for existing clients)."
+      },
+      "chart": {
+        "$ref": "#/$defs/ChartReference",
+        "description": "With `chart: true`: the SVG chart of reference against comparison, read with resources/read."
+      },
+      "human_judgment_required": {
+        "const": true
+      },
+      "confidence_limitations": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ConfidenceLimitation"
+        }
+      }
+    },
+    "required": [
+      "comparison_id",
+      "comparison_type",
+      "measurements_compared",
+      "frequency_band_analysis",
+      "overall_assessment",
+      "comparisons",
+      "analysis_confidence",
+      "analysis_limitations",
+      "human_judgment_required",
+      "confidence_limitations"
+    ],
+    "$defs": {
+      "ChartReference": {
+        "type": "object",
+        "properties": {
+          "uri": {
+            "type": "string",
+            "description": "Read with MCP `resources/read`; the contents are an SVG document."
+          },
+          "mime_type": {
+            "const": "image/svg+xml"
+          },
+          "title": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "number"
+          },
+          "retention": {
+            "type": "string",
+            "description": "How long the chart can be read."
+          }
+        },
+        "required": [
+          "uri",
+          "mime_type",
+          "title",
+          "size_bytes",
+          "retention"
+        ]
+      },
+      "ComparisonAssessment": {
         "type": "object",
         "properties": {
           "verdict": {
@@ -408,76 +510,6 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "summary"
         ]
       },
-      "analysis_confidence": {
-        "enum": [
-          "high",
-          "medium",
-          "low",
-          "uncertain"
-        ]
-      },
-      "analysis_limitations": {
-        "type": "array",
-        "items": {
-          "type": "string"
-        },
-        "description": "The `detail` of each `confidence_limitations` entry (kept for existing clients)."
-      },
-      "chart": {
-        "$ref": "#/$defs/ChartReference",
-        "description": "With `chart: true`: the SVG chart of reference against comparison, read with resources/read."
-      },
-      "human_judgment_required": {
-        "const": true
-      },
-      "confidence_limitations": {
-        "type": "array",
-        "items": {
-          "$ref": "#/$defs/ConfidenceLimitation"
-        }
-      }
-    },
-    "required": [
-      "comparison_id",
-      "comparison_type",
-      "measurements_compared",
-      "frequency_band_analysis",
-      "overall_assessment",
-      "analysis_confidence",
-      "analysis_limitations",
-      "human_judgment_required",
-      "confidence_limitations"
-    ],
-    "$defs": {
-      "ChartReference": {
-        "type": "object",
-        "properties": {
-          "uri": {
-            "type": "string",
-            "description": "Read with MCP `resources/read`; the contents are an SVG document."
-          },
-          "mime_type": {
-            "const": "image/svg+xml"
-          },
-          "title": {
-            "type": "string"
-          },
-          "size_bytes": {
-            "type": "number"
-          },
-          "retention": {
-            "type": "string",
-            "description": "How long the chart can be read."
-          }
-        },
-        "required": [
-          "uri",
-          "mime_type",
-          "title",
-          "size_bytes",
-          "retention"
-        ]
-      },
       "ConfidenceLimitation": {
         "type": "object",
         "properties": {
@@ -486,6 +518,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "not_measurable",
               "low_frequency_resolution",
               "measurement_data_quality",
+              "no_mic_calibration",
+              "timing_reference_unknown",
               "sample_rate_assumed",
               "low_sample_rate",
               "single_measurement_position",
@@ -930,6 +964,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "not_measurable",
               "low_frequency_resolution",
               "measurement_data_quality",
+              "no_mic_calibration",
+              "timing_reference_unknown",
               "sample_rate_assumed",
               "low_sample_rate",
               "single_measurement_position",
@@ -1960,7 +1996,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
             "type": "number"
           },
           "dominant_problem": {
-            "type": "string"
+            "type": "string",
+            "description": "The longest decay found, as measured; names no cause."
           },
           "average_bass_t60_seconds": {
             "anyOf": [
@@ -2072,6 +2109,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "not_measurable",
               "low_frequency_resolution",
               "measurement_data_quality",
+              "no_mic_calibration",
+              "timing_reference_unknown",
               "sample_rate_assumed",
               "low_sample_rate",
               "single_measurement_position",
@@ -2166,14 +2205,18 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           },
           "decay_character": {
             "enum": [
-              "modal_ringing",
-              "severe_resonance",
+              "long_decay_at_response_peak",
+              "very_long_decay",
               "extended_decay",
               "normal_decay"
             ]
           },
-          "likely_cause": {
-            "type": "string"
+          "possible_causes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PossibleDecayCause"
+            },
+            "description": "Candidate causes; none is asserted."
           },
           "glm_impact": {
             "type": "string"
@@ -2214,6 +2257,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "threshold_seconds",
           "excess_seconds",
           "decay_character",
+          "possible_causes",
           "method",
           "usable_decay_db",
           "relative_uncertainty",
@@ -2261,6 +2305,29 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "status",
           "reason"
         ]
+      },
+      "PossibleDecayCause": {
+        "type": "object",
+        "properties": {
+          "cause": {
+            "enum": [
+              "room_mode",
+              "insufficient_absorption"
+            ]
+          },
+          "grade": {
+            "const": "possible"
+          },
+          "evidence": {
+            "type": "string",
+            "description": "What fits, and what is missing to confirm it."
+          }
+        },
+        "required": [
+          "cause",
+          "grade",
+          "evidence"
+        ]
       }
     }
   },
@@ -2284,8 +2351,13 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
       "direct_sound": {
         "type": "object",
         "properties": {
-          "arrival_time_ms": {
-            "type": "number"
+          "offset_in_data_ms": {
+            "type": "number",
+            "description": "Time from the first sample of the data to the peak; where the data start, not when the sound arrived."
+          },
+          "arrival_time": {
+            "$ref": "#/$defs/NotMeasurable",
+            "description": "Time of flight from the speaker, which the impulse response's own time axis does not give."
           },
           "level_db": {
             "type": "number"
@@ -2295,7 +2367,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           }
         },
         "required": [
-          "arrival_time_ms",
+          "offset_in_data_ms",
+          "arrival_time",
           "level_db",
           "peak_sample_index"
         ]
@@ -2560,6 +2633,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "not_measurable",
               "low_frequency_resolution",
               "measurement_data_quality",
+              "no_mic_calibration",
+              "timing_reference_unknown",
               "sample_rate_assumed",
               "low_sample_rate",
               "single_measurement_position",
@@ -2709,6 +2784,21 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "level_absolute_db",
           "estimated_path_length_m",
           "severity"
+        ]
+      },
+      "NotMeasurable": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "const": "not_measurable"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reason"
         ]
       },
       "ReflectionSurfaceCandidate": {
@@ -3165,6 +3255,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "not_measurable",
               "low_frequency_resolution",
               "measurement_data_quality",
+              "no_mic_calibration",
+              "timing_reference_unknown",
               "sample_rate_assumed",
               "low_sample_rate",
               "single_measurement_position",
@@ -4475,6 +4567,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "not_measurable",
               "low_frequency_resolution",
               "measurement_data_quality",
+              "no_mic_calibration",
+              "timing_reference_unknown",
               "sample_rate_assumed",
               "low_sample_rate",
               "single_measurement_position",
@@ -5900,6 +5994,14 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
       "SubIntegrationAnalysis": {
         "type": "object",
         "properties": {
+          "timing_reference": {
+            "enum": [
+              "unknown",
+              "referenced",
+              "not_referenced"
+            ],
+            "description": "Whether the two measurements' phase shares a time reference. `unknown`: polarity and delay hold only if it does."
+          },
           "crossover_analysis": {
             "$ref": "#/$defs/CrossoverAnalysis"
           },
@@ -5952,6 +6054,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           }
         },
         "required": [
+          "timing_reference",
           "crossover_analysis",
           "timing_recommendations",
           "polarity_recommendation",
@@ -6283,6 +6386,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "not_measurable",
               "low_frequency_resolution",
               "measurement_data_quality",
+              "no_mic_calibration",
+              "timing_reference_unknown",
               "sample_rate_assumed",
               "low_sample_rate",
               "single_measurement_position",
@@ -6866,6 +6971,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "not_measurable",
               "low_frequency_resolution",
               "measurement_data_quality",
+              "no_mic_calibration",
+              "timing_reference_unknown",
               "sample_rate_assumed",
               "low_sample_rate",
               "single_measurement_position",

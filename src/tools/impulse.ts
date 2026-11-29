@@ -37,6 +37,7 @@ import {
   type RoomDimensionUnit,
   type RoomPositionsUsed
 } from './room-dimensions.js';
+import type { NotMeasurable } from '../types/availability.js';
 import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
 import { guardrailFields, limitation } from '../interpretation/guardrails.js';
 
@@ -47,6 +48,13 @@ import { guardrailFields, limitation } from '../interpretation/guardrails.js';
  */
 const REFLECTION_REDUCTION_UNPREDICTABLE =
   'The reduction cannot be predicted from this measurement: it depends on the treatment\'s absorption at these frequencies; re-measure after treating';
+
+const ARRIVAL_NOT_MEASURABLE: NotMeasurable = {
+  status: 'not_measurable',
+  reason:
+    'The time from the start of the data to the peak is how much REW kept before the peak, not how long the sound took. ' +
+    'Reflection delays are relative to the direct sound and are not affected.'
+};
 
 // Input schema
 export const ImpulseInputSchema = z.object({
@@ -67,7 +75,10 @@ export interface ImpulseResult extends GuardrailFields {
   analysis_type: 'impulse_response_analysis';
   analysis_confidence: ConfidenceLevel;
   direct_sound: {
-    arrival_time_ms: number;
+    /** Time from the first sample of the data to the peak; where the data start, not when the sound arrived. */
+    offset_in_data_ms: number;
+    /** Time of flight from the speaker, which the impulse response's own time axis does not give. */
+    arrival_time: NotMeasurable;
     level_db: number;
     peak_sample_index: number;
   };
@@ -265,7 +276,7 @@ export async function executeImpulse(input: ImpulseInput): Promise<ToolResponse<
     });
     
     // Calculate ITD gap (convert Infinity to analysis window ceiling for valid JSON serialization)
-    const itdGap = calculateITDGap(directSound.arrival_time_ms, enhancedReflections);
+    const itdGap = calculateITDGap(enhancedReflections);
     const itdMsSerializable = isFinite(itdGap.itd_ms) ? itdGap.itd_ms : maxReflectionTimeMs;
     const itdAssessmentNote = !isFinite(itdGap.itd_ms)
       ? `No early reflections above ${reflectionThresholdDb} dB detected within ${maxReflectionTimeMs} ms window`
@@ -362,7 +373,7 @@ export async function executeImpulse(input: ImpulseInput): Promise<ToolResponse<
       measurement_id: validated.measurement_id,
       analysis_type: 'impulse_response_analysis',
       analysis_confidence: measurement.data_quality.confidence,
-      direct_sound: directSound,
+      direct_sound: { ...directSound, arrival_time: ARRIVAL_NOT_MEASURABLE },
       early_reflections: enhancedReflections,
       ...(placement.status === 'used' && { room_positions_used: placement.positions_used }),
       reflection_search: searchNote ? { ...search, note: searchNote } : search,
