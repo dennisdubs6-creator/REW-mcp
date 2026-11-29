@@ -213,7 +213,7 @@ The `measurement_id` field is the primary measurement used for peaks/nulls analy
 Key output fields:
 - `overall_severity` -- significant / moderate / minor / negligible
 - `top_recommendations[]` -- up to 5, sorted by priority_score (higher is more actionable). Each has `finding` (what was found), `action` (what to do), `expected_impact` and `severity` as the originating analysis stated them for that finding
-- `analysis_sections.peaks_nulls` -- detected peaks, nulls, SBIR boundary interference
+- `analysis_sections.peaks_nulls` -- detected peaks and nulls, each with `causes` (candidate causes graded `likely`/`possible`; speaker-boundary interference is at most `possible`)
 - `analysis_sections.room_modes` -- only populated when `room_dimensions` provided
 - `analysis_sections.sub_integration` -- only populated when `sub_measurement_id` provided
 - `analysis_sections.lr_symmetry` -- only populated when both L and R measurement IDs provided

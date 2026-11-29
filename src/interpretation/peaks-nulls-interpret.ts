@@ -1,136 +1,94 @@
 /**
  * Peaks and Nulls Interpretation
  *
- * Wraps peaks-nulls analysis with plain language summaries and SBIR classification.
- * Provides GLM-aware recommendations for addressable issues.
+ * Wraps peaks-nulls analysis with plain language summaries and one
+ * recommendation per notable peak or null. Each feature carries its candidate
+ * causes, graded from the evidence given (src/analysis/causes.ts); the advice
+ * is worded to that grade and names GLM only when the caller uses GLM.
  */
 
 import type {
   DetectedPeak,
   DetectedNull,
   ConfidenceLevel,
+  RoomDimensions,
   Severity
 } from '../types/index.js';
-import type { InterpretedResult, Recommendation, Fixability } from './types.js';
-import { SPEED_OF_SOUND_FT_S, worstSeverity } from '../analysis/rules.js';
-
-export interface SBIRClassification {
-  is_sbir: boolean;
-  confidence: ConfidenceLevel;
-  estimated_boundary_distance_ft?: number;
-  boundary_type?: 'rear_wall' | 'front_wall' | 'side_wall' | 'floor' | 'ceiling' | 'unknown';
-  explanation: string;
-}
+import type { DetectedIssue } from '../types/issues.js';
+import type { CauseAssessment } from '../types/causes.js';
+import type { InterpretedResult, Recommendation } from './types.js';
+import { worstSeverity } from '../analysis/rules.js';
+import { assessCauses, transitionFrequency } from '../analysis/causes.js';
+import { adviseOnFeature } from './feature-advice.js';
 
 export interface PeaksNullsData {
+  /** Detected peaks, each with its graded candidate causes. */
   peaks: DetectedPeak[];
+  /** Detected nulls, each with its graded candidate causes. */
   nulls: DetectedNull[];
-  sbir_nulls: Array<DetectedNull & { sbir_classification: SBIRClassification }>;
+  /** Transition frequency the causes were graded against, Hz. */
+  transition_frequency_hz: number;
+  /** 'schroeder' with room dimensions, 'default' (300 Hz) without. */
+  transition_basis: CauseAssessment['transition_basis'];
 }
 
-/**
- * Classify a null as SBIR (Speaker Boundary Interference Response)
- *
- * SBIR occurs when sound reflects off a nearby boundary and cancels the direct sound.
- * Detection criteria:
- * - Frequency range: 60-300 Hz (below = room modes, above = unlikely)
- * - Q factor: > 5 (narrow null from single reflection)
- * - Distance range: 1-4 ft (typical speaker-to-boundary distance)
- *
- * Uses quarter-wavelength formula: distance_ft = SPEED_OF_SOUND_FT_S / (4 * frequency_hz)
- */
-export function classifySBIR(null_: DetectedNull): SBIRClassification {
-  // Check frequency range
-  if (null_.frequency_hz < 60) {
-    return {
-      is_sbir: false,
-      confidence: 'high',
-      explanation: `Frequency ${null_.frequency_hz.toFixed(0)} Hz is too low - likely room mode rather than boundary interference`
-    };
-  }
+export interface PeaksNullsOptions {
+  /** Room dimensions in metres, when known: room modes and the Schroeder frequency enter the cause grades. */
+  dimensionsM?: RoomDimensions;
+  /** True when the caller declared Genelec GLM in use; otherwise no advice names GLM. */
+  glmInUse?: boolean;
+}
 
-  if (null_.frequency_hz > 300) {
-    return {
-      is_sbir: false,
-      confidence: 'high',
-      explanation: `Frequency ${null_.frequency_hz.toFixed(0)} Hz is too high for typical SBIR`
-    };
-  }
+/** Most features of each kind that get their own recommendation. */
+const MAX_RECOMMENDED_PER_KIND = 3;
 
-  // Check Q factor (narrow null indicates single reflection)
-  if (null_.q_factor === 'undetermined') {
-    return {
-      is_sbir: false,
-      confidence: 'low',
-      explanation: 'Q could not be measured (a half-depth point lies outside the data), so the null cannot be classified as SBIR'
-    };
-  }
-  if (null_.q_factor < 5) {
-    return {
-      is_sbir: false,
-      confidence: 'medium',
-      explanation: 'Wide null (Q < 5) suggests room mode rather than boundary interference'
-    };
-  }
-
-  // Calculate quarter-wavelength distance
-  // At the null frequency, the reflected path is 1/4 wavelength longer than direct path
-  // This corresponds to the distance from speaker to boundary
-  const quarterWavelength = SPEED_OF_SOUND_FT_S / (4 * null_.frequency_hz);
-
-  // SBIR typically occurs when speaker is 1-4 ft from boundary
-  const is_sbir = quarterWavelength >= 1 && quarterWavelength <= 4;
-
+/** A detected peak as a structured issue. */
+export function peakAsIssue(peak: DetectedPeak): DetectedIssue {
   return {
-    is_sbir,
-    confidence: 'high',
-    estimated_boundary_distance_ft: quarterWavelength,
-    boundary_type: 'unknown', // Would need position data to determine which boundary
-    explanation: is_sbir
-      ? `Narrow null at ${null_.frequency_hz.toFixed(0)} Hz suggests speaker is approximately ${quarterWavelength.toFixed(1)} ft from a boundary`
-      : `Calculated distance (${quarterWavelength.toFixed(1)} ft) is outside typical SBIR range (1-4 ft)`
+    kind: 'peak',
+    frequency_hz: peak.frequency_hz,
+    magnitude_db: peak.deviation_db,
+    q_factor: peak.q_factor,
+    severity: peak.severity
+  };
+}
+
+/** A detected null as a structured issue. */
+export function nullAsIssue(null_: DetectedNull): DetectedIssue {
+  return {
+    kind: 'null',
+    frequency_hz: null_.frequency_hz,
+    magnitude_db: null_.depth_db,
+    q_factor: null_.q_factor,
+    severity: null_.severity
   };
 }
 
 /**
- * Interpret peaks and nulls analysis with SBIR classification
+ * Interpret peaks and nulls: grade each feature's candidate causes and
+ * recommend a step for the deepest nulls (moderate and up) and the highest
+ * significant peaks.
  */
 export function interpretPeaksNulls(
   peaks: DetectedPeak[],
-  nulls: DetectedNull[]
+  nulls: DetectedNull[],
+  options: PeaksNullsOptions = {}
 ): InterpretedResult<PeaksNullsData> {
-  // Classify nulls for SBIR
-  const sbirNulls = nulls
-    .map(null_ => {
-      const sbir_classification = classifySBIR(null_);
-      return { ...null_, sbir_classification };
-    })
-    .filter(n => n.sbir_classification.is_sbir);
-
+  const transition = transitionFrequency(options.dimensionsM);
   const data: PeaksNullsData = {
-    peaks,
-    nulls,
-    sbir_nulls: sbirNulls
+    peaks: peaks.map(p => ({ ...p, causes: assessCauses({ kind: 'peak', frequency_hz: p.frequency_hz }, options.dimensionsM) })),
+    nulls: nulls.map(n => ({ ...n, causes: assessCauses({ kind: 'null', frequency_hz: n.frequency_hz }, options.dimensionsM) })),
+    transition_frequency_hz: transition.hz,
+    transition_basis: transition.basis
   };
-
-  // Generate summary
-  const summary = generateSummary(data);
-
-  // Generate recommendations
-  const recommendations = generateRecommendations(data);
-
-  // Determine overall severity
-  const severity = calculateSeverity(data);
-
-  // Confidence is high for peak/null detection
-  const confidence: ConfidenceLevel = 'high';
 
   return {
     data,
-    summary,
-    recommendations,
-    severity,
-    confidence
+    summary: generateSummary(data),
+    recommendations: generateRecommendations(data, options),
+    severity: calculateSeverity(data),
+    // Detection itself is reliable; cause uncertainty is carried per feature in its grades.
+    confidence: 'high' as ConfidenceLevel
   };
 }
 
@@ -138,7 +96,10 @@ export function interpretPeaksNulls(
  * Generate plain language summary
  */
 function generateSummary(data: PeaksNullsData): string {
-  const { peaks, nulls, sbir_nulls } = data;
+  const { peaks, nulls } = data;
+  if (peaks.length === 0 && nulls.length === 0) {
+    return 'No significant peaks or nulls detected - frequency response is relatively flat.';
+  }
 
   const significantPeaks = peaks.filter(p => p.severity === 'significant');
   const significantNulls = nulls.filter(n => n.severity === 'significant');
@@ -146,115 +107,67 @@ function generateSummary(data: PeaksNullsData): string {
   let summary = `Detected ${peaks.length} peaks and ${nulls.length} nulls in frequency response. `;
 
   if (significantPeaks.length > 0) {
-    const glmAddressablePeaks = significantPeaks.filter(p => p.glm_addressable);
+    const eqAddressable = significantPeaks.filter(p => p.glm_addressable);
     summary += `${significantPeaks.length} significant peaks found`;
-    if (glmAddressablePeaks.length > 0) {
-      summary += ` (${glmAddressablePeaks.length} addressable with EQ cuts)`;
+    if (eqAddressable.length > 0) {
+      summary += ` (${eqAddressable.length} addressable with EQ cuts)`;
     }
-    summary += `. `;
+    summary += '. ';
   }
 
   if (significantNulls.length > 0) {
-    summary += `${significantNulls.length} significant nulls found - `;
-    summary += `these CANNOT be fixed by EQ boost - only placement or treatment helps. `;
+    summary += `${significantNulls.length} significant nulls found - these CANNOT be fixed by EQ boost; ` +
+      'a position change may make them shallower. ';
   }
 
-  if (sbir_nulls.length > 0) {
-    summary += `Detected ${sbir_nulls.length} SBIR (boundary interference) nulls. `;
-    const distances = sbir_nulls.map(n => n.sbir_classification.estimated_boundary_distance_ft!);
-    const avgDistance = distances.reduce((a, b) => a + b, 0) / distances.length;
-    summary += `Average estimated boundary distance: ${avgDistance.toFixed(1)} ft. `;
+  const basis = data.transition_basis === 'schroeder' ? "the room's Schroeder frequency" : 'the default without room dimensions';
+  summary += `Causes are graded against a transition frequency of ${Math.round(data.transition_frequency_hz)} Hz (${basis}): ` +
+    "room modes and boundary causes only below it, the speaker's own response or reflections above it; no cause is asserted. ";
+
+  const features = [...peaks, ...nulls];
+  const onModes = features.filter(f => f.causes?.speaker_move_may_not_move_it);
+  if (onModes.length > 0) {
+    summary += `${onModes.length} feature(s) fall on a computed room mode - repositioning the speaker may not move them. `;
+  }
+  const sbirCandidates = nulls.filter(n => n.causes?.candidates.some(c => c.cause === 'sbir'));
+  if (sbirCandidates.length > 0) {
+    summary += `Speaker-boundary interference is a possible cause of ${sbirCandidates.length} null(s); ` +
+      'without speaker-to-boundary distances it cannot be confirmed. ';
   }
 
-  if (peaks.length === 0 && nulls.length === 0) {
-    summary = 'No significant peaks or nulls detected - frequency response is relatively flat.';
-  }
-
-  return summary;
+  return summary.trim();
 }
 
 /**
- * Generate recommendations based on peaks and nulls
+ * One recommendation per notable feature: nulls of moderate severity and up
+ * (deepest first), significant peaks (highest first), each worded to its causes.
  */
-function generateRecommendations(data: PeaksNullsData): Recommendation[] {
-  const recommendations: Recommendation[] = [];
-  const { peaks, nulls, sbir_nulls } = data;
+function generateRecommendations(data: PeaksNullsData, options: PeaksNullsOptions): Recommendation[] {
+  const notableNulls = data.nulls
+    .filter(n => n.severity === 'significant' || n.severity === 'moderate')
+    .sort((a, b) => b.depth_db - a.depth_db)
+    .slice(0, MAX_RECOMMENDED_PER_KIND)
+    .map(n => ({ issue: nullAsIssue(n), causes: n.causes! }));
+  const notablePeaks = data.peaks
+    .filter(p => p.severity === 'significant')
+    .sort((a, b) => b.deviation_db - a.deviation_db)
+    .slice(0, MAX_RECOMMENDED_PER_KIND)
+    .map(p => ({ issue: peakAsIssue(p), causes: p.causes! }));
 
-  // Recommend SBIR fixes (highest priority - placement fixes)
-  if (sbir_nulls.length > 0) {
-    const primarySBIR = sbir_nulls[0];
-    const distance = primarySBIR.sbir_classification.estimated_boundary_distance_ft!;
-
-    recommendations.push({
-      finding: `SBIR null at ${primarySBIR.frequency_hz.toFixed(0)} Hz (${primarySBIR.depth_db.toFixed(1)} dB)`,
-      action: `Move speaker away from boundary at ~${distance.toFixed(1)} ft distance (currently causing ${primarySBIR.frequency_hz.toFixed(0)} Hz null)`,
-      expected_impact: `Can reduce SBIR null by 3-10 dB - nulls cannot be boosted, only avoided through repositioning`,
-      severity: primarySBIR.severity,
-      priority: recommendations.length + 1,
-      fixability: 'placement' as Fixability,
-      category: 'sbir'
-    });
-  }
-
-  // Recommend GLM correction for significant peaks
-  const glmAddressablePeaks = peaks.filter(
-    p => p.severity === 'significant' && p.glm_addressable
-  );
-
-  if (glmAddressablePeaks.length > 0) {
-    const peakFrequencies = glmAddressablePeaks
-      .slice(0, 3) // Top 3
-      .map(p => `${p.frequency_hz.toFixed(0)} Hz`)
-      .join(', ');
-
-    recommendations.push({
-      finding: `Significant peaks at ${peakFrequencies}`,
-      action: `Apply GLM cut filters to address peaks at ${peakFrequencies}`,
-      expected_impact: 'Can reduce peaks by 3-10 dB using parametric EQ cuts',
-      severity: 'significant',
-      priority: recommendations.length + 1,
-      fixability: 'settings' as Fixability,
-      category: 'peak'
-    });
-  }
-
-  // Inform about non-SBIR nulls (likely room modes)
-  const nonSBIRNulls = nulls.filter(
-    n => n.severity === 'significant' && !sbir_nulls.find(s => s.frequency_hz === n.frequency_hz)
-  );
-
-  if (nonSBIRNulls.length > 0) {
-    const lowFreqNulls = nonSBIRNulls.filter(n => n.frequency_hz < 200);
-
-    if (lowFreqNulls.length > 0) {
-      recommendations.push({
-        finding: `Significant nulls at ${describeFrequencies(lowFreqNulls)}`,
-        action: `Reposition speakers or listening position to minimize room mode nulls`,
-        expected_impact: 'Position changes may reduce modal nulls by 3-6 dB - nulls cannot be boosted',
-        severity: 'significant',
-        priority: recommendations.length + 1,
-        fixability: 'placement' as Fixability,
-        category: 'null'
-      });
-    } else {
-      recommendations.push({
-        finding: `Significant nulls at ${describeFrequencies(nonSBIRNulls)}`,
-        action: `Do not try to boost the nulls at ${describeFrequencies(nonSBIRNulls)} with GLM or EQ; consider repositioning or acoustic treatment`,
-        expected_impact: 'Consider repositioning or acoustic treatment - informational only',
-        severity: 'significant',
-        priority: recommendations.length + 1,
-        fixability: 'unfixable' as Fixability,
-        category: 'null'
-      });
-    }
-  }
-
-  return recommendations;
-}
-
-/** "84 Hz, 160 Hz" for up to three features. */
-function describeFrequencies(features: Array<{ frequency_hz: number }>): string {
-  return features.slice(0, 3).map(f => `${f.frequency_hz.toFixed(0)} Hz`).join(', ');
+  return [...notableNulls, ...notablePeaks].map(({ issue, causes }, index) => {
+    const advice = adviseOnFeature(issue, causes, { glmInUse: options.glmInUse });
+    return {
+      finding: advice.finding,
+      action: advice.action,
+      expected_impact: advice.expected_impact,
+      severity: issue.severity,
+      priority: index + 1,
+      fixability: advice.fixability,
+      category: advice.category,
+      feature: issue,
+      causes
+    };
+  });
 }
 
 /**

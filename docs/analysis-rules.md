@@ -42,11 +42,12 @@ A section's or tool's overall severity is the worst severity of its findings. GL
 | Range | Hz | Used by |
 |-------|----|---------|
 | Full | 20–20,000 | Issue list in `rew_analyze_room` and `rew_optimize_room` |
-| Modal | 20–300 | `rew_analyze_room_modes` default `frequency_range_hz` |
+| Modal | 20–300 | `rew_analyze_room_modes` default `frequency_range_hz`; 300 Hz is the default transition frequency (see Cause attribution) |
 | GLM | 20–500 | GLM comparison and interpretation; `glm_addressable` |
 | Smoothness | 40–200 | Progress smoothness zone, validation fallback |
 | Crossover | 40–100 | Progress sub-integration zone |
 | L/R balance | 40–200 | Max left/right deviation (recommendation and progress) |
+| L/R level offset | 60–20,000 | Broadband left/right level offset (median of left − right) |
 | Sub-bass | 20–40 | GLM over-flat check (< 2 dB range) |
 | Quick stats | 20–200, 200–2,000, 2,000–20,000 | `quick_stats` band averages and ranges |
 
@@ -59,6 +60,8 @@ The modal and GLM tools report the same issue list restricted to their range.
 ### Left/right deviation
 
 One implementation: the right channel is interpolated (log-frequency) at each left-channel frequency. Max deviation (40–200 Hz) drives the progress L/R zone (good ≤ 1 dB, acceptable ≤ 2 dB) and the recommendation's L/R issue (> 2 dB; `significant` from 3 dB). Band level offset (|mean L − mean R|) drives the L/R symmetry rating (< 1 excellent, < 2 good, < 3 fair, otherwise poor).
+
+A broadband level offset is separated from frequency-dependent asymmetry. The offset is the median of left − right over 60 Hz–20 kHz; from 1 dB (`LR_LEVEL_TRIM_MIN_DB`) it gets a level-trim recommendation (`settings`), never toe-in or reflection advice. Only what remains once the offset is taken out (each band's |mean L − mean R − offset|, `deviation_after_offset_db`; in `rew_optimize_room` the max |L − R − offset| over 40–200 Hz, issue from > 2 dB) is a placement question, and its candidate causes are worded as possibilities. `rew_analyze_room` reports both as `lr_symmetry.data.level_offset` and `lr_symmetry.data.frequency_dependent`.
 
 ### Before/after feature matching
 
@@ -78,6 +81,23 @@ In the GLM pre/post comparison an *improved* peak reduced by at least 50% of its
 ### Speed of sound
 
 c = 343 m/s (≈ 1125.3 ft/s), used for room modes, reflection path lengths and quarter-wavelength boundary distances.
+
+### Cause attribution
+
+`src/analysis/causes.ts` (`CAUSE_ATTRIBUTION` in `src/analysis/rules.ts`) is the one implementation; `rew_analyze_room`, `rew_analyze_room_modes`, `rew_optimize_room` and the GLM deep-null mapping all use it, and their advice for a peak or null is built from it (`src/interpretation/feature-advice.ts`). docs/guardrails.md "Never Claim Certainty About Causes" governs it.
+
+Each peak and null carries `causes`: the transition frequency used, the feature's region, and `candidates[]`, each with a `cause`, a `grade` and the `evidence` it rests on. Grades are derived from the inputs present, never fixed:
+
+| Grade | When |
+|-------|------|
+| `likely` | A measured correlation supports it: a room-mode match unlikely to be chance at high confidence (section 3) |
+| `possible` | It fits, but the evidence that would confirm it was not given |
+
+- **Transition frequency.** The room's Schroeder frequency, 2000·√(RT60 / V) with RT60 = 0.3 s, when dimensions are given; otherwise 300 Hz (`DEFAULT_TRANSITION_FREQUENCY_HZ`).
+- **Below it**: a room mode (with dimensions, listed only when an axial or low-order tangential mode is within ±3%, graded from the match; without, `possible`), plus speaker-boundary interference (`sbir`) for a null or boundary reinforcement (`boundary_gain`) for a peak. No tool takes speaker-to-boundary distances, so those two are at most `possible`. SBIR is not offered when the quarter wavelength is longer than 2 m. Its quarter-wave distance (`quarter_wave_distance`, "a boundary about X from the speaker would produce a null here") is information, never an instruction.
+- **On a computed mode**: when dimensions are given and the feature falls on a mode, the mode is listed alongside SBIR, `speaker_move_may_not_move_it` is true, and the advice says repositioning the speaker may not move it (moving the listening position may).
+- **Above it**: no boundary, placement or modal cause. The candidates are the speaker's own response and a reflection (comb filtering), both `possible`; the advice is a diagnostic step (near-field measurement for a peak, moving the microphone for a null) and an EQ cut within limits for a peak.
+- **Wording follows the grade**: "likely", "one candidate cause", "possible causes are …". The advice names GLM only when the caller declared GLM in use (`glm_in_use` or a pre-GLM measurement).
 
 ---
 
@@ -193,12 +213,7 @@ Q between 1.5 and 6, no features on the smooth responses).
 
 ### Peak Classification
 
-| Q Factor | Classification | Likely Cause |
-|----------|---------------|--------------|
-| Q > 10 | Very narrow | Room mode, resonance |
-| 5 < Q ≤ 10 | Narrow | Room mode, boundary effect |
-| 2 < Q ≤ 5 | Medium | Boundary reinforcement |
-| Q ≤ 2 | Broad | Speaker response, room gain |
+Peaks are not classified by Q. Their candidate causes come from their frequency relative to the transition frequency and, with room dimensions, from the mode match (section 0, "Cause attribution").
 
 ---
 
@@ -206,11 +221,7 @@ Q between 1.5 and 6, no features on the smooth responses).
 
 Nulls are found and measured exactly as peaks (section 1), mirrored.
 
-| Depth | Q Factor | Classification | Likely Cause |
-|-------|----------|---------------|--------------|
-| > -10 dB | High Q | Sharp null | SBIR, comb filtering |
-| > -10 dB | Low Q | Broad dip | Room mode null zone |
-| ≤ -10 dB | Any | Deep null | Severe cancellation |
+Their candidate causes are graded as for peaks (section 0, "Cause attribution"): below the transition frequency a room mode and speaker-boundary interference (at most `possible` without boundary distances), above it a reflection or the speaker's own response. EQ cannot fill a null; the advice is a position change or a diagnostic re-measurement.
 
 ---
 
@@ -285,6 +296,11 @@ A feature frequency is compared with the nearest candidate mode:
   or three axial modes (from about 50–60 Hz), well below the Schroeder frequency.
 - **Confidence** comes from the chance probability: ≤ 4% high, ≤ 7% medium,
   ≤ 10% low.
+- **Nulls** are correlated by the same rule (`rew_analyze_room_modes` reports
+  `mode_correlation_assessment` on each null). As a cause candidate, a mode
+  within tolerance is listed whether the match is `matched` or
+  `not_informative`; only a high-confidence match grades it `likely`
+  (section 0, "Cause attribution").
 
 Measured on synthetic rooms (a 1:1.4:1.9 room, 5 × 4 × 2.5 m, 7.3 × 5.2 ×
 2.9 m and a 3 m cube), an arbitrary frequency in 25–290 Hz is reported as a

@@ -75,18 +75,19 @@ describe('Peak and Null Detection', () => {
       expect(mainNull!.glm_addressable).toBe(false); // GLM cannot boost nulls
     });
 
-    it('should suggest resolution for nulls', () => {
+    it('leaves cause attribution to the shared cause assessment', () => {
       const fr: FrequencyResponseData = {
         frequencies_hz: [50, 80, 100, 120, 150, 200],
         spl_db: [80, 80, 65, 80, 80, 80], // Clear null at 100 Hz
         phase_degrees: Array(6).fill(0)
       };
-      
+
       const nulls = detectNulls(fr, { threshold_db: -6 });
-      
+
       expect(nulls.length).toBeGreaterThan(0);
-      expect(nulls[0].suggested_resolution).toBeDefined();
-      expect(nulls[0].suggested_resolution).toContain('repositioning');
+      // Detection reports what was measured; causes are graded by src/analysis/causes.ts
+      expect(nulls[0]).not.toHaveProperty('suggested_resolution');
+      expect(nulls[0]).not.toHaveProperty('causes');
     });
   });
 

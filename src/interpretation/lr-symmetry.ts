@@ -6,9 +6,16 @@
  */
 
 import type { FrequencyResponseData, ConfidenceLevel, Severity } from '../types/index.js';
-import { bandStats, channelDeviation } from '../analysis/band-stats.js';
-import { LR_DEVIATION_DB, LR_RANGE_DIFFERENCE_DB, worstSeverity } from '../analysis/rules.js';
-import type { InterpretedResult, Recommendation } from './types.js';
+import { bandStats, broadbandLevelOffset, channelDeviation } from '../analysis/band-stats.js';
+import {
+  DEFAULT_TRANSITION_FREQUENCY_HZ,
+  FREQUENCY_RANGES,
+  LR_DEVIATION_DB,
+  LR_LEVEL_TRIM_MIN_DB,
+  LR_RANGE_DIFFERENCE_DB,
+  worstSeverity
+} from '../analysis/rules.js';
+import type { InterpretedResult, LRLevelOffset, Recommendation } from './types.js';
 
 export type SymmetryRating = 'excellent' | 'good' | 'fair' | 'poor';
 export type ImagingImpact = 'none' | 'minor' | 'moderate' | 'significant';
@@ -22,6 +29,8 @@ export interface BandSymmetry {
   right_avg_db: number;
   right_range_db: number;
   level_deviation_db: number;
+  /** |mean(left) − mean(right) − broadband offset|: the band's deviation once the level offset is taken out. */
+  deviation_after_offset_db: number;
   /** |left range − right range|. */
   range_deviation_db: number;
   deviation_percentage: number;
@@ -36,6 +45,26 @@ export interface LRSymmetryData {
   asymmetry_score: number; // 0-1, lower is better
   band_symmetry: BandSymmetry[];
   worst_band: BandSymmetry | null;
+  /**
+   * The broadband level offset (median of left − right over 60 Hz–20 kHz),
+   * which a level trim corrects.
+   */
+  level_offset: {
+    /** Left − right, dB: positive when left is louder. */
+    offset_db: number;
+    louder: 'left' | 'right' | 'neither';
+    /** True at and above 1 dB: the recommendations include a level trim. */
+    trim_recommended: boolean;
+  };
+  /**
+   * What remains once the level offset is taken out: the frequency-dependent
+   * asymmetry, which placement or the room produces and a trim does not correct.
+   */
+  frequency_dependent: {
+    rating: SymmetryRating;
+    imaging_impact: ImagingImpact;
+    worst_band: BandSymmetry | null;
+  };
 }
 
 /**
@@ -121,6 +150,12 @@ function generateSummary(data: LRSymmetryData): string {
     summary += ` Worst asymmetry in ${data.worst_band.band_name} band (${data.worst_band.level_deviation_db.toFixed(1)} dB deviation, ${data.worst_band.deviation_percentage.toFixed(1)}%).`;
   }
 
+  const offset = data.level_offset;
+  if (offset.trim_recommended && offset.louder !== 'neither') {
+    summary += ` Most of it is a broadband level offset (${offset.louder} ${Math.abs(offset.offset_db).toFixed(1)} dB louder across the range), which a level trim corrects;` +
+      ` the frequency-dependent part is ${data.frequency_dependent.rating}.`;
+  }
+
   return summary;
 }
 
@@ -140,53 +175,91 @@ const IMPACT_SEVERITY: Record<ImagingImpact, Severity> = {
   significant: 'significant'
 };
 
+/** "the left channel" */
+function otherChannel(channel: 'left' | 'right'): 'left' | 'right' {
+  return channel === 'left' ? 'right' : 'left';
+}
+
+/** Candidate causes of a band's frequency-dependent asymmetry, worded as possibilities. */
+function bandAsymmetryCauses(band: BandSymmetry): string {
+  return band.frequency_range_hz[1] <= DEFAULT_TRANSITION_FREQUENCY_HZ
+    ? "possibly the speakers' different distances to nearby walls, or a room mode that reaches one speaker's position more than the other's"
+    : 'possibly a toe-in difference or a reflection on one side only';
+}
+
 /**
- * Generate recommendations based on symmetry analysis
+ * Recommendations: a level trim for a broadband level offset; placement checks
+ * only for the asymmetry that remains once the offset is taken out.
  */
 function generateRecommendations(data: LRSymmetryData): Recommendation[] {
   const recommendations: Recommendation[] = [];
+  const { level_offset: offset, frequency_dependent: fd } = data;
+  const offsetDb = Math.abs(offset.offset_db);
+  const afterOffset = offset.trim_recommended ? ` after taking out the ${offsetDb.toFixed(1)} dB level offset` : '';
 
-  // Priority 1: Significant asymmetry requiring placement fix
-  if (data.overall_rating === 'poor' || data.overall_imaging_impact === 'significant') {
+  // A broadband level offset: trim it
+  if (offset.trim_recommended && offset.louder !== 'neither') {
+    const louder = offset.louder;
+    const lrLevelOffset: LRLevelOffset = { offset_db: offset.offset_db, louder };
     recommendations.push({
-      finding: `Significant L/R asymmetry (${data.overall_rating} symmetry, ${data.overall_imaging_impact} imaging impact)`,
-      action: 'Check speaker positioning and room boundaries - significant L/R asymmetry detected',
+      finding: `Broadband L/R level offset: ${louder} is ${offsetDb.toFixed(1)} dB louder across the range`,
+      action:
+        `Trim the ${louder} channel's level down by ${offsetDb.toFixed(1)} dB (or raise the ${otherChannel(louder)} channel by the same) ` +
+        'and re-measure. A difference that is the same at all frequencies is a level difference, from the speakers\' gain settings ' +
+        'or unequal speaker-to-microphone distances (check both are the same distance from the listening position).',
+      expected_impact: `Brings the channels' broadband level within ${LR_LEVEL_TRIM_MIN_DB} dB, centring the stereo image`,
+      severity: RATING_SEVERITY[rateSymmetry(offsetDb)],
+      priority: recommendations.length + 1,
+      fixability: 'settings',
+      category: 'lr_symmetry',
+      lr_level_offset: lrLevelOffset
+    });
+  }
+
+  // Significant frequency-dependent asymmetry requiring a placement check
+  if (fd.rating === 'poor' || fd.imaging_impact === 'significant') {
+    recommendations.push({
+      finding: `Significant frequency-dependent L/R asymmetry (${fd.rating} symmetry${afterOffset})`,
+      action:
+        "Compare the two speakers' placement (distance to the side and front walls, height, toe-in) and re-measure: " +
+        `the left/right difference varies with frequency${afterOffset}, which a level trim cannot correct.`,
       expected_impact: 'Symmetric placement can reduce deviation to <2 dB, improving stereo imaging',
       severity: 'significant',
-      priority: 1,
+      priority: recommendations.length + 1,
       fixability: 'placement',
       category: 'lr_symmetry'
     });
   }
 
-  // Priority 2: Specific band issues
-  if (data.worst_band && data.worst_band.level_deviation_db > LR_DEVIATION_DB.good) {
-    const band = data.worst_band;
+  // The worst band once the offset is taken out
+  const band = fd.worst_band;
+  if (band && band.deviation_after_offset_db > LR_DEVIATION_DB.good) {
+    const deviation = band.deviation_after_offset_db.toFixed(1);
     recommendations.push({
-      finding: `${band.band_name} L/R level deviation of ${band.level_deviation_db.toFixed(1)} dB`,
-      action: `Check the ${band.band_name} asymmetry (${band.level_deviation_db.toFixed(1)} dB) for boundary reflections or speaker toe-in differences`,
+      finding: `${band.band_name} L/R deviation of ${deviation} dB${afterOffset}`,
+      action: `Check the ${band.band_name} asymmetry (${deviation} dB${afterOffset}): ${bandAsymmetryCauses(band)}`,
       expected_impact: `Improving ${band.band_name} symmetry will center stereo image`,
-      severity: RATING_SEVERITY[band.rating],
-      priority: 2,
+      severity: RATING_SEVERITY[rateSymmetry(band.deviation_after_offset_db)],
+      priority: recommendations.length + 1,
       fixability: 'placement',
       category: 'lr_symmetry'
     });
   }
 
-  // Priority 3: Fair symmetry suggesting fine-tuning
-  if (data.overall_rating === 'fair' && data.overall_imaging_impact === 'moderate') {
+  // Fair frequency-dependent symmetry suggesting fine-tuning
+  if (fd.rating === 'fair' && fd.imaging_impact === 'moderate') {
     recommendations.push({
-      finding: 'Moderate L/R asymmetry',
-      action: 'Fine-tune speaker positioning - asymmetry is moderate but correctable',
+      finding: `Moderate frequency-dependent L/R asymmetry${afterOffset}`,
+      action: 'Fine-tune speaker positioning - the frequency-dependent asymmetry is moderate',
       expected_impact: 'Symmetric placement can improve imaging clarity',
       severity: 'moderate',
-      priority: 3,
+      priority: recommendations.length + 1,
       fixability: 'placement',
       category: 'lr_symmetry'
     });
   }
 
-  // Priority 4: Range differences suggesting room treatment
+  // Range differences: the shape differs between channels
   const highRangeBands = data.band_symmetry.filter(
     b => b.range_deviation_db > LR_RANGE_DIFFERENCE_DB.minor && b.imaging_impact !== 'none'
   );
@@ -195,10 +268,12 @@ function generateRecommendations(data: LRSymmetryData): Recommendation[] {
     const bandNames = highRangeBands.map(b => b.band_name).join(', ');
     recommendations.push({
       finding: `L/R band-range asymmetry in ${bandNames}`,
-      action: `Consider room treatment to reduce reflections - band-range asymmetry in ${bandNames}`,
-      expected_impact: 'Symmetric room treatment can reduce the left/right range difference by 3-6 dB',
+      action:
+        `Compare the left and right responses in ${bandNames}: their band ranges differ, so the asymmetry varies with frequency. ` +
+        'Possible causes are asymmetric placement or a reflection on one side; symmetric placement or treatment may reduce it',
+      expected_impact: 'Symmetric placement or treatment can reduce the left/right range difference',
       severity: worstSeverity(highRangeBands.map(b => IMPACT_SEVERITY[b.imaging_impact])),
-      priority: 4,
+      priority: recommendations.length + 1,
       fixability: 'treatment',
       category: 'lr_symmetry'
     });
@@ -259,11 +334,16 @@ export function interpretLRSymmetry(
     { name: 'Treble', range: [6000, 20000] as [number, number] }
   ];
 
+  const offsetDb = broadbandLevelOffset(left, right, FREQUENCY_RANGES.lr_level_offset) ?? 0;
+
   const bandSymmetry: BandSymmetry[] = bands.map(band => {
     const leftStats = bandStats(left, band.range);
     const rightStats = bandStats(right, band.range);
 
     const levelDeviation = channelDeviation(left, right, band.range).level_offset_db;
+    const deviationAfterOffset = leftStats.count > 0 && rightStats.count > 0
+      ? Math.abs(leftStats.average_db - rightStats.average_db - offsetDb)
+      : 0;
     const rangeDeviation = Math.abs(leftStats.range_db - rightStats.range_db);
     const deviationPercentage = calculateDeviationPercentage(leftStats.average_db, rightStats.average_db);
 
@@ -278,6 +358,7 @@ export function interpretLRSymmetry(
       right_avg_db: rightStats.average_db,
       right_range_db: rightStats.range_db,
       level_deviation_db: levelDeviation,
+      deviation_after_offset_db: deviationAfterOffset,
       range_deviation_db: rangeDeviation,
       deviation_percentage: deviationPercentage,
       rating,
@@ -312,12 +393,33 @@ export function interpretLRSymmetry(
     bandSymmetry.reduce((sum, b) => sum + b.deviation_percentage, 0) / bandSymmetry.length;
   const asymmetryScore = Math.min(1, avgDeviationPercentage / 100);
 
+  // The same ratings once the broadband offset is taken out
+  const fdWorstBand = bandSymmetry.reduce<BandSymmetry | null>(
+    (worst, band) => (!worst || band.deviation_after_offset_db > worst.deviation_after_offset_db ? band : worst),
+    null
+  );
+  const fdRating = worstOf(ratings, bandSymmetry.map(b => rateSymmetry(b.deviation_after_offset_db)));
+  const fdImpact = worstOf(
+    impacts,
+    bandSymmetry.map(b => assessImagingImpact(b.deviation_after_offset_db, b.range_deviation_db))
+  );
+
   const data: LRSymmetryData = {
     overall_rating: worstRating,
     overall_imaging_impact: worstImpact,
     asymmetry_score: asymmetryScore,
     band_symmetry: bandSymmetry,
-    worst_band: worstBand
+    worst_band: worstBand,
+    level_offset: {
+      offset_db: offsetDb,
+      louder: offsetDb > 0 ? 'left' : offsetDb < 0 ? 'right' : 'neither',
+      trim_recommended: Math.abs(offsetDb) >= LR_LEVEL_TRIM_MIN_DB
+    },
+    frequency_dependent: {
+      rating: fdRating,
+      imaging_impact: fdImpact,
+      worst_band: fdWorstBand
+    }
   };
 
   const summary = generateSummary(data);
@@ -337,4 +439,9 @@ export function interpretLRSymmetry(
     severity,
     confidence
   };
+}
+
+/** The worst of `values` in an order from best to worst. */
+function worstOf<T>(order: readonly T[], values: T[]): T {
+  return values.reduce((worst, v) => (order.indexOf(v) > order.indexOf(worst) ? v : worst), order[0]);
 }

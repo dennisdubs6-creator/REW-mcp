@@ -30,23 +30,26 @@ This document provides example LLM interaction patterns and expected MCP server 
 
 ```json
 {
-  "status": "success",
-  "measurement_id": "meas_20240115_001",
+  "measurement_id": "l_pre_glm",
   "summary": {
-    "frequency_range_hz": [20, 20000],
-    "data_points": 512,
+    "data_type": "frequency_response",
+    "frequency_range_hz": [20, 19897],
+    "data_points": 479,
     "points_per_octave": 48,
     "has_phase_data": true,
     "has_impulse_data": false,
-    "overall_level_db": 75.3,
-    "data_quality": "high"
+    "overall_level_db": 75.4
   },
   "quick_stats": {
-    "bass_region_avg_db": 78.2,
+    "bass_avg_db": 76.1,
     "midrange_avg_db": 75.1,
-    "variance_20_200hz_db": 8.4,
-    "variance_200_2000hz_db": 3.2
-  }
+    "treble_avg_db": 75.0,
+    "variance_20_200hz_db": 16.3,
+    "variance_200_2000hz_db": 0.4,
+    "variance_2000_20000hz_db": 0.0
+  },
+  "data_quality": { "confidence": "high", "warnings": [] },
+  "parsed_file_metadata": { "measurement_name": "Measurement 1" }
 }
 ```
 
@@ -65,7 +68,7 @@ This document provides example LLM interaction patterns and expected MCP server 
 {
   "tool": "rew_compare_measurements",
   "arguments": {
-    "measurement_ids": ["meas_pre_glm_L", "meas_post_glm_L"],
+    "measurement_ids": ["l_pre_glm", "l_post_glm"],
     "comparison_type": "before_after"
   }
 }
@@ -75,75 +78,46 @@ This document provides example LLM interaction patterns and expected MCP server 
 
 ```json
 {
-  "comparison_id": "comp_001",
-  "measurement_a": {
-    "id": "meas_pre_glm_L",
-    "condition": "pre_glm"
-  },
-  "measurement_b": {
-    "id": "meas_post_glm_L",
-    "condition": "post_glm"
-  },
-  "frequency_bands": [
-    {
-      "band": "sub_bass",
-      "range_hz": [20, 60],
-      "level_delta_db": -2.1,
-      "range_delta_db": -1.8,
-      "assessment": "improved"
-    },
-    {
-      "band": "bass",
-      "range_hz": [60, 250],
-      "level_delta_db": -3.5,
-      "range_delta_db": -4.2,
-      "assessment": "improved"
-    },
-    {
-      "band": "low_mid",
-      "range_hz": [250, 500],
-      "level_delta_db": -0.8,
-      "range_delta_db": -0.5,
-      "assessment": "slightly_improved"
-    },
-    {
-      "band": "mid",
-      "range_hz": [500, 2000],
-      "level_delta_db": 0.2,
-      "range_delta_db": 0.1,
-      "assessment": "no_significant_change"
-    }
+  "comparison_id": "comp_1795969154934_1",
+  "comparison_type": "before_after",
+  "measurements_compared": [
+    { "id": "l_pre_glm", "role": "reference", "condition": "pre_glm" },
+    { "id": "l_post_glm", "role": "comparison", "condition": "post_glm" }
   ],
-  "peaks_addressed": [
+  "frequency_band_analysis": [
     {
-      "frequency_hz": 63,
-      "pre_deviation_db": 9.2,
-      "post_deviation_db": 2.8,
-      "reduction_db": 6.4,
-      "confidence": "high"
+      "band_name": "Deep Bass",
+      "frequency_range_hz": [20, 60],
+      "reference_avg_db": 76.0,
+      "reference_range_db": 6.7,
+      "comparison_avg_db": 75.1,
+      "comparison_range_db": 1.3,
+      "level_delta_db": -0.9,
+      "range_delta_db": -5.5,
+      "assessment": "improved",
+      "assessment_reason": "Range reduced by 5.5 dB - significantly smoother response"
     },
     {
-      "frequency_hz": 125,
-      "pre_deviation_db": 6.1,
-      "post_deviation_db": 1.9,
-      "reduction_db": 4.2,
-      "confidence": "high"
-    }
-  ],
-  "nulls_unchanged": [
-    {
-      "frequency_hz": 80,
-      "pre_depth_db": -11.3,
-      "post_depth_db": -10.8,
-      "change_db": 0.5,
-      "note": "Deep null unchanged (expected - GLM does not boost)"
+      "band_name": "Bass",
+      "frequency_range_hz": [60, 200],
+      "reference_avg_db": 76.2,
+      "reference_range_db": 16.3,
+      "comparison_avg_db": 73.9,
+      "comparison_range_db": 11.6,
+      "level_delta_db": -2.3,
+      "range_delta_db": -4.7,
+      "assessment": "improved",
+      "assessment_reason": "Range reduced by 4.7 dB - significantly smoother response"
     }
   ],
   "overall_assessment": {
     "verdict": "improved",
-    "improvement_score": 0.72,
-    "confidence": "high"
-  }
+    "confidence": "high",
+    "improvement_score": 0.67,
+    "summary": { "bands_improved": 2, "bands_regressed": 0, "bands_unchanged": 4 }
+  },
+  "analysis_confidence": "high",
+  "analysis_limitations": []
 }
 ```
 
@@ -153,61 +127,58 @@ This document provides example LLM interaction patterns and expected MCP server 
 {
   "tool": "rew_interpret_with_glm_context",
   "arguments": {
-    "comparison_id": "comp_001"
+    "comparison_id": "comp_1795969154934_1"
   }
 }
 ```
 
 **Response**:
 
+Abridged (`glm_behavior_notes`, `detected_issues` and each beyond-scope issue's `recommended_solutions` omitted):
+
 ```json
 {
+  "interpretation_type": "pre_post_glm_comparison",
+  "glm_version": "unknown",
+  "analysis_confidence": "high",
   "glm_effectiveness_assessment": {
     "overall": "good",
-    "score": 72,
-    "peaks_scored": 3,
-    "confidence": "high"
+    "score": 77,
+    "peaks_scored": 2,
+    "confidence": "medium"
   },
-  "corrections_applied": [
+  "corrections_successfully_applied": [
     {
-      "issue": "Room mode at 63 Hz",
-      "pre_severity": "significant",
-      "post_severity": "minor",
-      "glm_action": "Applied cut filter",
-      "result": "Effectively controlled"
-    },
-    {
-      "issue": "Bass buildup around 125 Hz",
+      "issue": "Peak at 125 Hz",
       "pre_severity": "moderate",
-      "post_severity": "minimal",
-      "glm_action": "Applied broadband cut",
-      "result": "Well controlled"
+      "pre_deviation_db": 6.1,
+      "post_severity": "negligible",
+      "post_deviation_db": 1.3,
+      "glm_action": "Reduced, consistent with a GLM cut filter",
+      "effectiveness": "highly_effective",
+      "explanation": "Peak reduced from 6.1 dB to 1.3 dB (78% of its height) (no peak detected there after GLM; level read from the post-GLM measurement at 125 Hz)"
     }
   ],
   "issues_beyond_glm_scope": [
     {
       "issue": "Deep null at 80 Hz",
       "severity": "significant",
-      "depth_db": -10.8,
-      "why_glm_cannot_fix": "GLM does not boost deep nulls (would cause distortion and power waste)",
-      "recommended_approach": "placement_adjustment",
-      "specific_suggestion": "Moving listening position 30-50cm forward or back may reduce null depth"
+      "measured_depth_db": 10.5,
+      "why_glm_cannot_fix": {
+        "reason": "deep_null_not_boosted",
+        "explanation": "GLM corrects mainly with cuts and does not boost deep nulls: filling one would need excessive boost. Move the speaker or listening position, or treat the room."
+      }
     }
   ],
-  "residual_issues": [
-    {
-      "issue": "Mild peak at 200 Hz",
-      "severity": "minor",
-      "deviation_db": 2.8,
-      "assessment": "Within acceptable range (±3 dB)",
-      "action_needed": false
-    }
-  ],
-  "verdict": {
-    "summary": "GLM calibration successful for addressable issues",
-    "remaining_concerns": ["Deep null at 80 Hz requires physical solution"],
-    "overall_quality": "good",
-    "recommended_next_step": "Consider placement experiment to address 80 Hz null"
+  "residual_issues_assessment": [],
+  "overall_verdict": {
+    "glm_calibration_quality": "adequate",
+    "remaining_issues_summary": [
+      "1 deep null(s) beyond GLM scope (GLM does not boost deep nulls)",
+      "Elevated bass range (11.6 dB in 20-200 Hz)"
+    ],
+    "system_readiness": "needs_attention",
+    "primary_recommendation": "Reposition speakers or listening position to reduce deep nulls, which GLM does not boost"
   }
 }
 ```
@@ -225,7 +196,7 @@ This document provides example LLM interaction patterns and expected MCP server 
 {
   "tool": "rew_analyze_room_modes",
   "arguments": {
-    "measurement_id": "meas_pre_glm_L",
+    "measurement_id": "l_pre_glm",
     "room_dimensions_m": {
       "length": 5.2,
       "width": 3.8,
@@ -239,87 +210,88 @@ This document provides example LLM interaction patterns and expected MCP server 
 
 ```json
 {
+  "measurement_id": "l_pre_glm",
+  "analysis_type": "room_mode_analysis",
   "analysis_confidence": "high",
-  "detected_issues": [
+  "detected_issues": {
+    "frequency_range_hz": [20, 300],
+    "thresholds": { "peak_db": 3, "null_db": -3 },
+    "issues": [
+      { "kind": "peak", "frequency_hz": 66, "magnitude_db": 8.7, "q_factor": 7.2, "severity": "moderate" },
+      { "kind": "null", "frequency_hz": 82, "magnitude_db": 12.4, "q_factor": 9.1, "severity": "significant" },
+      { "kind": "peak", "frequency_hz": 132, "magnitude_db": 5.4, "q_factor": 5.8, "severity": "minor" }
+    ]
+  },
+  "detected_peaks": [
     {
-      "type": "peak",
       "frequency_hz": 66,
+      "level_db": 82.3,
       "deviation_db": 8.7,
       "q_factor": 7.2,
       "mode_correlation_assessment": {
         "status": "not_informative",
+        "tolerance_percent": 3,
         "nearest_mode_hz": 65.96,
+        "match_error_percent": 0.06,
         "chance_match_probability": 0.18,
+        "candidate_modes_in_octave": 8,
         "explanation": "Near the Length mode #2 at 66.0 Hz (0.1% error), but mode correlation is not informative here: with 8 axial and low-order tangential modes in the octave around 66.0 Hz, a random frequency lands this close to one about 18% of the time."
-      }
+      },
+      "severity": "moderate",
+      "glm_addressable": true
     },
     {
-      "type": "null",
-      "frequency_hz": 82,
-      "depth_db": -12.4,
-      "q_factor": 9.1,
-      "classification": "likely_sbir",
-      "estimated_path_length_m": 2.1,
-      "possible_cause": "Quarter-wave cancellation from rear wall",
-      "confidence": "medium"
-    },
-    {
-      "type": "peak",
       "frequency_hz": 132,
+      "level_db": 79.0,
       "deviation_db": 5.4,
       "q_factor": 5.8,
       "mode_correlation_assessment": {
         "status": "not_informative",
+        "tolerance_percent": 3,
         "nearest_mode_hz": 131.92,
         "chance_match_probability": 0.24
-      }
+      },
+      "severity": "minor",
+      "glm_addressable": true
+    }
+  ],
+  "detected_nulls": [
+    {
+      "frequency_hz": 82,
+      "level_db": 61.2,
+      "depth_db": 12.4,
+      "q_factor": 9.1,
+      "severity": "significant",
+      "glm_addressable": false,
+      "suggested_resolution": "..."
     }
   ],
   "theoretical_room_modes": [
-    {
-      "frequency_hz": 33.0,
-      "type": "axial",
-      "dimension": "length",
-      "order": 1
-    },
-    {
-      "frequency_hz": 45.1,
-      "type": "axial",
-      "dimension": "width",
-      "order": 1
-    },
-    {
-      "frequency_hz": 65.9,
-      "type": "axial",
-      "dimension": "length",
-      "order": 2
-    },
-    {
-      "frequency_hz": 66.0,
-      "type": "axial",
-      "dimension": "height",
-      "order": 1
-    }
+    { "frequency_hz": 33.0, "mode_type": "axial", "dimension": "Length", "order": 1, "detected_in_measurement": false },
+    { "frequency_hz": 45.1, "mode_type": "axial", "dimension": "Width", "order": 1, "detected_in_measurement": false },
+    { "frequency_hz": 65.96, "mode_type": "axial", "dimension": "Length", "order": 2, "detected_in_measurement": true, "matched_peak_hz": 66 },
+    { "frequency_hz": 65.96, "mode_type": "axial", "dimension": "Height", "order": 1, "detected_in_measurement": true, "matched_peak_hz": 66 }
   ],
-  "mode_density_assessment": {
-    "schroeder_frequency_hz": 180,
-    "mode_clustering": [
-      {
-        "frequency_range_hz": [64, 68],
-        "modes_count": 3,
-        "assessment": "problematic_cluster",
-        "expected_behavior": "Strong peak with complex decay"
-      }
-    ]
+  "mode_distribution_assessment": {
+    "mode_spacing_quality": "poor",
+    "problematic_clusters": [
+      { "frequencies_hz": [65.96, 65.96], "severity": "moderate" }
+    ],
+    "mode_gaps": [],
+    "coincident_axial_fraction": 0.54,
+    "basis": "..."
   },
   "summary": {
-    "primary_issues": [
-      "Strong modal buildup around 66 Hz (length mode + height mode overlap)",
-      "Deep cancellation null at 82 Hz (likely SBIR)"
-    ],
-    "addressable_by_glm": ["66 Hz peak can be reduced"],
-    "requires_physical_solution": ["82 Hz null"],
-    "overall_room_quality": "moderate"
+    "total_peaks_detected": 2,
+    "total_nulls_detected": 1,
+    "modes_correlated": 0,
+    "correlations_not_informative": 2,
+    "primary_issues": ["1 significant null(s) detected"],
+    "glm_addressable_issues": 2,
+    "placement_sensitive_issues": 1,
+    "recommended_priority": [
+      { "priority": 1, "issue": "Null at 82.0 Hz (12.4 dB deep)", "action": "...", "reasoning": "Deep nulls cannot be corrected by EQ - require physical changes" }
+    ]
   }
 }
 ```
@@ -337,7 +309,7 @@ This document provides example LLM interaction patterns and expected MCP server 
 {
   "tool": "rew_compare_measurements",
   "arguments": {
-    "measurement_ids": ["meas_placement_A", "meas_placement_B"],
+    "measurement_ids": ["l_placement_a", "l_placement_b"],
     "comparison_type": "placement_comparison"
   }
 }
@@ -345,68 +317,50 @@ This document provides example LLM interaction patterns and expected MCP server 
 
 ### MCP Server Response
 
+The response has the same shape as any comparison: per-band level and range changes of the second measurement against the first, and an overall verdict. It does not name a better placement or track individual peaks and nulls; for what happened to a specific feature, use `rew_optimize_room` (`validate_adjustment`, or `check_progress` with `pre_measurement_id`). Abridged to two bands:
+
 ```json
 {
+  "comparison_id": "comp_1795969154938_2",
   "comparison_type": "placement_comparison",
-  "placement_a": {
-    "id": "meas_placement_A",
-    "notes": "Original position, 50cm from rear wall"
-  },
-  "placement_b": {
-    "id": "meas_placement_B",
-    "notes": "New position, 80cm from rear wall"
-  },
-  "improvements_in_b": [
+  "measurements_compared": [
+    { "id": "l_placement_a", "role": "reference", "condition": "placement_A" },
+    { "id": "l_placement_b", "role": "comparison", "condition": "placement_B" }
+  ],
+  "frequency_band_analysis": [
     {
-      "description": "Reduced SBIR null",
-      "frequency_hz": 95,
-      "placement_a_db": -14.2,
-      "placement_b_db": -6.8,
-      "improvement_db": 7.4,
-      "significance": "major_improvement"
+      "band_name": "Deep Bass",
+      "frequency_range_hz": [20, 60],
+      "reference_avg_db": 75.7,
+      "reference_range_db": 4.4,
+      "comparison_avg_db": 76.1,
+      "comparison_range_db": 6.4,
+      "level_delta_db": 0.4,
+      "range_delta_db": 2.0,
+      "assessment": "slightly_regressed",
+      "assessment_reason": "Range increased by 2.0 dB"
     },
     {
-      "description": "Smoother bass response",
-      "metric": "variance_40_150hz",
-      "placement_a_db": 9.2,
-      "placement_b_db": 5.8,
-      "improvement_db": 3.4,
-      "significance": "moderate_improvement"
+      "band_name": "Bass",
+      "frequency_range_hz": [60, 200],
+      "reference_avg_db": 72.8,
+      "reference_range_db": 18.0,
+      "comparison_avg_db": 74.6,
+      "comparison_range_db": 12.9,
+      "level_delta_db": 1.8,
+      "range_delta_db": -5.1,
+      "assessment": "improved",
+      "assessment_reason": "Range reduced by 5.1 dB - significantly smoother response"
     }
   ],
-  "regressions_in_b": [
-    {
-      "description": "Slight increase in 60 Hz peak",
-      "frequency_hz": 60,
-      "placement_a_db": 5.1,
-      "placement_b_db": 6.8,
-      "change_db": 1.7,
-      "significance": "minor_regression",
-      "note": "Addressable by GLM"
-    }
-  ],
-  "unchanged": [
-    {
-      "description": "Modal peak at 125 Hz",
-      "frequency_hz": 125,
-      "placement_a_db": 4.2,
-      "placement_b_db": 4.5,
-      "assessment": "No significant change"
-    }
-  ],
-  "verdict": {
-    "better_placement": "B",
+  "overall_assessment": {
+    "verdict": "mixed",
     "confidence": "high",
-    "primary_reasons": [
-      "Significant reduction in SBIR null (-7.4 dB improvement)",
-      "Overall smoother bass response"
-    ],
-    "caveats": [
-      "Minor increase in 60 Hz peak (addressable by GLM)",
-      "Analysis based on single mic position"
-    ],
-    "recommendation": "Proceed with Placement B and run GLM calibration"
-  }
+    "improvement_score": 0.5,
+    "summary": { "bands_improved": 1, "bands_regressed": 1, "bands_unchanged": 4 }
+  },
+  "analysis_confidence": "high",
+  "analysis_limitations": []
 }
 ```
 
@@ -423,75 +377,102 @@ This document provides example LLM interaction patterns and expected MCP server 
 {
   "tool": "rew_analyze_impulse",
   "arguments": {
-    "measurement_id": "meas_with_ir"
+    "measurement_id": "l_with_ir"
   }
 }
 ```
 
 ### MCP Server Response
 
+Illustrative values for a response with two strong early reflections (the second reflection's comb-filter and treatment fields omitted):
+
 ```json
 {
-  "analysis_type": "impulse_response",
+  "measurement_id": "l_with_ir",
+  "analysis_type": "impulse_response_analysis",
   "analysis_confidence": "high",
   "direct_sound": {
-    "time_ms": 0.0,
-    "level_db": 0.0
+    "arrival_time_ms": 10,
+    "level_db": 0.0,
+    "peak_sample_index": 480
+  },
+  "reflection_search": {
+    "method": "samples",
+    "band_limited": false,
+    "upper_band_edge_hz": 22988,
+    "blanking_ms": 0.5
   },
   "early_reflections": [
     {
-      "time_ms": 2.1,
-      "level_relative_db": -8.2,
+      "delay_ms": 2.1,
+      "level_relative_db": -6.7,
+      "level_absolute_db": -6.7,
       "estimated_path_length_m": 0.72,
-      "likely_source": "desk_or_console",
       "severity": "significant",
-      "expected_effect": "Comb filtering around 240 Hz and harmonics"
+      "likely_source": {
+        "surface": "Desktop or nearby object",
+        "confidence": "medium",
+        "reasoning": "Very short path (0.72m) suggests reflection from nearby surface"
+      },
+      "comb_filter_analysis": {
+        "affected_frequencies_hz": [238, 713, 1188, 1663, 2139],
+        "first_null_hz": 238,
+        "pattern": "Nulls at 238 Hz and odd multiples; peaks at 475 Hz multiples"
+      },
+      "suggested_treatment": {
+        "action": "Add absorption/diffusion on Desktop or nearby object",
+        "expected_reduction_db": "3-6 dB",
+        "confidence": "medium"
+      }
     },
     {
-      "time_ms": 4.5,
-      "level_relative_db": -12.4,
+      "delay_ms": 4.5,
+      "level_relative_db": -9.4,
+      "level_absolute_db": -9.4,
       "estimated_path_length_m": 1.54,
-      "likely_source": "floor_bounce",
-      "severity": "moderate",
-      "expected_effect": "Some coloration in midrange"
-    },
-    {
-      "time_ms": 6.8,
-      "level_relative_db": -14.1,
-      "estimated_path_length_m": 2.33,
-      "likely_source": "side_wall",
-      "severity": "minor",
-      "expected_effect": "Minimal impact"
+      "severity": "significant",
+      "likely_source": {
+        "surface": "Side wall or desk boundary",
+        "confidence": "medium",
+        "reasoning": "Path length (1.54m) consistent with close wall/boundary"
+      }
     }
   ],
-  "itd_gap_ms": 8.2,
-  "itd_assessment": {
-    "quality": "acceptable",
-    "note": "Initial time delay gap of 8.2ms provides reasonable separation between direct and reflected sound"
+  "initial_time_delay_gap": {
+    "itd_ms": 2.1,
+    "assessment": "poor",
+    "note": "First reflection too close - may cause imaging issues",
+    "ideal_minimum_ms": 20,
+    "impact": "May cause imaging issues and coloration"
+  },
+  "reflection_pattern_analysis": {
+    "total_early_reflections": 2,
+    "significant_reflections": 2,
+    "average_level_db": -8.1,
+    "reflection_density": "sparse"
   },
   "comb_filtering_risk": {
     "level": "moderate",
-    "primary_concern": "Desk reflection at 2.1ms",
-    "affected_frequencies": [240, 480, 720, 960],
-    "pattern": "Harmonically related dips"
+    "expected_audible_effect": "Mild coloration possible"
   },
-  "recommendations": [
-    {
-      "priority": 1,
-      "issue": "Strong desk reflection",
-      "action": "Add absorption on desk surface between speakers and listener",
-      "expected_improvement": "Reduce 2.1ms reflection by 6-10 dB",
-      "confidence": "high"
-    },
-    {
-      "priority": 2,
-      "issue": "Floor bounce",
-      "action": "Consider absorption under listening position",
-      "expected_improvement": "Reduce 4.5ms reflection",
-      "confidence": "medium",
-      "note": "May not be necessary if desk reflection is addressed"
-    }
-  ]
+  "clarity_metrics": {
+    "c50_db": 8.5,
+    "c80_db": 14.4,
+    "d50_percent": 87.7,
+    "assessment": "Excellent clarity - well suited for critical listening"
+  },
+  "summary": {
+    "primary_issues": ["Short ITD gap (2.1 ms)"],
+    "reflection_quality": "acceptable",
+    "recommended_priority": [
+      {
+        "priority": 1,
+        "issue": "Early reflection at 2.1 ms (-6.7 dB)",
+        "action": "Add absorption/diffusion on Desktop or nearby object",
+        "impact": "Reduce comb filtering and improve clarity"
+      }
+    ]
+  }
 }
 ```
 
@@ -508,7 +489,7 @@ This document provides example LLM interaction patterns and expected MCP server 
 {
   "tool": "rew_analyze_decay",
   "arguments": {
-    "measurement_id": "meas_with_waterfall",
+    "measurement_id": "l_with_ir",
     "frequency_range_hz": [30, 200]
   }
 }
@@ -516,70 +497,82 @@ This document provides example LLM interaction patterns and expected MCP server 
 
 ### MCP Server Response
 
+Illustrative values; abridged (cause and GLM text fields such as `likely_cause`, `glm_impact` and `dominant_problem`, and all but one recommendation, omitted). Decay times are T30 (or T20) from the impulse response, computed only above the measured noise floor; a frequency with too little decay range is listed under `not_measurable_frequencies` with its reason instead of being given a value.
+
 ```json
 {
+  "measurement_id": "l_with_ir",
   "analysis_type": "decay_analysis",
   "analysis_confidence": "high",
   "frequency_range_analyzed_hz": [30, 200],
+  "decay_data": {
+    "source": "impulse_response",
+    "mode": "schroeder_integration_truncated_at_noise_floor"
+  },
+  "noise_floor": {
+    "status": "measured",
+    "level_db": -79.8,
+    "truncation_time_ms": 956.4
+  },
+  "peak_correlation": { "status": "assessed", "peaks_considered": 2 },
   "problematic_frequencies": [
     {
       "frequency_hz": 63,
       "t60_seconds": 0.72,
+      "method": "t30",
+      "usable_decay_db": 52.3,
+      "confidence": "high",
       "severity": "significant",
-      "assessment": "Excessive ringing",
       "threshold_seconds": 0.4,
+      "excess_seconds": 0.32,
+      "decay_character": "severe_resonance",
       "correlated_peak": {
-        "found": true,
-        "deviation_db": 7.8
+        "frequency_hz": 63,
+        "deviation_db": 7.8,
+        "correlation_confidence": "high"
       }
-    },
-    {
-      "frequency_hz": 80,
-      "t60_seconds": 0.55,
-      "severity": "moderate",
-      "assessment": "Above target",
-      "threshold_seconds": 0.4
     }
   ],
   "acceptable_frequencies": [
     {
-      "frequency_hz": 40,
-      "t60_seconds": 0.38,
-      "assessment": "Within target"
-    },
-    {
       "frequency_hz": 100,
       "t60_seconds": 0.32,
-      "assessment": "Good control"
+      "assessment": "Acceptable",
+      "method": "t30",
+      "usable_decay_db": 48.1,
+      "confidence": "high"
     }
   ],
-  "overall_decay_assessment": {
-    "quality": "poor_in_bass",
-    "primary_problem_hz": 63,
-    "average_t60_below_100hz": 0.52
-  },
-  "correlation_with_modes": {
-    "63hz_decay": {
-      "correlates_with_peak": true,
-      "modal_origin": "likely",
-      "note": "Long decay and high peak at 63 Hz indicate strong modal excitation"
+  "not_measurable_frequencies": [
+    {
+      "frequency_hz": 31.5,
+      "reason": "Only 18.2 dB of decay above the noise floor at 32 Hz; T20 needs 25 dB and T30 35 dB"
     }
+  ],
+  "frequency_band_summary": [
+    {
+      "band": "Bass",
+      "range_hz": [60, 200],
+      "avg_t60_seconds": 0.52,
+      "assessment": "Needs improvement",
+      "target_t60_seconds": 0.3
+    }
+  ],
+  "overall_assessment": {
+    "quality": "needs_improvement",
+    "primary_issue_hz": 63,
+    "average_bass_t60_seconds": 0.52
   },
   "recommendations": [
     {
-      "action": "Add bass trapping in room corners",
+      "priority": 1,
       "target_frequency_hz": 63,
-      "expected_improvement": "Reduce T60 by 0.2-0.3 seconds",
-      "confidence": "high",
-      "note": "Porous absorbers effective above 80 Hz; membrane/resonant traps better for 63 Hz"
-    },
-    {
-      "action": "Consider speaker repositioning",
-      "rationale": "Moving speaker away from modal antinode may reduce excitation",
-      "confidence": "medium"
+      "action": "Add bass trapping or repositioning",
+      "type": "acoustic_treatment",
+      "expected_improvement": "Reduce T60 from 0.72s to ~0.40s",
+      "confidence": "high"
     }
-  ],
-  "glm_note": "GLM can reduce the 63 Hz peak level but cannot address the decay time. Bass trapping is recommended regardless of GLM use."
+  ]
 }
 ```
 
@@ -587,32 +580,14 @@ This document provides example LLM interaction patterns and expected MCP server 
 
 ## Response Structure Summary
 
-All MCP server responses follow this general structure:
+A successful tool call returns the tool's result object as JSON text (the shapes above). Analysis tools carry `analysis_type` and `analysis_confidence`, and most carry a `recommendations` or `summary` block; there is no common envelope beyond that. A failed call is marked `isError: true` and returns:
 
 ```json
 {
-  "analysis_type": "string",
-  "analysis_confidence": "high | medium | low | uncertain",
-  
-  "data_quality_warnings": [],
-  "assumptions": [],
-  
-  "[analysis_results]": {},
-  
-  "recommendations": [
-    {
-      "priority": 1,
-      "action": "string",
-      "expected_improvement": "string",
-      "confidence": "high | medium | low",
-      "human_judgment_required": true
-    }
-  ],
-  
-  "glm_relevance": {
-    "addressable_by_glm": [],
-    "requires_physical_solution": []
-  }
+  "status": "error",
+  "error_type": "measurement_not_found",
+  "message": "string",
+  "suggestion": "string (optional)"
 }
 ```
 

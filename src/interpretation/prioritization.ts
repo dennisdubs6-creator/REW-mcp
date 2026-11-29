@@ -79,8 +79,8 @@ const CATEGORY_TEMPLATES: Record<string, { action: string; impact: string }> = {
     impact: 'May reduce modal peak/null by 3-6 dB',
   },
   sbir: {
-    action: 'Move speaker away from nearby boundary',
-    impact: 'Can reduce boundary interference null by 3-10 dB',
+    action: "Try changing the speaker's distance from nearby walls, then re-measure",
+    impact: 'Speaker-boundary interference is only a possible cause; a position change may make the null shallower or move it',
   },
   sub_integration: {
     action: 'Adjust subwoofer delay, phase, or position',

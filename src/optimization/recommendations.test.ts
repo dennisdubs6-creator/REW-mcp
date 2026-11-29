@@ -64,46 +64,43 @@ const at = (frequency_hz: number): MockData => ({ frequency_hz });
 // ============================================================================
 
 describe('generatePlacementRecommendation', () => {
-  it('should return high confidence for SBIR with Q>10', () => {
+  it('should keep a narrow null at low confidence: SBIR is only possible without boundary distances', () => {
     const issue = createMockIssue('sbir', nullAt(125, 12), 'significant');
     const result = generatePlacementRecommendation(issue);
 
-    expect(result.confidence).toBe('high');
+    expect(result.confidence).toBe('low');
     expect(result.element).toBe('monitors');
+    expect(result.causes?.candidates.find(c => c.cause === 'sbir')?.grade).toBe('possible');
   });
 
-  it('should return medium confidence for SBIR with Q=6', () => {
-    const issue = createMockIssue('sbir', nullAt(125, 6), 'moderate');
-    const result = generatePlacementRecommendation(issue);
-
-    expect(result.confidence).toBe('medium');
-  });
-
-  it('should calculate quarter-wavelength distance for SBIR', () => {
+  it('should give the quarter-wavelength distance as information, not an instruction', () => {
     const issue = createMockIssue('sbir', nullAt(125, 8), 'significant');
     const result = generatePlacementRecommendation(issue);
 
-    // 1125 / (4 * 125) = 2.25 ft (rounds to 2.3)
-    expect(result.action).toContain('2.3');
+    // 1125 / (4 * 125) = 2.25 ft
+    const sbir = result.causes?.candidates.find(c => c.cause === 'sbir');
+    expect(sbir?.quarter_wave_distance?.feet).toBeCloseTo(2.25, 2);
+    expect(result.reason).toContain('2.3 ft');
+    expect(result.reason).toContain('would produce a null here');
     expect(result.action).toContain('125 Hz');
-    expect(result.reason).toContain('quarter-wavelength');
+    expect(result.action).not.toContain('2.3');
   });
 
-  it('should include physics context in reason field for SBIR', () => {
+  it('should list the alternatives in the reason field', () => {
     const issue = createMockIssue('sbir', nullAt(100, 10), 'significant');
     const result = generatePlacementRecommendation(issue);
 
-    expect(result.reason).toContain('quarter-wavelength');
-    expect(result.reason).toContain('cancellation');
-    expect(result.reason).toContain('reflected wave');
+    expect(result.reason).toContain('not determined');
+    expect(result.reason).toContain('room mode');
+    expect(result.reason).toContain('speaker-boundary interference');
   });
 
-  it('should include expected improvement estimate for SBIR', () => {
+  it('should say a null cannot be boosted, only avoided through repositioning', () => {
     const issue = createMockIssue('sbir', nullAt(125, 10), 'significant');
     const result = generatePlacementRecommendation(issue);
 
-    expect(result.expected_improvement).toContain('3-10 dB');
     expect(result.expected_improvement.toLowerCase()).toContain('null');
+    expect(result.expected_improvement.toLowerCase()).toContain('cannot be boosted');
     expect(result.expected_improvement.toLowerCase()).toContain('repositioning');
   });
 
@@ -125,22 +122,31 @@ describe('generatePlacementRecommendation', () => {
     expect(result.reason).toContain('standing wave');
   });
 
-  it('should recommend repositioning for null (not EQ)', () => {
+  it('should recommend a position change for null (not EQ)', () => {
     const issue = createMockIssue('null', nullAt(100), 'significant');
     const result = generatePlacementRecommendation(issue);
 
-    expect(result.action.toLowerCase()).toContain('reposition');
-    expect(result.reason.toLowerCase()).toContain('cannot be boosted');
-    expect(result.reason.toLowerCase()).toContain('eq');
+    expect(result.action.toLowerCase()).toMatch(/moving the listening position|distance from nearby walls/);
+    expect(result.action).toContain('Do not boost it with EQ');
+    expect(result.expected_improvement.toLowerCase()).toContain('cannot be boosted');
   });
 
-  it('should provide boundary distance guidance for peak', () => {
+  it('should offer boundary reinforcement for a low peak only as a possible cause', () => {
     const issue = createMockIssue('peak', peakAt(80), 'moderate');
     const result = generatePlacementRecommendation(issue);
 
-    expect(result.action).toContain('boundary');
-    expect(result.reason).toContain('boundary gain');
-    expect(result.expected_improvement).toContain('3-6 dB');
+    expect(result.causes?.candidates.find(c => c.cause === 'boundary_gain')?.grade).toBe('possible');
+    expect(result.action).toContain('EQ cut');
+    expect(result.reason).toContain('Possible causes');
+  });
+
+  it('should not attribute a high-frequency peak to boundaries', () => {
+    const issue = createMockIssue('peak', peakAt(2200), 'moderate');
+    const result = generatePlacementRecommendation(issue);
+
+    expect(result.causes?.region).toBe('above_transition');
+    expect(result.reason).not.toMatch(/boundary/i);
+    expect(result.action).not.toMatch(/boundary|wall/i);
   });
 
   it('should take the frequency and finding from the structured issue', () => {
@@ -169,11 +175,11 @@ describe('generatePlacementRecommendation', () => {
     expect(result.reason).not.toMatch(/\d+ Hz/);
   });
 
-  it('should treat an SBIR null with undetermined Q at medium confidence', () => {
+  it('should treat an SBIR null with undetermined Q at low confidence', () => {
     const issue = createMockIssue('sbir', nullAt(125, 'undetermined'), 'significant');
     const result = generatePlacementRecommendation(issue);
 
-    expect(result.confidence).toBe('medium');
+    expect(result.confidence).toBe('low');
     expect(result.action).toContain('125 Hz');
   });
 });

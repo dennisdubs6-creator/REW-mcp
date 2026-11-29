@@ -54,7 +54,7 @@ Common SBIR null frequencies by distance:
 
 ### How Distance Creates Nulls
 
-Each boundary (rear wall, side wall, ceiling, floor, desk surface) creates its own SBIR null at a frequency determined by the driver-to-boundary distance. Multiple boundaries create multiple nulls. The `rew_analyze_room` tool's peaks/nulls section classifies SBIR nulls using Q-factor analysis -- narrow, deep nulls with high Q (>5) at frequencies consistent with boundary distances are flagged as SBIR candidates.
+Each boundary (rear wall, side wall, ceiling, floor, desk surface) creates its own SBIR null at a frequency determined by the driver-to-boundary distance. Multiple boundaries create multiple nulls. The server takes no speaker-to-boundary distances, so its tools list SBIR as at most a `possible` cause of a null below the transition frequency (the Schroeder frequency with room dimensions, else 300 Hz), next to a room mode, with the quarter-wave distance as information ("a boundary about X from the speaker would produce a null here"). Ask the user for the driver-to-boundary distances before treating SBIR as the cause; when the null falls on a computed room mode, repositioning the speaker may not move it.
 
 SBIR nulls are particularly problematic because:
 - They **cannot** be corrected by EQ or GLM. Boosting at a null frequency wastes amplifier headroom and heats the voice coil without producing useful output at the listening position.
@@ -137,14 +137,15 @@ When evaluating measurements against a target, use `rew_compare_to_target` with 
 
 ## Quick Reference: Common Problem Frequencies and Likely Causes
 
-| Symptom | Likely Cause | Tool to Investigate |
+| Symptom | Candidate causes (confirm before asserting) | Tool to Investigate |
 |---------|-------------|-------------------|
 | Broad peak 30--80 Hz | Room mode (axial, length dimension) | `rew_analyze_room_modes` |
 | Narrow null 60--150 Hz | SBIR from rear wall | `rew_analyze_room` (peaks_nulls section) |
 | Null at ~143 Hz | Speaker 0.6 m from wall (SBIR) | `rew_analyze_room` |
 | Comb pattern 100--400 Hz | Desk reflection | `rew_analyze_impulse` |
 | Ringing at specific Hz | Room mode with long decay | `rew_analyze_decay` |
-| L/R imbalance below 200 Hz | Asymmetric speaker placement | `rew_analyze_room` (lr_symmetry section) |
+| Same L/R difference at all frequencies | Level/gain difference or unequal mic distance: trim the level | `rew_analyze_room` (lr_symmetry `level_offset`) |
+| L/R imbalance below 200 Hz only | Asymmetric speaker placement | `rew_analyze_room` (lr_symmetry `frequency_dependent`) |
 | Dip at sub crossover | Phase/polarity mismatch | `rew_analyze_room` (sub_integration section) |
 | Deep null, GLM cannot fix | SBIR or mode cancellation | `rew_interpret_with_glm_context` |
 | Response above target >6 dB | Untreated room mode or boundary gain | `rew_compare_to_target` |

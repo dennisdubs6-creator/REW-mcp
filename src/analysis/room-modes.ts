@@ -8,6 +8,7 @@ import type {
   TheoreticalMode,
   RoomDimensions,
   DetectedPeak,
+  DetectedNull,
   ModeCorrelation,
   ModeCorrelationAssessment,
   ConfidenceLevel,
@@ -395,6 +396,25 @@ export function correlatePeaksWithModes(
     }
 
     return { ...peak, mode_correlation_assessment: assessment };
+  });
+}
+
+/**
+ * Correlate detected nulls with the room's modes (dimensions in metres), by
+ * the same rule as peaks. Every null gets a `mode_correlation_assessment`; only
+ * a `matched` one gets `mode_correlation`.
+ */
+export function correlateNullsWithModes(
+  nulls: DetectedNull[],
+  dimensions: RoomDimensions
+): DetectedNull[] {
+  return nulls.map(null_ => {
+    const { assessment, correlation } = assessModeMatch(null_.frequency_hz, dimensions);
+    return {
+      ...null_,
+      mode_correlation_assessment: assessment,
+      ...(correlation && { mode_correlation: correlation })
+    };
   });
 }
 

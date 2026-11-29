@@ -8,12 +8,13 @@
 
 import type { PrioritizedIssue } from '../interpretation/types.js';
 import type { RoomDimensions } from '../types/index.js';
-import { SPEED_OF_SOUND_FT_S } from '../analysis/rules.js';
+import { assessCauses } from '../analysis/causes.js';
+import { adviseOnFeature } from '../interpretation/feature-advice.js';
+import { LR_LEVEL_TRIM_MIN_DB } from '../analysis/rules.js';
 import type {
   PlacementRecommendation,
   SubRecommendationDetail,
-  OptimizationElement,
-  RecommendationConfidence
+  OptimizationElement
 } from './types.js';
 
 interface PhaseInfo {
@@ -52,48 +53,63 @@ export function determineElement(issue: PrioritizedIssue): OptimizationElement {
 }
 
 /**
- * Determine recommendation confidence: an SBIR null's from its measured Q,
- * medium otherwise.
- */
-function determineConfidence(issue: PrioritizedIssue): RecommendationConfidence {
-  const q = issue.feature?.q_factor;
-  if (issue.category.toLowerCase() === 'sbir' && typeof q === 'number') {
-    if (q > 10) return 'high';
-  }
-  return 'medium';
-}
-
-/**
  * Generate placement recommendation from a prioritized issue.
  *
- * Uses physics-based reasoning to provide actionable guidance:
- * - SBIR: Quarter-wavelength formula for boundary distance
- * - Room modes: Position adjustment to avoid mode nulls
- * - Peaks: Boundary distance changes
- * - Nulls: Repositioning (not EQ - can't boost nulls)
+ * A peak or null is advised on from its candidate causes (graded from the
+ * evidence given; computed without room dimensions when the issue carries
+ * none), worded to their grade: no cause is asserted, and the quarter-wave
+ * distance is information, not an instruction. A broadband left/right level
+ * offset gets a level trim.
  */
 export function generatePlacementRecommendation(issue: PrioritizedIssue): PlacementRecommendation {
-  const element = determineElement(issue);
   const frequency = issueFrequency(issue);
   const feature = issue.feature;
-  const confidence = determineConfidence(issue);
+  const category = issue.category.toLowerCase();
+
+  const base = {
+    ...(frequency !== undefined && { issue_frequency_hz: frequency }),
+    issue_severity: issue.severity,
+    issue_category: category
+  };
+
+  if (feature) {
+    const causes = issue.causes ?? assessCauses(feature);
+    const advice = adviseOnFeature(feature, causes);
+    return {
+      element: advice.element,
+      action: advice.action,
+      reason: causes.explanation,
+      confidence: advice.confidence,
+      expected_improvement: advice.expected_impact,
+      ...base,
+      finding: feature,
+      causes
+    };
+  }
+
+  if (category === 'lr_symmetry' && issue.lr_level_offset) {
+    const { louder, offset_db } = issue.lr_level_offset;
+    const other = louder === 'left' ? 'right' : 'left';
+    const size = Math.abs(offset_db).toFixed(1);
+    return {
+      element: 'monitors',
+      action: `Trim the ${louder} monitor's level down by ${size} dB (or raise the ${other} by the same), then re-measure`,
+      reason:
+        `The ${louder} channel is ${size} dB louder across the whole range: a broadband level difference, from the monitors' ` +
+        'gain settings or unequal speaker-to-microphone distances, which a level trim corrects (check both monitors are the same distance from the listening position).',
+      confidence: 'medium',
+      expected_improvement: `Brings the channels' broadband level within ${LR_LEVEL_TRIM_MIN_DB} dB`,
+      ...base
+    };
+  }
 
   let action: string;
   let reason: string;
   let expectedImprovement: string;
+  const element = determineElement(issue);
+  const at = frequency !== undefined ? ` at ${hz(frequency)}` : '';
 
-  const category = issue.category.toLowerCase();
-
-  if (category === 'sbir' && feature) {
-    // SBIR: Use quarter-wavelength physics
-    const distance = SPEED_OF_SOUND_FT_S / (4 * feature.frequency_hz);
-
-    action = `Move monitors away from boundary (estimated ${distance.toFixed(1)} ft distance causing ${hz(feature.frequency_hz)} null)`;
-    reason = `SBIR null at ${hz(feature.frequency_hz)} from quarter-wavelength cancellation - reflected wave interferes with direct sound`;
-    expectedImprovement = 'May reduce null by 3-10 dB (nulls cannot be boosted, only avoided through repositioning)';
-  } else if (category === 'room_modes') {
-    // Room modes: Position adjustment
-    const at = frequency !== undefined ? ` at ${hz(frequency)}` : '';
+  if (category === 'room_modes') {
     if (element === 'subwoofer') {
       action = 'Reposition subwoofer to minimize room mode excitation';
       reason = `Low frequency room mode${at} - positioning affects modal coupling`;
@@ -103,16 +119,10 @@ export function generatePlacementRecommendation(issue: PrioritizedIssue): Placem
       reason = `Room mode${at} creates standing wave pattern - nulls occur at modal nodes`;
       expectedImprovement = 'May reduce modal null by 3-6 dB by moving away from null zones';
     }
-  } else if (feature?.kind === 'peak') {
-    // Peak: Boundary distance changes
-    action = 'Adjust speaker distance from boundaries to reduce boundary reinforcement';
-    reason = `Peak at ${hz(feature.frequency_hz)} likely from boundary gain - proximity to walls increases bass output`;
-    expectedImprovement = 'May reduce peak by 3-6 dB through boundary distance adjustment';
-  } else if (feature?.kind === 'null') {
-    // Null: Repositioning
-    action = 'Reposition speakers or listening position to minimize null depth';
-    reason = `Null at ${hz(feature.frequency_hz)} from cancellation - cannot be boosted with EQ`;
-    expectedImprovement = 'May reduce null depth by 3-6 dB through position changes';
+  } else if (category === 'lr_symmetry') {
+    action = "Compare the two monitors' placement (distance to side and front walls, height, toe-in), then re-measure";
+    reason = 'The left/right difference varies with frequency, which a level trim cannot correct; possible causes are asymmetric placement or a reflection on one side';
+    expectedImprovement = 'Symmetric placement may reduce the left/right deviation';
   } else {
     // Generic recommendation
     action = 'Adjust element placement to address acoustic issue';
@@ -124,12 +134,9 @@ export function generatePlacementRecommendation(issue: PrioritizedIssue): Placem
     element,
     action,
     reason,
-    confidence,
+    confidence: 'medium',
     expected_improvement: expectedImprovement,
-    ...(frequency !== undefined && { issue_frequency_hz: frequency }),
-    issue_severity: issue.severity,
-    issue_category: category,
-    ...(feature && { finding: feature })
+    ...base
   };
 }
 

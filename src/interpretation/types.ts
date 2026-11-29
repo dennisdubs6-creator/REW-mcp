@@ -6,6 +6,18 @@
 
 import type { ConfidenceLevel, Severity } from '../types/index.js';
 import type { DetectedIssue } from '../types/issues.js';
+import type { CauseAssessment } from '../types/causes.js';
+
+/**
+ * A broadband left/right level offset: the median of left − right over the
+ * offset band. A level trim corrects it; placement does not.
+ */
+export interface LRLevelOffset {
+  /** Left − right, dB: positive when the left channel is louder. */
+  offset_db: number;
+  /** The louder channel. */
+  louder: 'left' | 'right';
+}
 
 /**
  * Fixability categories for issue prioritization.
@@ -21,7 +33,7 @@ export type Fixability = 'placement' | 'settings' | 'treatment' | 'unfixable';
  * Actionable recommendation with priority and impact assessment.
  */
 export interface Recommendation {
-  /** What was found, as a label: "SBIR null at 84 Hz (14.4 dB)". Not an action. */
+  /** What was found, as a label: "Null at 84 Hz (14.4 dB, Q 8.0)". Not an action. */
   finding: string;
   /** Plain language action: "Move subwoofer 6 inches from rear wall" */
   action: string;
@@ -35,6 +47,12 @@ export interface Recommendation {
   fixability: Fixability;
   /** Analysis category: 'room_modes', 'sbir', 'sub_integration', 'lr_symmetry' */
   category: string;
+  /** The detected peak or null this recommendation is about, when it is a single one. */
+  feature?: DetectedIssue;
+  /** The feature's candidate causes, graded from the evidence given. */
+  causes?: CauseAssessment;
+  /** For a left/right level offset: its size and the louder channel. */
+  lr_level_offset?: LRLevelOffset;
 }
 
 /**
@@ -74,6 +92,10 @@ export interface IssueInput {
   category: string;
   /** The detected peak or null this finding is, when it is a single one. */
   feature?: DetectedIssue;
+  /** The feature's candidate causes, graded from the evidence given (docs/analysis-rules.md, "Cause attribution"). */
+  causes?: CauseAssessment;
+  /** For a broadband left/right level offset: recommendation generators suggest a level trim. */
+  lr_level_offset?: LRLevelOffset;
   /** Frequency of the finding in Hz, when it has one (a peak/null's own frequency, a crossover). */
   frequency_hz?: number;
   /**

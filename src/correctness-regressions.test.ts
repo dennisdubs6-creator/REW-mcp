@@ -25,7 +25,7 @@ import { parseREWExport, parseFrequencyResponse, parseImpulseResponse, detectFor
 import { averageMeasurements, vectorAverage, rmsAverage } from './analysis/averaging.js';
 import { calculateTargetDeviation, FLAT_CURVE, REW_ROOM_CURVE } from './analysis/target-curves.js';
 import { interpretRoomModes } from './interpretation/room-modes-interpret.js';
-import { classifySBIR } from './interpretation/peaks-nulls-interpret.js';
+import { assessCauses } from './analysis/causes.js';
 import { analyzePostOnly, generateGLMSummary } from './interpretation/glm-comparison.js';
 import { validateAdjustment } from './optimization/validation.js';
 import { measurementStore } from './store/measurement.js';
@@ -225,7 +225,7 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
   // #2: Null Q-Factor & End-to-End SBIR Detection
   // --------------------------------------------------------------------------
   describe('#2 Null Q-factor and SBIR detection', () => {
-    it('computes accurate high Q for narrow SBIR null and detects SBIR end-to-end', () => {
+    it('computes accurate high Q for a narrow null and offers SBIR as a possible cause end-to-end', () => {
       // Narrow -12 dB null at 150 Hz (bandwidth ~8 Hz => Q ~ 18.75)
       const freqs: number[] = [];
       const spl: number[] = [];
@@ -246,12 +246,12 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
       expect(sbirNull).toBeDefined();
       expect(sbirNull!.q_factor).toBeGreaterThan(10);
 
-      const sbir = classifySBIR(sbirNull!);
-      expect(sbir.is_sbir).toBe(true);
-      expect(sbir.estimated_boundary_distance_ft).toBeCloseTo(1125 / (4 * 150), 1);
+      const sbir = assessCauses({ kind: 'null', frequency_hz: sbirNull!.frequency_hz }).candidates.find(c => c.cause === 'sbir');
+      expect(sbir?.grade).toBe('possible');
+      expect(sbir!.quarter_wave_distance!.feet).toBeCloseTo(1125 / (4 * 150), 1);
     });
 
-    it('computes low Q (<5) for wide modal null so it is not misclassified as SBIR', () => {
+    it('computes low Q (<5) for a wide null and asserts no single cause for it', () => {
       // Wide -12 dB null at 100 Hz (sigma = 20 Hz => FWHM ~ 33 Hz => Q ~ 3)
       const freqs: number[] = [];
       const spl: number[] = [];
@@ -270,7 +270,9 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
       const wideNull = nulls.find(n => Math.abs(n.frequency_hz - 100) <= 2);
       expect(wideNull).toBeDefined();
       expect(wideNull!.q_factor).toBeLessThan(5);
-      expect(classifySBIR(wideNull!).is_sbir).toBe(false);
+      const causes = assessCauses({ kind: 'null', frequency_hz: wideNull!.frequency_hz }).candidates;
+      expect(causes.map(c => c.cause)).toEqual(expect.arrayContaining(['room_mode', 'sbir']));
+      expect(causes.every(c => c.grade === 'possible')).toBe(true);
     });
   });
 
@@ -335,7 +337,7 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
       expect(res.status).toBe('success');
       expect(res.data!.summary.modes_correlated).toBeGreaterThan(0);
       expect(res.data!.summary.placement_sensitive_issues).toBeGreaterThan(0);
-      expect(res.data!.summary.recommended_priority[0].reasoning).toContain('Length mode');
+      expect(res.data!.summary.recommended_priority[0].reasoning).toMatch(/length axial mode #1/i);
     });
 
     it('correlates room modes in feet inside executeAnalyzeRoom', async () => {

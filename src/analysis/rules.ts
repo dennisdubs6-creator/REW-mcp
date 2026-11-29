@@ -18,8 +18,11 @@ import type { Severity } from '../types/index.js';
 /** Speed of sound in air at about 20 °C, in metres per second. */
 export const SPEED_OF_SOUND_M_S = 343;
 
+/** Metres in one foot. */
+export const METRES_PER_FOOT = 0.3048;
+
 /** The same speed of sound in feet per second (343 m/s ≈ 1125.3 ft/s). */
-export const SPEED_OF_SOUND_FT_S = SPEED_OF_SOUND_M_S / 0.3048;
+export const SPEED_OF_SOUND_FT_S = SPEED_OF_SOUND_M_S / METRES_PER_FOOT;
 
 // ============================================================================
 // Peak/null detection
@@ -111,11 +114,18 @@ export const TARGET_TOLERANCE_DB = 3;
 // Frequency ranges (Hz, inclusive)
 // ============================================================================
 
+/**
+ * Transition frequency (Hz) between the modal region and the region where the
+ * room behaves statistically, used when room dimensions are not known. With
+ * dimensions it is the room's Schroeder frequency (see `CAUSE_ATTRIBUTION`).
+ */
+export const DEFAULT_TRANSITION_FREQUENCY_HZ = 300;
+
 export const FREQUENCY_RANGES = {
   /** Full analysed range for the issue list. */
   full: [20, 20000],
   /** Modal region (default transition frequency) analysed by the room-modes tool. */
-  modal: [20, 300],
+  modal: [20, DEFAULT_TRANSITION_FREQUENCY_HZ],
   /** Region where GLM applies correction. */
   glm: [20, 500],
   /** Bass smoothness band for progress and validation. */
@@ -124,6 +134,8 @@ export const FREQUENCY_RANGES = {
   crossover: [40, 100],
   /** Left/right comparison band for balance checks. */
   lr_balance: [40, 200],
+  /** Band the broadband left/right level offset is measured over. */
+  lr_level_offset: [60, 20000],
   /** Sub-bass band checked for over-flat GLM correction. */
   sub_bass: [20, 40],
   /** Quick-stats bands. */
@@ -184,3 +196,30 @@ export const LR_RANGE_DIFFERENCE_DB = { none: 2, minor: 4, moderate: 6 } as cons
 
 /** Sub-bass range below which GLM correction is flagged as over-flat. */
 export const SUB_BASS_FLATNESS_DB = 2;
+
+/**
+ * Broadband left/right level offset (median of left − right over
+ * `FREQUENCY_RANGES.lr_level_offset`) at and above which a level trim is
+ * recommended, dB: the 'excellent' balance band.
+ */
+export const LR_LEVEL_TRIM_MIN_DB = LR_DEVIATION_DB.excellent;
+
+// ============================================================================
+// Cause attribution
+// ============================================================================
+
+/**
+ * How candidate causes of a peak or null are graded (docs/analysis-rules.md,
+ * "Cause attribution").
+ *
+ * - `schroeder_rt60_s`: RT60 assumed for the Schroeder frequency
+ *   2000·√(RT60 / V) when room dimensions are given; it is the transition
+ *   frequency below which room modes and boundary/placement causes are offered.
+ * - `sbir_max_quarter_wave_m`: largest speaker-to-boundary distance considered
+ *   for speaker-boundary interference. A null whose quarter wavelength is
+ *   longer is not offered SBIR as a candidate.
+ */
+export const CAUSE_ATTRIBUTION = {
+  schroeder_rt60_s: 0.3,
+  sbir_max_quarter_wave_m: 2
+} as const;

@@ -3,7 +3,7 @@
  *
  * Tests for all interpretation modules:
  * - Prioritization engine (fixability + severity weighting)
- * - SBIR classification (60-300 Hz, Q>5, 1-4 ft)
+ * - Cause grading (SBIR at most possible, transition frequency)
  * - L/R symmetry ratings (<1/1-2/2-3/>3 dB thresholds)
  * - Phase inversion detection (150-210 deg range)
  * - Room modes correlation
@@ -17,11 +17,8 @@ import {
   WEIGHTS,
   type IssueInput
 } from './prioritization.js';
-import {
-  classifySBIR,
-  interpretPeaksNulls,
-  type SBIRClassification
-} from './peaks-nulls-interpret.js';
+import { interpretPeaksNulls } from './peaks-nulls-interpret.js';
+import { assessCauses } from '../analysis/causes.js';
 import {
   interpretLRSymmetry,
   type SymmetryRating,
@@ -114,73 +111,36 @@ describe('Prioritization Engine', () => {
 });
 
 // ============================================================================
-// 2. SBIR Classification Tests
+// 2. Cause grading
 // ============================================================================
 
-describe('SBIR Classification', () => {
-  const createNull = (freq: number, q: number, depth: number): DetectedNull => ({
-    frequency_hz: freq,
-    depth_db: depth,
-    q_factor: q,
-    severity: depth > 10 ? 'significant' : 'moderate',
-    bandwidth_hz: freq / q,
-    glm_addressable: false
+describe('Cause grading', () => {
+  const causesOf = (kind: 'peak' | 'null', frequency_hz: number) =>
+    assessCauses({ kind, frequency_hz }).candidates.map(c => c.cause);
+
+  it('offers SBIR for a low null only as a possible cause, with the quarter-wave distance as information', () => {
+    const result = assessCauses({ kind: 'null', frequency_hz: 150 });
+    const sbir = result.candidates.find(c => c.cause === 'sbir');
+
+    expect(sbir?.grade).toBe('possible');
+    expect(sbir!.quarter_wave_distance!.feet).toBeCloseTo(343 / 0.3048 / 600, 6);
+    expect(result.candidates.find(c => c.cause === 'room_mode')?.grade).toBe('possible');
+    expect(result.explanation).toContain('not determined');
   });
 
-  it('should classify valid SBIR: 60-300 Hz, Q>5, 1-4 ft distance', () => {
-    // 150 Hz, Q=10 -> distance = 1125/(4*150) = 1.875 ft
-    const null_ = createNull(150, 10, 12);
-    const result = classifySBIR(null_);
-
-    expect(result.is_sbir).toBe(true);
-    expect(result.confidence).toBe('high');
-    expect(result.estimated_boundary_distance_ft).toBeCloseTo(1.875, 2);
+  it('does not offer SBIR when the quarter wavelength is longer than a plausible boundary distance', () => {
+    // 343 / (4 × 30) = 2.86 m
+    expect(causesOf('null', 30)).toEqual(['room_mode']);
   });
 
-  it('should reject frequency below 60 Hz (room mode range)', () => {
-    const null_ = createNull(50, 10, 12);
-    const result = classifySBIR(null_);
-
-    expect(result.is_sbir).toBe(false);
-    expect(result.confidence).toBe('high');
-    expect(result.explanation).toContain('too low');
-    expect(result.explanation).toContain('room mode');
+  it('offers no boundary or modal cause above the default 300 Hz transition frequency', () => {
+    expect(causesOf('null', 400)).toEqual(['reflection', 'speaker_response']);
+    expect(causesOf('peak', 2200)).toEqual(['speaker_response', 'reflection']);
+    expect(assessCauses({ kind: 'peak', frequency_hz: 2200 }).transition_frequency_hz).toBe(300);
   });
 
-  it('should reject frequency above 300 Hz', () => {
-    const null_ = createNull(350, 10, 12);
-    const result = classifySBIR(null_);
-
-    expect(result.is_sbir).toBe(false);
-    expect(result.confidence).toBe('high');
-    expect(result.explanation).toContain('too high');
-  });
-
-  it('should reject Q factor < 5 (wide null)', () => {
-    const null_ = createNull(100, 3, 12);
-    const result = classifySBIR(null_);
-
-    expect(result.is_sbir).toBe(false);
-    expect(result.confidence).toBe('medium');
-    expect(result.explanation).toContain('Wide null');
-    expect(result.explanation).toContain('Q < 5');
-  });
-
-  it('should reject distance outside 1-4 ft range', () => {
-    // 60 Hz, Q=10 -> distance = 1125/(4*60) = 4.69 ft (too far)
-    const null_ = createNull(60, 10, 12);
-    const result = classifySBIR(null_);
-
-    expect(result.is_sbir).toBe(false);
-    expect(result.explanation).toContain('outside typical SBIR range');
-  });
-
-  it('should calculate quarter-wavelength distance correctly', () => {
-    // 100 Hz, Q=10 -> distance = (343 m/s in ft/s)/(4*100) ≈ 1125.3/400 = 2.813 ft
-    const null_ = createNull(100, 10, 12);
-    const result = classifySBIR(null_);
-
-    expect(result.estimated_boundary_distance_ft).toBeCloseTo(343 / 0.3048 / 400, 6);
+  it('offers boundary reinforcement for a low peak as a possible cause', () => {
+    expect(causesOf('peak', 100)).toEqual(['room_mode', 'boundary_gain']);
   });
 });
 
@@ -457,7 +417,8 @@ describe('Room Modes', () => {
 describe('Peaks and Nulls Interpretation', () => {
   const createPeak = (freq: number, magnitude: number, glmAddressable = true): DetectedPeak => ({
     frequency_hz: freq,
-    magnitude_db: magnitude,
+    level_db: 80 + magnitude,
+    deviation_db: magnitude,
     q_factor: 8,
     severity: magnitude > 6 ? 'significant' : 'moderate',
     bandwidth_hz: freq / 8,
@@ -473,20 +434,23 @@ describe('Peaks and Nulls Interpretation', () => {
     glm_addressable: false
   });
 
-  it('should count SBIR nulls separately from regular nulls', () => {
+  it('should grade each null\'s causes and count the possible SBIR ones', () => {
     const peaks: DetectedPeak[] = [];
     const nulls: DetectedNull[] = [
-      createNull(100, 12, 10),  // SBIR: 60-300 Hz, Q>5, distance 2.8 ft
-      createNull(150, 10, 8),   // SBIR: distance 1.875 ft
-      createNull(50, 15, 3),    // Not SBIR: below 60 Hz, Q<5
-      createNull(400, 8, 10)    // Not SBIR: above 300 Hz
+      createNull(100, 12, 10),  // quarter wave 0.86 m: SBIR possible
+      createNull(150, 10, 8),   // quarter wave 0.57 m: SBIR possible
+      createNull(30, 15, 3),    // quarter wave 2.86 m: no SBIR candidate
+      createNull(400, 8, 10)    // above the 300 Hz transition: no boundary cause
     ];
 
     const result = interpretPeaksNulls(peaks, nulls);
 
     expect(result.data.nulls.length).toBe(4);
-    expect(result.data.sbir_nulls.length).toBe(2);
-    expect(result.summary).toContain('2 SBIR');
+    expect(result.data.transition_frequency_hz).toBe(300);
+    const withSbir = result.data.nulls.filter(n => n.causes?.candidates.some(c => c.cause === 'sbir'));
+    expect(withSbir.map(n => n.frequency_hz)).toEqual([100, 150]);
+    expect(withSbir.every(n => n.causes!.candidates.find(c => c.cause === 'sbir')!.grade === 'possible')).toBe(true);
+    expect(result.summary).toContain('Speaker-boundary interference is a possible cause of 2 null(s)');
   });
 
   it('should note EQ addressability for peaks without naming GLM', () => {
@@ -517,10 +481,10 @@ describe('Peaks and Nulls Interpretation', () => {
     expect(result.summary).not.toMatch(/GLM/);
   });
 
-  it('should generate placement recommendations for SBIR nulls', () => {
+  it('should recommend a position change for a null with SBIR among its candidates, without asserting it', () => {
     const peaks: DetectedPeak[] = [];
     const nulls: DetectedNull[] = [
-      createNull(100, 12, 10) // SBIR null
+      createNull(100, 12, 10)
     ];
 
     const result = interpretPeaksNulls(peaks, nulls);
@@ -528,7 +492,20 @@ describe('Peaks and Nulls Interpretation', () => {
     const sbirRecs = result.recommendations.filter(r => r.category === 'sbir');
     expect(sbirRecs.length).toBeGreaterThan(0);
     expect(sbirRecs[0].fixability).toBe('placement');
-    expect(sbirRecs[0].action).toContain('Move speaker');
+    expect(sbirRecs[0].action).toContain("Try changing the speaker's distance from nearby walls");
+    expect(sbirRecs[0].action).toContain('possible causes');
+    expect(sbirRecs[0].causes?.candidates.map(c => c.cause)).toEqual(['room_mode', 'sbir']);
+  });
+
+  it('should name EQ, not GLM, in peak advice unless GLM is in use', () => {
+    const peaks: DetectedPeak[] = [createPeak(100, 12, true)];
+
+    const neutral = interpretPeaksNulls(peaks, []);
+    expect(neutral.recommendations[0].action).toContain('parametric EQ cut');
+    expect(neutral.recommendations[0].action).not.toMatch(/GLM/);
+
+    const glm = interpretPeaksNulls(peaks, [], { glmInUse: true });
+    expect(glm.recommendations[0].action).toMatch(/GLM/);
   });
 });
 

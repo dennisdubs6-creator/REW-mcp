@@ -1,0 +1,183 @@
+/**
+ * Advice for one peak or null, worded to the grade of its candidate causes.
+ *
+ * Every tool that advises on a single peak or null (rew_analyze_room,
+ * rew_analyze_room_modes, rew_optimize_room) builds its action here from the
+ * shared cause assessment (src/analysis/causes.ts), so the advice never claims
+ * more than the evidence supports (docs/guardrails.md, "Never Claim Certainty
+ * About Causes").
+ */
+
+import type { DetectedIssue } from '../types/issues.js';
+import type { CandidateCause, CauseAssessment } from '../types/causes.js';
+import type { OptimizationElement, RecommendationConfidence } from '../optimization/types.js';
+import { describeMode } from '../analysis/causes.js';
+import type { Fixability } from './types.js';
+
+export interface FeatureAdvice {
+  /** What was found, as a label: "Null at 86 Hz (15.0 dB, Q 8.0)". */
+  finding: string;
+  action: string;
+  expected_impact: string;
+  fixability: Fixability;
+  /** 'sbir' when speaker-boundary interference is among the candidates of a null (a routing label, not a verdict). */
+  category: 'peak' | 'null' | 'sbir';
+  /** What the action asks the user to move or adjust. */
+  element: OptimizationElement;
+  /** 'medium' when a candidate is likely, 'low' when every candidate is only possible. */
+  confidence: RecommendationConfidence;
+}
+
+export interface FeatureAdviceOptions {
+  /** True when the caller declared Genelec GLM in use; otherwise the advice names EQ, not GLM. */
+  glmInUse?: boolean;
+}
+
+function hz(frequency: number): string {
+  return `${frequency.toFixed(0)} Hz`;
+}
+
+/** "Null at 86 Hz (15.0 dB, Q 8.0)" */
+export function featureLabel(feature: DetectedIssue): string {
+  const kind = feature.kind === 'peak' ? 'Peak' : 'Null';
+  const q = typeof feature.q_factor === 'number' ? `Q ${feature.q_factor.toFixed(1)}` : 'Q undetermined';
+  return `${kind} at ${hz(feature.frequency_hz)} (${feature.magnitude_db.toFixed(1)} dB, ${q})`;
+}
+
+/** Short name of a candidate cause for an action sentence. */
+function shortLabel(candidate: CandidateCause): string {
+  switch (candidate.cause) {
+    case 'room_mode':
+      return candidate.mode ? `the ${describeMode(candidate.mode)}` : 'a room mode';
+    case 'sbir':
+      return 'speaker-boundary interference';
+    case 'boundary_gain':
+      return 'boundary reinforcement from nearby walls';
+    case 'speaker_response':
+      return "the speaker's own response";
+    case 'reflection':
+      return 'a reflection combining with the direct sound';
+  }
+}
+
+/** "possibly a room mode or speaker-boundary interference" */
+function possibleCauses(candidates: CandidateCause[]): string {
+  return candidates.length === 0
+    ? 'its cause is not determined'
+    : `possible causes are ${candidates.map(shortLabel).join(' or ')}`;
+}
+
+/** How a room-mode candidate is described: "likely the cause" or "one candidate cause". */
+function modeStanding(candidate: CandidateCause): string {
+  return candidate.grade === 'likely' ? 'likely the cause' : 'one candidate cause';
+}
+
+const NULL_IMPACT =
+  'Nulls cannot be boosted with EQ, only avoided through repositioning; a position change may make it shallower or move it - re-measure to see';
+
+const PEAK_IMPACT = 'Using parametric EQ cuts can reduce the peak by up to its height; re-measure to confirm';
+
+/**
+ * The action, expected impact and fixability for one peak or null, from its
+ * cause assessment. The quarter-wave distance stays information (in the
+ * assessment), never an instruction to move a speaker to or from it.
+ */
+export function adviseOnFeature(
+  feature: DetectedIssue,
+  causes: CauseAssessment,
+  options: FeatureAdviceOptions = {}
+): FeatureAdvice {
+  const at = hz(feature.frequency_hz);
+  const find = (cause: CandidateCause['cause']): CandidateCause | undefined => causes.candidates.find(c => c.cause === cause);
+  const mode = find('room_mode');
+  const onComputedMode = mode?.mode !== undefined ? mode : undefined;
+  const sbir = find('sbir');
+  const confidence: RecommendationConfidence = causes.candidates.some(c => c.grade === 'likely') ? 'medium' : 'low';
+  const below = causes.region === 'below_transition';
+  const finding = featureLabel(feature);
+
+  if (feature.kind === 'null') {
+    const category = sbir ? 'sbir' : 'null';
+    if (!below) {
+      return {
+        finding,
+        action:
+          `Do not boost the ${at} null with EQ. Move the microphone a few centimetres and re-measure: a null that shifts ` +
+          "or changes depth with the microphone position points to a reflection, one that stays points to the speaker's own response. " +
+          `Its cause is not determined from this measurement (${possibleCauses(causes.candidates)}).`,
+        expected_impact: 'Informational: tells a reflection from the speaker\'s own response; EQ cannot fill a cancellation',
+        fixability: 'placement',
+        category,
+        element: 'listening_position',
+        confidence
+      };
+    }
+
+    let action: string;
+    let element: OptimizationElement;
+    if (onComputedMode) {
+      action =
+        `Try moving the listening position and re-measure: the ${at} null falls on the ${describeMode(onComputedMode.mode!)} ` +
+        `(${modeStanding(onComputedMode)}), and repositioning the speaker may not move it.` +
+        (sbir
+          ? " Speaker-boundary interference is also possible: if moving the listening position does not change the null, try changing the speaker's distance from nearby walls."
+          : '');
+      element = 'listening_position';
+    } else if (sbir) {
+      action =
+        `Try changing the speaker's distance from nearby walls${mode ? ', or moving the listening position,' : ' and the floor,'} ` +
+        `then re-measure to see whether the ${at} null moves or gets shallower; ${possibleCauses(causes.candidates)}.`;
+      element = 'monitors';
+    } else {
+      action =
+        `Try moving the listening position${mode ? '' : ' or the speaker'} and re-measure to see whether the ${at} null moves ` +
+        `or gets shallower; ${possibleCauses(causes.candidates)}.`;
+      element = 'listening_position';
+    }
+    return {
+      finding,
+      action: `${action} Do not boost it with EQ.`,
+      expected_impact: NULL_IMPACT,
+      fixability: 'placement',
+      category,
+      element,
+      confidence
+    };
+  }
+
+  // Peaks
+  if (!below) {
+    return {
+      finding,
+      action:
+        `Measure the speaker close up (near-field) to see whether the ${at} peak is in its own response; if it is, ` +
+        "a parametric EQ cut within the EQ's limits can reduce it. " +
+        `Its cause is not determined from this measurement (${possibleCauses(causes.candidates)}).`,
+      expected_impact: PEAK_IMPACT,
+      fixability: 'settings',
+      category: 'peak',
+      element: 'monitors',
+      confidence
+    };
+  }
+
+  const cut = options.glmInUse ? "GLM's correction or a parametric EQ cut" : 'a parametric EQ cut';
+  const causeText = onComputedMode
+    ? ` It falls on the ${describeMode(onComputedMode.mode!)} (${modeStanding(onComputedMode)}); repositioning the speaker may not move it, moving the listening position may.`
+    : ` ${capitalise(possibleCauses(causes.candidates))}.`;
+  return {
+    finding,
+    action:
+      `Cut the ${at} peak with ${cut} no deeper than the peak, or try a different speaker or listening position, then re-measure.` +
+      causeText,
+    expected_impact: PEAK_IMPACT,
+    fixability: 'settings',
+    category: 'peak',
+    element: onComputedMode ? 'listening_position' : 'monitors',
+    confidence
+  };
+}
+
+function capitalise(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

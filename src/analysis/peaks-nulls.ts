@@ -409,11 +409,6 @@ function extremeIndexNear(
   return best;
 }
 
-/** Whether a Q is known and above `limit`. */
-function isNarrowerThan(q: QFactor, limit: number): boolean {
-  return typeof q === 'number' && q > limit;
-}
-
 /**
  * Determine if GLM can address this issue
  * GLM corrects mainly with cuts (docs/glm-context.md): it can reduce peaks but does not fill deep nulls
@@ -478,23 +473,8 @@ export function detectNulls(
     depth_db: Math.abs(n.deviation_db),
     q_factor: n.q_factor,
     severity: classifySeverity(n.deviation_db),
-    glm_addressable: isGLMAddressable(n.deviation_db, n.frequency_hz),
-    suggested_resolution: suggestNullResolution(n.frequency_hz, n.q_factor)
+    glm_addressable: isGLMAddressable(n.deviation_db, n.frequency_hz)
   }));
-}
-
-/** Likely cause and next step for a null, from its frequency and Q. */
-function suggestNullResolution(frequencyHz: number, q: QFactor): string {
-  if (frequencyHz >= 60 && frequencyHz <= 300 && isNarrowerThan(q, 5)) {
-    return 'Narrow null suggests SBIR (boundary interference) - try repositioning speaker distance from wall';
-  }
-  if (frequencyHz < 200) {
-    return 'Likely room mode null - try speaker/listener repositioning';
-  }
-  if (isNarrowerThan(q, 5)) {
-    return 'Narrow null suggests boundary/comb interference - adjust speaker distance from reflective surfaces';
-  }
-  return 'Consider acoustic treatment or repositioning';
 }
 
 /**

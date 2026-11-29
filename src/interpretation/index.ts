@@ -14,13 +14,13 @@ export {
   type RoomModesData
 } from './room-modes-interpret.js';
 
-// Peaks and nulls interpretation with SBIR classification
+// Peaks and nulls interpretation with graded candidate causes
 export {
   interpretPeaksNulls,
-  classifySBIR,
-  type SBIRClassification,
-  type PeaksNullsData
+  type PeaksNullsData,
+  type PeaksNullsOptions
 } from './peaks-nulls-interpret.js';
+export { adviseOnFeature, type FeatureAdvice } from './feature-advice.js';
 
 // Sub integration interpretation
 export {

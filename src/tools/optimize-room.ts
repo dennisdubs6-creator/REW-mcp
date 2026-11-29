@@ -6,14 +6,15 @@
  */
 
 import { z } from 'zod';
-import { measurementStore } from '../store/measurement.js';
+import { measurementStore, measurementNotFound } from '../store/measurement.js';
 import { tuiEventBus } from '../events/index.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
 import { compareFeatures } from '../analysis/feature-matching.js';
-import { channelDeviation } from '../analysis/band-stats.js';
-import { FREQUENCY_RANGES, LR_DEVIATION_DB } from '../analysis/rules.js';
+import { broadbandLevelOffset, channelDeviation, deviationAfterOffset } from '../analysis/band-stats.js';
+import { FREQUENCY_RANGES, LR_DEVIATION_DB, LR_LEVEL_TRIM_MIN_DB } from '../analysis/rules.js';
+import { assessCauses, dimensionsFeetToMetres } from '../analysis/causes.js';
 import { analyzeSubIntegration, type SubIntegrationAnalysis } from '../analysis/sub-integration.js';
-import { classifySBIR } from '../interpretation/peaks-nulls-interpret.js';
+import { adviseOnFeature } from '../interpretation/feature-advice.js';
 import { prioritizeIssues } from '../interpretation/prioritization.js';
 import {
   generatePlacementRecommendation,
@@ -175,41 +176,32 @@ async function getRecommendation(
 ): Promise<ToolResponse<GetRecommendationResult>> {
   // Get primary measurement
   const measurement = measurementStore.get(input.measurement_id);
-  if (!measurement) {
-    return {
-      status: 'error',
-      error_type: 'measurement_not_found',
-      message: `Measurement '${input.measurement_id}' not found. Use rew_api_measurement_session get_status to list available measurements.`
-    };
-  }
+  if (!measurement) return measurementNotFound(input.measurement_id);
 
   const allIssues: IssueInput[] = [];
 
   // 1. Detect peaks and nulls (shared issue list; each keeps its own severity)
   const detected = detectIssues(measurement.frequency_response);
-  const { nulls } = detected;
 
   // Each detected peak and null reaches the recommendation generator as data
-  // (kind, frequency, depth, Q). Peaks are boundary/modal reinforcement; nulls
-  // use the physics-based SBIR classification (60-300 Hz, Q >= 5, 1-4 ft).
+  // (kind, frequency, depth, Q) with its candidate causes, graded from the
+  // evidence given (room dimensions are in feet here, metres for the causes).
   // Peaks first, then nulls, so equal priority scores keep that order.
+  const dimensionsM = input.room_dimensions ? dimensionsFeetToMetres(input.room_dimensions) : undefined;
   const features = [
     ...detected.list.issues.filter(f => f.kind === 'peak'),
     ...detected.list.issues.filter(f => f.kind === 'null')
   ];
   features.forEach(feature => {
-    const detectedNull = feature.kind === 'null'
-      ? nulls.find(n => n.frequency_hz === feature.frequency_hz)
-      : undefined;
-    const isSbir = detectedNull !== undefined && classifySBIR(detectedNull).is_sbir;
-    const q = typeof feature.q_factor === 'number' ? feature.q_factor.toFixed(1) : feature.q_factor;
-    const label = feature.kind === 'peak' ? 'Peak' : isSbir ? 'SBIR null' : 'Null';
+    const causes = assessCauses(feature, dimensionsM);
+    const advice = adviseOnFeature(feature, causes);
     allIssues.push({
-      issue: `${label} at ${feature.frequency_hz.toFixed(0)} Hz (${feature.magnitude_db.toFixed(1)} dB, Q: ${q})`,
+      issue: advice.finding,
       severity: feature.severity,
-      fixability: 'placement',
-      category: feature.kind === 'peak' ? 'peak' : isSbir ? 'sbir' : 'null',
+      fixability: advice.fixability,
+      category: advice.category,
       feature,
+      causes,
       frequency_hz: feature.frequency_hz
     });
   });
@@ -220,25 +212,33 @@ async function getRecommendation(
     const leftMeasurement = measurementStore.get(input.left_measurement_id);
     const rightMeasurement = measurementStore.get(input.right_measurement_id);
 
-    if (!leftMeasurement || !rightMeasurement) {
-      return {
-        status: 'error',
-        error_type: 'measurement_not_found',
-        message: `L/R measurement not found. Verify IDs.`
-      };
-    }
+    if (!leftMeasurement) return measurementNotFound(input.left_measurement_id, 'Left measurement');
+    if (!rightMeasurement) return measurementNotFound(input.right_measurement_id, 'Right measurement');
 
     // Calculate L/R deviation (shared implementation and bands)
-    const lrDeviation = channelDeviation(
-      leftMeasurement.frequency_response,
-      rightMeasurement.frequency_response,
-      FREQUENCY_RANGES.lr_balance
-    ).max_deviation_db;
+    const left = leftMeasurement.frequency_response;
+    const right = rightMeasurement.frequency_response;
+    const lrDeviation = channelDeviation(left, right, FREQUENCY_RANGES.lr_balance).max_deviation_db;
     lrDeviationDb = lrDeviation;
-    if (lrDeviation > LR_DEVIATION_DB.good) {
+
+    // A broadband level offset is a level trim; only what remains after it is a placement question.
+    const offsetDb = broadbandLevelOffset(left, right, FREQUENCY_RANGES.lr_level_offset) ?? 0;
+    const trim = Math.abs(offsetDb) >= LR_LEVEL_TRIM_MIN_DB;
+    if (trim) {
+      const louder = offsetDb > 0 ? 'left' : 'right';
       allIssues.push({
-        issue: `L/R imbalance (${lrDeviation.toFixed(1)} dB deviation)`,
-        severity: lrDeviation >= LR_DEVIATION_DB.fair ? 'significant' : 'moderate',
+        issue: `L/R level offset (${louder} ${Math.abs(offsetDb).toFixed(1)} dB louder across the range)`,
+        severity: lrSeverity(Math.abs(offsetDb)),
+        fixability: 'settings',
+        category: 'lr_symmetry',
+        lr_level_offset: { offset_db: offsetDb, louder }
+      });
+    }
+    const remaining = deviationAfterOffset(left, right, FREQUENCY_RANGES.lr_balance, trim ? offsetDb : 0);
+    if (remaining > LR_DEVIATION_DB.good) {
+      allIssues.push({
+        issue: `L/R imbalance varying with frequency (${remaining.toFixed(1)} dB deviation${trim ? ' after the level offset' : ''})`,
+        severity: lrSeverity(remaining),
         fixability: 'placement',
         category: 'lr_symmetry'
       });
@@ -250,13 +250,7 @@ async function getRecommendation(
   let subNotAssessed: CannotAssess | undefined;
   if (input.sub_measurement_id) {
     const subMeasurement = measurementStore.get(input.sub_measurement_id);
-    if (!subMeasurement) {
-      return {
-        status: 'error',
-        error_type: 'measurement_not_found',
-        message: `Sub measurement '${input.sub_measurement_id}' not found`
-      };
-    }
+    if (!subMeasurement) return measurementNotFound(input.sub_measurement_id, 'Sub measurement');
 
     subAnalysisResult = analyzeSubIntegration(
       measurement.frequency_response,
@@ -340,7 +334,7 @@ async function getRecommendation(
       : undefined;
 
     recommendation = generateSubRecommendation(topIssue, phaseInfo);
-  } else if (topIssue.category === 'room_modes') {
+  } else if (topIssue.category === 'room_modes' && !topIssue.feature) {
     // Generate listening position recommendation
     recommendation = generateListeningPositionRecommendation(
       topIssue,
@@ -365,6 +359,13 @@ async function getRecommendation(
       next_steps: 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.'
     }
   };
+}
+
+/** Severity of a left/right deviation from the shared balance bands. */
+function lrSeverity(deviationDb: number): 'significant' | 'moderate' | 'minor' {
+  if (deviationDb >= LR_DEVIATION_DB.fair) return 'significant';
+  if (deviationDb > LR_DEVIATION_DB.good) return 'moderate';
+  return 'minor';
 }
 
 // ============================================================================
@@ -401,21 +402,8 @@ async function validateAdjustmentAction(
   const preMeasurement = measurementStore.get(input.pre_measurement_id);
   const postMeasurement = measurementStore.get(input.measurement_id);
 
-  if (!preMeasurement) {
-    return {
-      status: 'error',
-      error_type: 'measurement_not_found',
-      message: `Pre-adjustment measurement '${input.pre_measurement_id}' not found`
-    };
-  }
-
-  if (!postMeasurement) {
-    return {
-      status: 'error',
-      error_type: 'measurement_not_found',
-      message: `Post-adjustment measurement '${input.measurement_id}' not found`
-    };
-  }
+  if (!preMeasurement) return measurementNotFound(input.pre_measurement_id, 'Pre-adjustment measurement');
+  if (!postMeasurement) return measurementNotFound(input.measurement_id, 'Post-adjustment measurement');
 
   // Validate the adjustment
   const targetIssue: TargetIssue = {
@@ -458,61 +446,31 @@ async function checkProgressAction(
 ): Promise<ToolResponse<CheckProgressResult>> {
   // Get primary measurement
   const measurement = measurementStore.get(input.measurement_id);
-  if (!measurement) {
-    return {
-      status: 'error',
-      error_type: 'measurement_not_found',
-      message: `Measurement '${input.measurement_id}' not found`
-    };
-  }
+  if (!measurement) return measurementNotFound(input.measurement_id);
 
   // Get optional measurements (error if explicitly requested ID is missing)
   let leftMeasurement: StoredMeasurement | undefined;
   if (input.left_measurement_id) {
     leftMeasurement = measurementStore.get(input.left_measurement_id);
-    if (!leftMeasurement) {
-      return {
-        status: 'error',
-        error_type: 'measurement_not_found',
-        message: `Left measurement '${input.left_measurement_id}' not found`
-      };
-    }
+    if (!leftMeasurement) return measurementNotFound(input.left_measurement_id, 'Left measurement');
   }
 
   let rightMeasurement: StoredMeasurement | undefined;
   if (input.right_measurement_id) {
     rightMeasurement = measurementStore.get(input.right_measurement_id);
-    if (!rightMeasurement) {
-      return {
-        status: 'error',
-        error_type: 'measurement_not_found',
-        message: `Right measurement '${input.right_measurement_id}' not found`
-      };
-    }
+    if (!rightMeasurement) return measurementNotFound(input.right_measurement_id, 'Right measurement');
   }
 
   let subMeasurement: StoredMeasurement | undefined;
   if (input.sub_measurement_id) {
     subMeasurement = measurementStore.get(input.sub_measurement_id);
-    if (!subMeasurement) {
-      return {
-        status: 'error',
-        error_type: 'measurement_not_found',
-        message: `Sub measurement '${input.sub_measurement_id}' not found`
-      };
-    }
+    if (!subMeasurement) return measurementNotFound(input.sub_measurement_id, 'Sub measurement');
   }
 
   let preMeasurement: StoredMeasurement | undefined;
   if (input.pre_measurement_id) {
     preMeasurement = measurementStore.get(input.pre_measurement_id);
-    if (!preMeasurement) {
-      return {
-        status: 'error',
-        error_type: 'measurement_not_found',
-        message: `Pre-adjustment measurement '${input.pre_measurement_id}' not found`
-      };
-    }
+    if (!preMeasurement) return measurementNotFound(input.pre_measurement_id, 'Pre-adjustment measurement');
   }
 
   // Evaluate success criteria

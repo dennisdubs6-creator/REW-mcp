@@ -5,14 +5,18 @@
  */
 
 import { z } from 'zod';
-import { measurementStore } from '../store/measurement.js';
+import { measurementStore, measurementNotFound } from '../store/measurement.js';
 import {
   detectIssues,
   calculateTheoreticalModes,
   correlatePeaksWithModes,
+  correlateNullsWithModes,
   assessModeDistribution,
-  markDetectedModes
+  markDetectedModes,
+  assessCauses
 } from '../analysis/index.js';
+import { adviseOnFeature } from '../interpretation/feature-advice.js';
+import { nullAsIssue, peakAsIssue } from '../interpretation/peaks-nulls-interpret.js';
 import { DETECTION_THRESHOLDS, FREQUENCY_RANGES } from '../analysis/rules.js';
 import type { ToolResponse, DetectedPeak, DetectedNull, TheoreticalMode } from '../types/index.js';
 import type { IssueList } from '../types/issues.js';
@@ -75,12 +79,7 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
     // Get measurement
     const measurement = measurementStore.get(validated.measurement_id);
     if (!measurement) {
-      return {
-        status: 'error',
-        error_type: 'measurement_not_found',
-        message: `Measurement with ID '${validated.measurement_id}' not found`,
-        suggestion: 'Use rew_ingest_measurement first, or list measurements with the resources API'
-      };
+      return measurementNotFound(validated.measurement_id);
     }
     
     // Check we have frequency response data
@@ -101,7 +100,8 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
       peak_db: options?.peak_threshold_db ?? DETECTION_THRESHOLDS.peak_db,
       null_db: options?.null_threshold_db ?? DETECTION_THRESHOLDS.null_db
     });
-    const { peaks, nulls } = detected;
+    const { peaks } = detected;
+    let nulls = detected.nulls;
     
     // Calculate theoretical modes if room dimensions provided
     let theoreticalModes: TheoreticalMode[] | undefined;
@@ -116,9 +116,15 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
       
       // Only matches unlikely to be chance get mode_correlation; every peak gets an assessment
       correlatedPeaks = correlatePeaksWithModes(peaks, validated.room_dimensions_m);
+      nulls = correlateNullsWithModes(nulls, validated.room_dimensions_m);
       modeDistribution = assessModeDistribution(validated.room_dimensions_m);
       markDetectedModes(theoreticalModes, correlatedPeaks);
     }
+
+    // Candidate causes of every peak and null, graded from the evidence given (dimensions in metres)
+    const dimensionsM = validated.room_dimensions_m;
+    correlatedPeaks = correlatedPeaks.map(p => ({ ...p, causes: assessCauses({ kind: 'peak', frequency_hz: p.frequency_hz }, dimensionsM) }));
+    nulls = nulls.map(n => ({ ...n, causes: assessCauses({ kind: 'null', frequency_hz: n.frequency_hz }, dimensionsM) }));
 
     // Analyze results (use correlatedPeaks so mode correlation & classification are preserved)
     const modesCorrelated = correlatedPeaks.filter(p => p.mode_correlation).length;
@@ -148,12 +154,8 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
         recommendations.push({
           priority: priority++,
           issue: `Peak at ${peak.frequency_hz.toFixed(1)} Hz (${peak.deviation_db.toFixed(1)} dB)`,
-          action: peak.glm_addressable 
-            ? 'GLM can address with cut filter'
-            : peak.mode_correlation
-              ? 'Consider speaker/listener repositioning (room mode)'
-              : 'Acoustic treatment or repositioning',
-          reasoning: peak.classification?.reasoning ?? 'Localized peak in frequency response'
+          action: adviseOnFeature(peakAsIssue(peak), peak.causes!).action,
+          reasoning: peak.causes!.explanation
         });
       }
     }
@@ -166,8 +168,8 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
         recommendations.push({
           priority: priority++,
           issue: `Null at ${nullItem.frequency_hz.toFixed(1)} Hz (${nullItem.depth_db.toFixed(1)} dB deep)`,
-          action: nullItem.suggested_resolution ?? 'Repositioning or acoustic treatment',
-          reasoning: 'Deep nulls cannot be corrected by EQ - require physical changes'
+          action: adviseOnFeature(nullAsIssue(nullItem), nullItem.causes!).action,
+          reasoning: nullItem.causes!.explanation
         });
       }
     }

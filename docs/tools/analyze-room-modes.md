@@ -106,6 +106,7 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
                 "reasoning": { "type": "string" }
               }
             },
+            "causes": { "type": "object", "description": "Candidate causes graded from the evidence given (see Candidate Causes)" },
             "mode_correlation": {
               "type": "object",
               "description": "Present only when the match is unlikely to be chance (status 'matched')",
@@ -149,7 +150,9 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
             "q_factor": { "oneOf": [{ "type": "number" }, { "const": "undetermined" }], "description": "Parametric-EQ Q from the half-depth points; 'undetermined' when they are not inside the data" },
             "severity": { "type": "string", "enum": ["significant", "moderate", "minor", "negligible"] },
             "glm_addressable": { "type": "boolean" },
-            "suggested_resolution": { "type": "string", "description": "Free-text next step" }
+            "mode_correlation": { "type": "object", "description": "As for peaks: present only for a match unlikely to be chance (with room dimensions)" },
+            "mode_correlation_assessment": { "type": "object", "description": "As for peaks (with room dimensions)" },
+            "causes": { "type": "object", "description": "Candidate causes graded from the evidence given (see Candidate Causes)" }
           },
           "required": ["frequency_hz", "depth_db", "severity"]
         }
@@ -322,7 +325,21 @@ Axial modes are typically strongest and most problematic.
       "q_factor": 9.1,
       "severity": "significant",
       "glm_addressable": false,
-      "suggested_resolution": "<free-text next step>"
+      "causes": {
+        "transition_frequency_hz": 115.5,
+        "transition_basis": "schroeder",
+        "region": "below_transition",
+        "candidates": [
+          {
+            "cause": "sbir",
+            "grade": "possible",
+            "evidence": "A boundary about 3.4 ft (1.05 m) from the speaker would produce a null at 82 Hz (quarter-wave cancellation); no speaker-to-boundary distances were given, so this cannot be confirmed.",
+            "quarter_wave_distance": { "metres": 1.05, "feet": 3.43 }
+          }
+        ],
+        "speaker_move_may_not_move_it": false,
+        "explanation": "The cause of the null at 82 Hz is not determined from this measurement alone. Possible causes: speaker-boundary interference (a boundary about 3.4 ft / 1.05 m from the speaker would produce a null here)."
+      }
     },
     {
       "frequency_hz": 21,
@@ -331,7 +348,7 @@ Axial modes are typically strongest and most problematic.
       "q_factor": "undetermined",
       "severity": "minor",
       "glm_addressable": false,
-      "suggested_resolution": "<free-text next step>"
+      "causes": { "...": "as above" }
     }
   ],
   
@@ -402,7 +419,7 @@ Axial modes are typically strongest and most problematic.
         "priority": 2,
         "issue": "Null at 82.0 Hz (12.4 dB deep)",
         "action": "...",
-        "reasoning": "Deep nulls cannot be corrected by EQ - require physical changes"
+        "reasoning": "The cause of the null at 82 Hz is not determined from this measurement alone. Possible causes: ..."
       }
     ]
   }
@@ -482,11 +499,39 @@ probability. In a typical room only the lowest two or three axial modes can
 produce a reported match. See [analysis-rules.md](../analysis-rules.md#mode-correlation)
 for the chance estimate and the mode-distribution rating.
 
-## Cause Classification
+Nulls are correlated by the same rule and carry the same
+`mode_correlation_assessment`.
 
-How a peak or null is attributed to a cause (room mode, speaker-boundary
-interference or others) is defined in [analysis-rules.md](../analysis-rules.md)
-(sections 1 and 2) and is not restated here.
+## Candidate Causes
+
+Every detected peak and null carries `causes` (`cause_assessment` below), and
+each `recommended_priority` entry's `action` and `reasoning` come from it. No
+cause is asserted: each candidate has a `grade` (`likely` or `possible`)
+derived from the inputs given. Without `room_dimensions_m` the transition
+frequency is 300 Hz and room modes are only `possible`; with them it is the
+room's Schroeder frequency, and a feature on a computed mode lists that mode
+alongside speaker-boundary interference with "repositioning the speaker may
+not move it". Speaker-boundary interference is at most `possible` (no
+speaker-to-boundary distances are taken), and above the transition frequency
+no boundary or modal cause is offered. The full rules are in
+[analysis-rules.md, "Cause attribution"](../analysis-rules.md#cause-attribution).
+
+```json
+"cause_assessment": {
+  "transition_frequency_hz": "number - Schroeder frequency with room dimensions (RT60 0.3 s), else 300",
+  "transition_basis": "'schroeder' | 'default'",
+  "region": "'below_transition' | 'above_transition'",
+  "candidates": [{
+    "cause": "'room_mode' | 'sbir' | 'boundary_gain' | 'speaker_response' | 'reflection'",
+    "grade": "'likely' | 'possible'",
+    "evidence": "string - what the grade rests on and what is missing",
+    "quarter_wave_distance": "{ metres, feet } - sbir only: a boundary this far from the speaker would produce the null (information, not an instruction)",
+    "mode": "{ frequency_hz, mode_type, dimension, order, match_error_percent, correlation } - room_mode with dimensions"
+  }],
+  "speaker_move_may_not_move_it": "boolean - the feature falls on a computed room mode",
+  "explanation": "string - the candidates in a sentence, worded to their grades"
+}
+```
 
 ## Schroeder Frequency
 

@@ -4,6 +4,8 @@
  * Core interfaces for measurements, analysis results, and tool responses.
  */
 
+import type { CauseAssessment } from './causes.js';
+
 // ============================================================================
 // Speaker and Measurement Metadata
 // ============================================================================
@@ -129,6 +131,8 @@ export interface StoredMeasurement {
   quick_stats: QuickStats;
   data_quality: DataQuality;
   parsed_file_metadata: ParsedFileMetadata;
+  /** REW's UUID for a measurement fetched through the REW API; accepted wherever a measurement ID is. */
+  rew_uuid?: string;
 }
 
 // ============================================================================
@@ -199,6 +203,8 @@ export interface DetectedPeak {
   mode_correlation_assessment?: ModeCorrelationAssessment;
   severity: Severity;
   glm_addressable: boolean;
+  /** Candidate causes, graded from the evidence given (set by the tools that advise on it). */
+  causes?: CauseAssessment;
 }
 
 export interface DetectedNull {
@@ -209,7 +215,11 @@ export interface DetectedNull {
   classification?: PeakClassification;
   severity: Severity;
   glm_addressable: boolean;
-  suggested_resolution?: string;
+  /** Present when room dimensions were given (`rew_analyze_room_modes`). */
+  mode_correlation?: ModeCorrelation;
+  mode_correlation_assessment?: ModeCorrelationAssessment;
+  /** Candidate causes, graded from the evidence given (set by the tools that advise on it). */
+  causes?: CauseAssessment;
 }
 
 // ============================================================================
@@ -363,6 +373,8 @@ export interface GLMBeyondScope {
     reversible?: boolean;
     cost?: string;
   }>;
+  /** Candidate causes of the null, graded from the evidence given. */
+  causes?: CauseAssessment;
 }
 
 // ============================================================================

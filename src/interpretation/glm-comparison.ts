@@ -20,7 +20,9 @@ import {
   SUB_BASS_FLATNESS_DB,
   classifySeverity
 } from '../analysis/rules.js';
-import { classifySBIR } from './peaks-nulls-interpret.js';
+import { assessCauses } from '../analysis/causes.js';
+import { nullAsIssue } from './peaks-nulls-interpret.js';
+import { adviseOnFeature } from './feature-advice.js';
 import type {
   StoredMeasurement,
   ConfidenceLevel,
@@ -330,41 +332,28 @@ function averageReduction(corrections: GLMCorrection[]): number {
  * Create GLMBeyondScope object from deep null.
  */
 function createGLMBeyondScope(null_: DetectedNull): GLMBeyondScope {
-  const sbirClassification = classifySBIR(null_);
-  const isSBIR = sbirClassification.is_sbir;
+  // No room dimensions here: causes are graded from the null alone (SBIR at most possible)
+  const causes = assessCauses({ kind: 'null', frequency_hz: null_.frequency_hz });
+  const advice = adviseOnFeature(nullAsIssue(null_), causes, { glmInUse: true });
 
-  const recommended_solutions: GLMBeyondScope['recommended_solutions'] = [];
+  const recommended_solutions: GLMBeyondScope['recommended_solutions'] = [{
+    type: 'placement',
+    action: advice.action,
+    expected_improvement: advice.expected_impact,
+    confidence: advice.confidence,
+    reversible: true,
+    cost: 'free'
+  }];
 
-  if (isSBIR) {
-    const distance = sbirClassification.estimated_boundary_distance_ft ?? 0;
+  if (null_.frequency_hz < 80 && causes.candidates.some(c => c.cause === 'room_mode')) {
     recommended_solutions.push({
-      type: 'placement',
-      action: `Move speaker away from boundary at ~${distance.toFixed(1)} ft distance`,
-      expected_improvement: 'Can reduce SBIR null by 3-10 dB',
-      confidence: 'high',
+      type: 'treatment',
+      action: 'If a room mode is the cause, bass traps in corners or pressure zones may reduce it',
+      expected_improvement: 'May reduce modal energy by 3-5 dB',
+      confidence: 'low',
       reversible: true,
-      cost: 'free'
+      cost: 'moderate'
     });
-  } else {
-    recommended_solutions.push({
-      type: 'placement',
-      action: 'Reposition speaker or listening position to avoid room mode null',
-      expected_improvement: 'May reduce null by 3-6 dB',
-      confidence: 'medium',
-      reversible: true,
-      cost: 'free'
-    });
-
-    if (null_.frequency_hz < 80) {
-      recommended_solutions.push({
-        type: 'treatment',
-        action: 'Add bass traps in corners or pressure zones',
-        expected_improvement: 'May reduce modal energy by 3-5 dB',
-        confidence: 'medium',
-        reversible: true,
-        cost: 'moderate'
-      });
-    }
   }
 
   return {
@@ -375,7 +364,8 @@ function createGLMBeyondScope(null_: DetectedNull): GLMBeyondScope {
       reason: 'deep_null_not_boosted',
       explanation: DEEP_NULL_EXPLANATION
     },
-    recommended_solutions
+    recommended_solutions,
+    causes
   };
 }
 

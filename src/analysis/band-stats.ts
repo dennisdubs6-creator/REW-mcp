@@ -105,3 +105,50 @@ export function channelDeviation(
 
   return { max_deviation_db: max, level_offset_db, points_compared: compared };
 }
+
+/** Left − right differences at each left-channel frequency in `range` (right interpolated). */
+function channelDifferences(
+  left: FrequencyResponseData,
+  right: FrequencyResponseData,
+  [minHz, maxHz]: FrequencyRange
+): number[] {
+  const differences: number[] = [];
+  for (let i = 0; i < left.frequencies_hz.length; i++) {
+    const freq = left.frequencies_hz[i];
+    if (freq < minHz || freq > maxHz) continue;
+    const r = levelAt(right, freq);
+    if (r !== undefined) differences.push(left.spl_db[i] - r);
+  }
+  return differences;
+}
+
+/**
+ * Broadband left/right level offset: the median of left − right over `range`
+ * (positive when left is louder). The median ignores narrow frequency-dependent
+ * differences, so it is the part a level trim corrects. Undefined when the
+ * channels share no points in the range.
+ */
+export function broadbandLevelOffset(
+  left: FrequencyResponseData,
+  right: FrequencyResponseData,
+  range: FrequencyRange
+): number | undefined {
+  const differences = channelDifferences(left, right, range).sort((a, b) => a - b);
+  const n = differences.length;
+  if (n === 0) return undefined;
+  const mid = n >> 1;
+  return n % 2 ? differences[mid] : (differences[mid - 1] + differences[mid]) / 2;
+}
+
+/**
+ * Largest |left − right − offsetDb| in `range`: the frequency-dependent
+ * left/right deviation once a broadband offset is taken out. 0 when empty.
+ */
+export function deviationAfterOffset(
+  left: FrequencyResponseData,
+  right: FrequencyResponseData,
+  range: FrequencyRange,
+  offsetDb: number
+): number {
+  return channelDifferences(left, right, range).reduce((max, d) => Math.max(max, Math.abs(d - offsetDb)), 0);
+}

@@ -6,6 +6,7 @@
 
 import type { Severity } from '../types/index.js';
 import type { DetectedIssue } from '../types/issues.js';
+import type { CauseAssessment } from '../types/causes.js';
 
 /**
  * Element that can be optimized through placement adjustments.
@@ -28,7 +29,7 @@ export interface PlacementRecommendation {
   element: OptimizationElement;
   /** Directional guidance ("Move monitors away from wall") */
   action: string;
-  /** Physics context ("SBIR null at 125Hz from quarter-wavelength cancellation") */
+  /** Why: the candidate causes at their grades ("Possible causes: a room mode; speaker-boundary interference ...") */
   reason: string;
   /** How certain we are about this recommendation */
   confidence: RecommendationConfidence;
@@ -42,6 +43,8 @@ export interface PlacementRecommendation {
   issue_category: string;
   /** The detected peak or null being addressed, as detected (kind, frequency, depth, Q, severity) */
   finding?: DetectedIssue;
+  /** The finding's candidate causes, each graded from the evidence given; no cause is asserted. */
+  causes?: CauseAssessment;
 }
 
 /**

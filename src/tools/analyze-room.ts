@@ -33,6 +33,9 @@ import {
   type GLMComparisonResult
 } from '../interpretation/glm-comparison.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
+import { dimensionsFeetToMetres } from '../analysis/causes.js';
+import type { CauseAssessment } from '../types/causes.js';
+import type { DetectedIssue } from '../types/issues.js';
 import { worstSeverity } from '../analysis/rules.js';
 import { analyzeSubIntegration } from '../analysis/sub-integration.js';
 import type { Severity } from '../types/index.js';
@@ -62,7 +65,7 @@ export interface AnalyzeRoomResult {
   detected_issues: IssueList;
   top_recommendations: Array<{
     priority: number;
-    /** What was found ("SBIR null at 84 Hz (14.4 dB)"). */
+    /** What was found ("Null at 84 Hz (14.4 dB, Q 8.0)"). */
     finding: string;
     /** What to do about it. */
     action: string;
@@ -73,6 +76,10 @@ export interface AnalyzeRoomResult {
     fixability: 'placement' | 'settings' | 'treatment' | 'unfixable';
     category: string;
     priority_score: number;
+    /** The detected peak or null this recommendation is about, when it is a single one. */
+    feature?: DetectedIssue;
+    /** Its candidate causes, each graded from the evidence given; no cause is asserted. */
+    causes?: CauseAssessment;
   }>;
   analysis_sections: {
     peaks_nulls?: {
@@ -130,7 +137,11 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     // 1. Peaks and Nulls Analysis (always run on primary measurement)
     const detected = detectIssues(primaryMeasurement.frequency_response);
     const { peaks, nulls } = detected;
-    const peaksNullsInterpretation = interpretPeaksNulls(peaks, nulls);
+    // Room dimensions are in feet here; causes are graded with them in metres.
+    const peaksNullsInterpretation = interpretPeaksNulls(peaks, nulls, {
+      dimensionsM: validated.room_dimensions ? dimensionsFeetToMetres(validated.room_dimensions) : undefined,
+      glmInUse: validated.glm_in_use === true || validated.pre_measurement_id !== undefined
+    });
 
     analysisSections.peaks_nulls = {
       summary: peaksNullsInterpretation.summary,
@@ -291,7 +302,9 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       severity: issue.recommendation.severity,
       fixability: issue.fixability,
       category: issue.category,
-      priority_score: issue.priority_score
+      priority_score: issue.priority_score,
+      ...(issue.feature && { feature: issue.feature }),
+      ...(issue.causes && { causes: issue.causes })
     }));
 
     // Generate overall summary
@@ -347,7 +360,10 @@ function fromInterpretation(rec: Recommendation): IssueInput {
     severity: rec.severity,
     fixability: rec.fixability,
     category: rec.category,
-    recommendation: { action: rec.action, expected_impact: rec.expected_impact }
+    recommendation: { action: rec.action, expected_impact: rec.expected_impact },
+    ...(rec.feature && { feature: rec.feature, frequency_hz: rec.feature.frequency_hz }),
+    ...(rec.causes && { causes: rec.causes }),
+    ...(rec.lr_level_offset && { lr_level_offset: rec.lr_level_offset })
   };
 }
 
@@ -385,9 +401,14 @@ function generateOverallSummary(
 
   // Add key insights from each section
   if (sections.peaks_nulls) {
-    const sbirCount = sections.peaks_nulls.data.sbir_nulls.length;
-    if (sbirCount > 0) {
-      summary += `${sbirCount} SBIR boundary interference nulls detected - repositioning recommended. `;
+    const { peaks, nulls } = sections.peaks_nulls.data;
+    const onModes = [...peaks, ...nulls].filter(f => f.causes?.speaker_move_may_not_move_it).length;
+    if (onModes > 0) {
+      summary += `${onModes} peak/null(s) fall on a computed room mode - repositioning the speaker may not move them. `;
+    }
+    const sbirPossible = nulls.filter(n => n.causes?.candidates.some(c => c.cause === 'sbir')).length;
+    if (sbirPossible > 0) {
+      summary += `Speaker-boundary interference is a possible cause of ${sbirPossible} null(s) (not confirmed without speaker-to-boundary distances). `;
     }
   }
 
@@ -412,9 +433,12 @@ function generateOverallSummary(
   }
 
   if (sections.lr_symmetry) {
-    const rating = sections.lr_symmetry.data.overall_rating;
-    if (rating === 'poor' || rating === 'fair') {
-      summary += `L/R symmetry is ${rating} - speaker positioning requires attention. `;
+    const { level_offset: offset, frequency_dependent: fd } = sections.lr_symmetry.data;
+    if (offset.trim_recommended && offset.louder !== 'neither') {
+      summary += `Left/right level offset: ${offset.louder} is ${Math.abs(offset.offset_db).toFixed(1)} dB louder across the range - a level trim is recommended. `;
+    }
+    if (fd.rating === 'poor' || fd.rating === 'fair') {
+      summary += `Frequency-dependent L/R asymmetry is ${fd.rating} - compare the speakers' placement. `;
     }
   }
 

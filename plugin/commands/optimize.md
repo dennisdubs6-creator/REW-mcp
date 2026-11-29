@@ -24,7 +24,7 @@ Call `rew_optimize_room` with action `get_recommendation` and the current primar
 
 Present the recommendation to the user:
 - **What to change**: the specific action (e.g., "Move left monitor 6 inches away from side wall")
-- **Why**: the underlying issue (e.g., "SBIR null at 125 Hz caused by boundary reflection")
+- **Why**: `reason`, the candidate causes at their grades (e.g., "Possible causes: a room mode; speaker-boundary interference"). Never present a `possible` cause as the cause; when `causes.speaker_move_may_not_move_it` is true, say that repositioning the speaker may not move it
 - **Expected improvement**: `expected_improvement`, as the originating analysis stated it
 - **Confidence**: `confidence` (high / medium / low)
 - **Priority rank**: `priority_rank` of `total_issues`
