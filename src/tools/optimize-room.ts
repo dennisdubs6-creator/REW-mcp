@@ -408,7 +408,8 @@ function lrSeverity(deviationDb: number): 'significant' | 'moderate' | 'minor' {
  * Validate that an adjustment improved the response.
  *
  * Compares the same feature in the pre and post measurements (shared feature
- * matching) and reports improved, unchanged (under 1 dB), worsened or moved.
+ * matching) and reports improved (resolved), slightly improved, unchanged
+ * (under 1 dB), worsened or moved (up to an octave away).
  */
 async function validateAdjustmentAction(
   input: OptimizeRoomInput

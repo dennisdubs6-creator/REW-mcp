@@ -135,6 +135,8 @@ describe('Ticket 06: validation outcomes', () => {
     expect(out.summary).not.toMatch(/to 0\.0 dB/);
   });
 
+  // A change over 1 dB that stays in the same severity band is a small
+  // improvement, not "ready" (comparison-findings ticket 10).
   it('calls changes under 1 dB unchanged and a change over 1 dB a change, whatever the size of the feature', async () => {
     const small = await validate(
       {},
@@ -153,7 +155,8 @@ describe('Ticket 06: validation outcomes', () => {
       { features: [nullAt(84, 10.5, 5)] },
       { frequencyHz: 84, category: 'null' }
     );
-    expect(larger.improvement_type).toBe('improved');
+    expect(larger.improvement_type).toBe('slightly_improved');
+    expect(larger.next_action).not.toMatch(READY);
   });
 
   it('check_progress given the pre-change measurement reports what happened to each feature', async () => {

@@ -175,9 +175,18 @@ export type FrequencyRange = readonly [number, number];
  *   under `unchanged_db` or `moved_depth_fraction` of the before depth,
  *   whichever is larger: a feature's measured depth shifts by more than
  *   repeatability when its baseline flanks move with it.
+ * - A before-feature with no after-feature in the match window, that is gone
+ *   at its own frequency, has also "moved" when a new after-feature of the
+ *   same kind and similar depth lies within `moved_window_octaves` (a new
+ *   feature has no before-feature of its kind within the match window, so a
+ *   feature that was already there is never taken for a moved one).
+ * - Only a feature that is now under the detection threshold, or at least
+ *   one severity step lower, is resolved ("ready for the next issue"); a
+ *   smaller one in the same severity band is a small improvement.
  */
 export const FEATURE_MATCHING = {
   match_window_octaves: 1 / 3,
+  moved_window_octaves: 1,
   same_frequency_octaves: 1 / 12,
   unchanged_db: 1,
   moved_depth_fraction: 0.25
