@@ -6,7 +6,7 @@ See `.scratch/comparison-findings/spec.md`: "Solution".
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
 Decision for the maintainer: how the chart is delivered.
 
@@ -23,7 +23,7 @@ Acceptance criteria once decided:
 - [x] The chart is built from the same numbers the tool reports. A test checks that a marked feature's coordinates match the result.
 - [x] Axes are labelled with units, and the chart is readable in light and dark clients.
 - [x] A chart is produced only when asked for, so results do not grow by default.
-- [ ] The full suite and lint pass.
+- [x] The full suite and lint pass.
 
 ## Comments
 
@@ -31,3 +31,4 @@ Acceptance criteria once decided:
 - Genelec's GRADE report is the reference for a later one-page room report; that is out of scope here.
 - Decided by the maintainer on 2026-11-29: the recommended option, SVG served as an MCP resource. No PNG and no rasteriser dependency.
 - 2026-11-29, implementation: everything is done except the last box. Lint has 0 errors and 35 warnings, the same as the baseline. `npm test`: 1372 pass and 16 fail, all outside this ticket. They are in the REW API tool tests (`api-measure`, `api-generator`, `api-measure-workflow`, `api-calibrate-spl`, and correctness-regressions #9: ticket 03, in progress) and in `rew_analyze_decay` in ticket-15-guardrail-fields (ticket 09, in progress). Every chart test and every resource, integration, optimize-room and target test passes. Tick the box and set the status to done once those tickets land green.
+- 2026-11-29, orchestrator: with this ticket committed, the committed tree at `fdd483e` passes the full suite (1325 tests), lint (0 errors, 35 warnings), the build and `npx tsc -p src/test-support`, checked in a separate checkout without other tickets' unfinished work. Last box ticked on that basis.

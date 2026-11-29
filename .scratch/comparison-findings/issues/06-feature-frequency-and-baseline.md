@@ -6,7 +6,7 @@ See `.scratch/comparison-findings/spec.md`: "Problem Statement" group 2.
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Where:**
 - `src/analysis/peaks-nulls.ts`: the reported frequency (`:259-261`), `flankLevel` (`:103-118`) and the baseline (`:157-279`).
@@ -19,7 +19,7 @@ See `.scratch/comparison-findings/spec.md`: "Problem Statement" group 2.
 - [x] Detection on a 32,768-point linear-spaced response finishes in under 2 s. Today it takes 16.8 s.
 - [x] The ticket-05 tests from `.scratch/trustworthy-advice/` pass unchanged.
 - [x] `docs/analysis-rules.md` says which frequency is reported.
-- [ ] The full suite and lint pass.
+- [x] The full suite and lint pass.
 
 ## Comments
 
@@ -27,3 +27,4 @@ See `.scratch/comparison-findings/spec.md`: "Problem Statement" group 2.
 - Q is still measured at half depth. Only the reported centre changes.
 - 2026-11-29, implementation: every box but the last is met; see `src/ticket-cf-06-feature-frequency-and-baseline.test.ts`. Lint passes (0 errors, 35 warnings). The full suite has 6 failures, all decay tests (`src/analysis/decay.test.ts`, `src/correctness-regressions.test.ts` #1, `src/ticket-15-guardrail-fields.test.ts` `rew_analyze_decay`). Ticket 09 is editing that code, and the same tests fail with the committed `peaks-nulls.ts`. The status stays until the suite is green.
 - The modal-sum box is asserted at the fixture's default of 96 points per octave and at 192. At 48 the samples are 1.5% apart, and a flat-topped peak near 414 Hz is reported 1.1% from its sampled maximum.
+- 2026-11-29, orchestrator: with this ticket committed, the committed tree at `fdd483e` passes the full suite (1325 tests), lint (0 errors, 35 warnings), the build and `npx tsc -p src/test-support`, checked in a separate checkout without other tickets' unfinished work. Last box ticked on that basis.
