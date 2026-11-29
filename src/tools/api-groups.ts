@@ -7,6 +7,7 @@
 
 import { z } from 'zod';
 import { getActiveApiClient } from './api-connect.js';
+import { GroupIdSchema, MeasurementIdSchema } from '../api/schemas.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
 
@@ -17,14 +18,14 @@ export const ApiGroupsInputSchema = z.object({
     'list_measurements', 'add_measurement', 'remove_measurement'
   ]).describe('Group action to perform'),
 
-  group_id: z.string().optional()
-    .describe('Group ID (required for get, update, delete, and measurement actions)'),
+  group_id: GroupIdSchema.optional()
+    .describe('Group UUID as REW issues it, 8-4-4-4-12 hex (required for get, update, delete, and measurement actions)'),
 
   group_name: z.string().optional()
     .describe('Group name (for create action)'),
 
-  measurement_uuid: z.string().optional()
-    .describe('Measurement UUID (for add_measurement, remove_measurement)'),
+  measurement_uuid: MeasurementIdSchema.optional()
+    .describe('Measurement UUID, or its positive integer index (for add_measurement, remove_measurement)'),
 
   data: z.unknown().optional()
     .describe('Group data (for update action)')

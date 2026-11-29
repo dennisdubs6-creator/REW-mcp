@@ -10,7 +10,9 @@ export type REWApiErrorCode =
   | 'CONNECTION_REFUSED'
   | 'TIMEOUT'
   | 'INTERNAL_ERROR'
-  | 'INVALID_RESPONSE';
+  | 'INVALID_RESPONSE'
+  /** An id or path was rejected before any request was sent. */
+  | 'INVALID_ID';
 
 /**
  * REW API Error Class

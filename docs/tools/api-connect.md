@@ -14,7 +14,7 @@ REW must be launched with `-api` flag or have API enabled in preferences.
 - REW version 5.30+ running
 - API enabled and started in Preferences → API
 - Default port: 4735
-- Access restricted to localhost (127.0.0.1)
+- REW on this machine: `host` is `127.0.0.1`, `localhost` or `::1` unless the server runs with `REW_ALLOW_REMOTE_HOST=1` (see below)
 
 ## Enabling the REW API
 
@@ -51,11 +51,38 @@ Alternatively, launch REW from terminal with the `-api` flag:
     "host": {
       "type": "string",
       "default": "127.0.0.1",
-      "description": "Host address"
+      "description": "Host address: 127.0.0.1 (default), localhost or ::1. Any other host needs REW_ALLOW_REMOTE_HOST=1 in the server environment"
     }
   }
 }
 ```
+
+### Host
+
+`host` is `127.0.0.1`, `localhost` or `::1` (`[::1]` is also accepted). Any
+other value is a `validation_error` whose message names
+`REW_ALLOW_REMOTE_HOST=1`, and no request is sent. To reach REW on another
+machine, start the MCP server with `REW_ALLOW_REMOTE_HOST=1` in its
+environment; the variable is read each time the tool runs. Even then `host`
+must be a plain hostname or IP address: a value with a path, `@`, port or
+spaces is refused.
+
+### Ids in REW paths
+
+Every id the server puts into a REW URL path is checked first, in the API
+client, whichever tool sends it:
+
+| Path parameter | Accepted |
+|---|---|
+| measurement (`/measurements/{id}`) | a REW UUID (`8-4-4-4-12` hex, any case) or a positive integer index from 1, no sign or leading zero, at most 9 digits |
+| group (`/groups/{id}`) | a REW UUID only, as REW documents |
+| SPL meter (`/spl-meter/{id}`) | a positive integer |
+
+Anything else, such as `../measurements`, is refused before a request is sent:
+the `measurement_uuid` and `group_id` inputs of `rew_api_get_measurement`,
+`rew_api_measurement_commands`, `rew_api_measurement_eq` and `rew_api_groups`
+answer `validation_error`. Accepted ids are still passed through
+`encodeURIComponent`.
 
 ## Output
 

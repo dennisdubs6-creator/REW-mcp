@@ -22,6 +22,31 @@ export const InputCalibrationSchema = z.object({
 
 export type InputCalibration = z.infer<typeof InputCalibrationSchema>;
 
+// Ids that go into a REW URL path (ticket cf-02).
+//
+// REW issues canonical 8-4-4-4-12 hex UUIDs. A measurement is also
+// addressable by its index, which starts from 1. Groups are addressed by
+// UUID only (REW's doc.json: "the group with UUID id"). SPL meters are
+// numbered from 1. Nothing else may reach a path: no dots, slashes,
+// percent signs, query or fragment characters.
+const UUID_SOURCE = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
+const INDEX_SOURCE = '[1-9][0-9]{0,8}';
+
+/** A REW UUID, e.g. `3ab0a79b-bfbb-490f-be4c-068f6403d26b`. */
+export const REW_UUID_PATTERN = new RegExp(`^${UUID_SOURCE}$`);
+/** A positive integer index without sign or leading zeros, at most 9 digits. */
+export const REW_INDEX_PATTERN = new RegExp(`^${INDEX_SOURCE}$`);
+/** A measurement id: a REW UUID or a positive integer index. */
+export const REW_MEASUREMENT_ID_PATTERN = new RegExp(`^(?:${UUID_SOURCE}|${INDEX_SOURCE})$`);
+
+export const MEASUREMENT_ID_MESSAGE = 'must be a REW measurement UUID (8-4-4-4-12 hex) or a positive integer index';
+export const GROUP_ID_MESSAGE = 'must be a REW group UUID (8-4-4-4-12 hex)';
+
+/** Tool input for an id that names a REW measurement. */
+export const MeasurementIdSchema = z.string().regex(REW_MEASUREMENT_ID_PATTERN, `Measurement id ${MEASUREMENT_ID_MESSAGE}`);
+/** Tool input for an id that names a REW group. */
+export const GroupIdSchema = z.string().regex(REW_UUID_PATTERN, `Group id ${GROUP_ID_MESSAGE}`);
+
 // Generic API response wrapper
 export const REWApiResponseSchema = z.object({
   status: z.number(),

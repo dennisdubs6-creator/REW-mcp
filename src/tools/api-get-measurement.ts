@@ -8,6 +8,7 @@
 
 import { z } from 'zod';
 import { getActiveApiClient } from './api-connect.js';
+import { MeasurementIdSchema } from '../api/schemas.js';
 import { measurementStore } from '../store/measurement.js';
 import { calculateQuickStats } from '../analysis/peaks-nulls.js';
 import { REWApiError } from '../api/rew-api-error.js';
@@ -15,8 +16,8 @@ import type { StoredMeasurement, ToolResponse } from '../types/index.js';
 
 // Input schema
 export const ApiGetMeasurementInputSchema = z.object({
-  measurement_uuid: z.string()
-    .describe('UUID of the measurement in REW'),
+  measurement_uuid: MeasurementIdSchema
+    .describe('UUID of the measurement in REW (8-4-4-4-12 hex), or its positive integer index'),
   include_ir: z.boolean().default(false)
     .describe('Include impulse response data'),
   smoothing: z.enum(['none', '1/48', '1/24', '1/12', '1/6', '1/3', '1/1']).default('none')

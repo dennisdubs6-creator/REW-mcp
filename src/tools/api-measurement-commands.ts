@@ -7,6 +7,7 @@
 
 import { z } from 'zod';
 import { getActiveApiClient } from './api-connect.js';
+import { MeasurementIdSchema } from '../api/schemas.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
 
@@ -15,8 +16,8 @@ export const ApiMeasurementCommandsInputSchema = z.object({
   action: z.enum(['list_commands', 'execute'])
     .describe('Action to perform'),
 
-  measurement_uuid: z.string()
-    .describe('UUID of the measurement'),
+  measurement_uuid: MeasurementIdSchema
+    .describe('UUID of the measurement (8-4-4-4-12 hex), or its positive integer index'),
 
   command: z.string().optional()
     .describe('Command to execute (for execute action)'),

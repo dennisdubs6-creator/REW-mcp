@@ -801,7 +801,7 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
 
     it('decodes startFrequency+ppo in EQ predicted response, normalizes { value } levels, and resets connected on failed reconnect', async () => {
       const msw = setupServer(
-        http.get('http://127.0.0.1:4735/measurements/uuid-eq/eq/predicted-response', () =>
+        http.get('http://127.0.0.1:4735/measurements/3ab0a79b-0000-4000-8000-0000000000e9/eq/predicted-response', () =>
           HttpResponse.json({
             startFrequency: 20,
             pointsPerOctave: 1,
@@ -828,7 +828,7 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
 
       try {
         const client = new REWApiClient();
-        const predicted = await client.getEQPredictedResponse('uuid-eq');
+        const predicted = await client.getEQPredictedResponse('3ab0a79b-0000-4000-8000-0000000000e9');
         expect(predicted.frequencies_hz.length).toBe(3);
         expect(predicted.frequencies_hz[0]).toBeCloseTo(20, 2);
         expect(predicted.frequencies_hz[1]).toBeCloseTo(40, 2);

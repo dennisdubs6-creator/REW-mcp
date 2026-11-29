@@ -162,9 +162,9 @@ describe('REWApiClient', () => {
       );
 
       const client = new REWApiClient();
-      const data = await client.getMeasurement('test-uuid-1');
+      const data = await client.getMeasurement('3ab0a79b-0000-4000-8000-000000000001');
 
-      expect(data.uuid).toBe('test-uuid-1');
+      expect(data.uuid).toBe('3ab0a79b-0000-4000-8000-000000000001');
       expect(data.name).toBe('Left Main');
       expect(data.metadata.sample_rate_hz).toBe(48000);
     });
@@ -178,10 +178,10 @@ describe('REWApiClient', () => {
 
       const client = new REWApiClient();
 
-      await expect(client.getMeasurement('nonexistent')).rejects.toThrow(REWApiError);
+      await expect(client.getMeasurement('3ab0a79b-0000-4000-8000-000000000404')).rejects.toThrow(REWApiError);
 
       try {
-        await client.getMeasurement('nonexistent');
+        await client.getMeasurement('3ab0a79b-0000-4000-8000-000000000404');
       } catch (error) {
         expect(error).toBeInstanceOf(REWApiError);
         expect((error as REWApiError).code).toBe('NOT_FOUND');
@@ -198,7 +198,7 @@ describe('REWApiClient', () => {
 
       const client = new REWApiClient();
 
-      await expect(client.getMeasurement('any')).rejects.toMatchObject({
+      await expect(client.getMeasurement('3ab0a79b-0000-4000-8000-000000000003')).rejects.toMatchObject({
         code: 'CONNECTION_REFUSED',
         httpStatus: 0
       });
@@ -223,7 +223,7 @@ describe('REWApiClient', () => {
       );
 
       const client = new REWApiClient();
-      const data = await client.getImpulseResponse('test-uuid');
+      const data = await client.getImpulseResponse('3ab0a79b-0000-4000-8000-000000000002');
 
       expect(data).toBeDefined();
       expect(data.samples).toHaveLength(5);
@@ -253,7 +253,7 @@ describe('REWApiClient', () => {
       );
 
       const client = new REWApiClient();
-      const data = await client.getImpulseResponse('test-uuid');
+      const data = await client.getImpulseResponse('3ab0a79b-0000-4000-8000-000000000002');
 
       expect(data).toBeDefined();
       expect(data.samples).toHaveLength(5);
@@ -269,7 +269,7 @@ describe('REWApiClient', () => {
 
       const client = new REWApiClient();
 
-      await expect(client.getImpulseResponse('nonexistent')).rejects.toMatchObject({
+      await expect(client.getImpulseResponse('3ab0a79b-0000-4000-8000-000000000404')).rejects.toMatchObject({
         code: 'NOT_FOUND',
         httpStatus: 404
       });
@@ -284,7 +284,7 @@ describe('REWApiClient', () => {
 
       const client = new REWApiClient();
 
-      await expect(client.getImpulseResponse('any')).rejects.toMatchObject({
+      await expect(client.getImpulseResponse('3ab0a79b-0000-4000-8000-000000000003')).rejects.toMatchObject({
         code: 'CONNECTION_REFUSED',
         httpStatus: 0
       });
@@ -386,7 +386,7 @@ describe('REWApiClient', () => {
   describe('Measurement data retrieval', () => {
     it('should get waterfall data', async () => {
       server.use(
-        http.get('http://127.0.0.1:4735/measurements/test-uuid/waterfall', () => {
+        http.get('http://127.0.0.1:4735/measurements/3ab0a79b-0000-4000-8000-000000000002/waterfall', () => {
           const freqBase64 = encodeREWFloatArray([20, 50, 100]);
           const magSlice1 = encodeREWFloatArray([80, 75, 70]);
           const magSlice2 = encodeREWFloatArray([78, 73, 68]);
@@ -399,7 +399,7 @@ describe('REWApiClient', () => {
         })
       );
       const client = new REWApiClient();
-      const waterfall = await client.getWaterfallData('test-uuid');
+      const waterfall = await client.getWaterfallData('3ab0a79b-0000-4000-8000-000000000002');
       expect(waterfall.frequencies_hz).toEqual([20, 50, 100]);
       expect(waterfall.time_slices_ms).toEqual([0, 100, 200]);
       expect(waterfall.magnitude_db).toHaveLength(3);
@@ -408,7 +408,7 @@ describe('REWApiClient', () => {
 
     it('should get RT60 data', async () => {
       server.use(
-        http.get('http://127.0.0.1:4735/measurements/test-uuid/rt60', () => {
+        http.get('http://127.0.0.1:4735/measurements/3ab0a79b-0000-4000-8000-000000000002/rt60', () => {
           return HttpResponse.json({
             frequencies: encodeREWFloatArray([125, 250, 500]),
             t20: encodeREWFloatArray([0.3, 0.25, 0.2]),
@@ -418,7 +418,7 @@ describe('REWApiClient', () => {
         })
       );
       const client = new REWApiClient();
-      const rt60 = await client.getRT60('test-uuid');
+      const rt60 = await client.getRT60('3ab0a79b-0000-4000-8000-000000000002');
       expect(rt60.frequencies_hz).toHaveLength(3);
       // Use toBeCloseTo for floating-point values
       expect(rt60.t30_seconds[0]).toBeCloseTo(0.35, 2);
@@ -431,7 +431,7 @@ describe('REWApiClient', () => {
     it('should pass octaveFrac parameter to RT60 endpoint', async () => {
       let capturedUrl: string | undefined;
       server.use(
-        http.get('http://127.0.0.1:4735/measurements/test-uuid/rt60', ({ request }) => {
+        http.get('http://127.0.0.1:4735/measurements/3ab0a79b-0000-4000-8000-000000000002/rt60', ({ request }) => {
           capturedUrl = request.url;
           return HttpResponse.json({
             frequencies: encodeREWFloatArray([125]),
@@ -442,14 +442,14 @@ describe('REWApiClient', () => {
         })
       );
       const client = new REWApiClient();
-      await client.getRT60('test-uuid', { octaveFrac: 3 });
+      await client.getRT60('3ab0a79b-0000-4000-8000-000000000002', { octaveFrac: 3 });
       expect(capturedUrl).toContain('octaveFrac=3');
     });
 
     it('should handle third octave format for octaveFrac', async () => {
       let capturedUrl: string | undefined;
       server.use(
-        http.get('http://127.0.0.1:4735/measurements/test-uuid/rt60', ({ request }) => {
+        http.get('http://127.0.0.1:4735/measurements/3ab0a79b-0000-4000-8000-000000000002/rt60', ({ request }) => {
           capturedUrl = request.url;
           return HttpResponse.json({
             frequencies: encodeREWFloatArray([125]),
@@ -460,7 +460,7 @@ describe('REWApiClient', () => {
         })
       );
       const client = new REWApiClient();
-      await client.getRT60('test-uuid', { octaveFrac: '1/3' });
+      await client.getRT60('3ab0a79b-0000-4000-8000-000000000002', { octaveFrac: '1/3' });
       // URL encoding converts '/' to '%2F'
       expect(capturedUrl).toContain('octaveFrac=1%2F3');
     });
@@ -527,7 +527,7 @@ describe('REWApiClient', () => {
       );
 
       const client = new REWApiClient();
-      const data = await client.getFrequencyResponse('test-uuid');
+      const data = await client.getFrequencyResponse('3ab0a79b-0000-4000-8000-000000000002');
 
       expect(data.frequencies_hz).toHaveLength(5);
       expect(data.spl_db).toHaveLength(5);
@@ -555,7 +555,7 @@ describe('REWApiClient', () => {
       );
 
       const client = new REWApiClient();
-      const data = await client.getFrequencyResponse('test-uuid');
+      const data = await client.getFrequencyResponse('3ab0a79b-0000-4000-8000-000000000002');
 
       expect(data.frequencies_hz).toHaveLength(5);
       expect(data.frequencies_hz[0]).toBeCloseTo(20, 1);
@@ -586,7 +586,7 @@ describe('REWApiClient', () => {
       );
 
       const client = new REWApiClient();
-      const data = await client.getFrequencyResponse('test-uuid');
+      const data = await client.getFrequencyResponse('3ab0a79b-0000-4000-8000-000000000002');
 
       expect(data.frequencies_hz).toHaveLength(5);
       expect(data.spl_db).toHaveLength(5);
@@ -623,7 +623,7 @@ describe('REWApiClient', () => {
       );
 
       const client = new REWApiClient();
-      const data = await client.getFrequencyResponse('test-uuid');
+      const data = await client.getFrequencyResponse('3ab0a79b-0000-4000-8000-000000000002');
 
       expect(data.frequencies_hz).toHaveLength(4096);
       expect(data.spl_db).toHaveLength(4096);
@@ -643,7 +643,7 @@ describe('REWApiClient', () => {
 
       const client = new REWApiClient();
 
-      await expect(client.getFrequencyResponse('nonexistent')).rejects.toMatchObject({
+      await expect(client.getFrequencyResponse('3ab0a79b-0000-4000-8000-000000000404')).rejects.toMatchObject({
         code: 'NOT_FOUND',
         httpStatus: 404
       });
@@ -658,7 +658,7 @@ describe('REWApiClient', () => {
 
       const client = new REWApiClient();
 
-      await expect(client.getFrequencyResponse('any')).rejects.toMatchObject({
+      await expect(client.getFrequencyResponse('3ab0a79b-0000-4000-8000-000000000003')).rejects.toMatchObject({
         code: 'CONNECTION_REFUSED',
         httpStatus: 0
       });
@@ -680,7 +680,7 @@ describe('REWApiClient', () => {
       );
 
       const client = new REWApiClient();
-      await client.getFrequencyResponse('test', { smoothing: '1/3' });
+      await client.getFrequencyResponse('7', { smoothing: '1/3' });
 
       // URL encoding converts '/' to '%2F'
       expect(capturedUrl).toContain('smoothing=1%2F3');
@@ -702,7 +702,7 @@ describe('REWApiClient', () => {
       );
 
       const client = new REWApiClient();
-      await client.getFrequencyResponse('test', { smoothing: '1/6' });
+      await client.getFrequencyResponse('7', { smoothing: '1/6' });
 
       // URL encoding converts '/' to '%2F'
       expect(capturedUrl).toContain('smoothing=1%2F6');
@@ -724,7 +724,7 @@ describe('REWApiClient', () => {
       );
 
       const client = new REWApiClient();
-      await client.getFrequencyResponse('test');
+      await client.getFrequencyResponse('7');
 
       // Should not have smoothing parameter
       expect(capturedUrl).not.toContain('smoothing=');
@@ -744,7 +744,7 @@ describe('REWApiClient', () => {
       );
 
       const client = new REWApiClient();
-      const data = await client.getFrequencyResponse('test');
+      const data = await client.getFrequencyResponse('7');
 
       expect(data.frequencies_hz).toHaveLength(0);
       expect(data.spl_db).toHaveLength(0);

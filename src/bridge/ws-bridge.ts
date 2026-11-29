@@ -113,7 +113,20 @@ export function startBridge(options: BridgeOptions = {}): Promise<void> {
       return;
     }
 
-    const server = new WebSocketServer({ port, host });
+    // A browser always sends Origin on a WebSocket handshake; the TUI's `ws`
+    // client sends none. Refusing any handshake that carries one stops a web
+    // page in the user's browser from reading the bridge (cf ticket 02).
+    const server = new WebSocketServer({
+      port,
+      host,
+      verifyClient: (info, callback): void => {
+        if (info.req.headers.origin !== undefined) {
+          callback(false, 403, 'Connections with an Origin header are refused');
+          return;
+        }
+        callback(true);
+      },
+    });
     wss = server;
 
     let started = false;

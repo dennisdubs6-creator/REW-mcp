@@ -420,7 +420,7 @@ describe('MCP Server Integration', () => {
       // Try to get nonexistent measurement
       const response = await mcpClient.callTool({
         name: 'rew_api_get_measurement',
-        arguments: { measurement_uuid: 'nonexistent' }
+        arguments: { measurement_uuid: '3ab0a79b-0000-4000-8000-000000000404' }
       });
 
       expect(response.isError).toBe(true);

@@ -151,7 +151,7 @@ export interface HealthHeartbeatPayload {
 
 // 8. Health: API error
 export interface HealthApiErrorPayload {
-  code: 'NOT_FOUND' | 'CONNECTION_REFUSED' | 'TIMEOUT' | 'INTERNAL_ERROR' | 'INVALID_RESPONSE';
+  code: 'NOT_FOUND' | 'CONNECTION_REFUSED' | 'TIMEOUT' | 'INTERNAL_ERROR' | 'INVALID_RESPONSE' | 'INVALID_ID';
   httpStatus: number;
   message: string;
   endpoint?: string;

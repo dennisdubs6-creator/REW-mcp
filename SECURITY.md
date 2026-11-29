@@ -29,6 +29,12 @@ If you discover a security issue, please report it responsibly:
 
 This policy applies to the `rew-mcp` npm package. Issues in dependencies should be reported to those projects directly.
 
+## What the server will connect to
+
+- The REW API client talks to `127.0.0.1`, `localhost` or `::1` only. Another host needs `REW_ALLOW_REMOTE_HOST=1` in the server's environment.
+- An id that goes into a REW URL path must be a REW UUID or a positive integer index (see `docs/tools/api-connect.md`); anything else is refused before a request is sent.
+- The TUI's WebSocket bridge listens on `127.0.0.1` and refuses any handshake that carries an `Origin` header, so a web page in your browser cannot read it.
+
 ## Security Best Practices
 
 When using this MCP server:

@@ -14,11 +14,11 @@ See `.scratch/comparison-findings/spec.md`: "Request safety (ticket 02)".
 - `src/tools/api-connect.ts` (`:19`): `host`.
 - `src/bridge/ws-bridge.ts` (`:106-116`).
 
-- [ ] An id that is not a REW UUID or a positive integer index is rejected with a validation error, and no request is sent. `group_id: "../measurements"` is the test case: today it becomes `DELETE /measurements`.
-- [ ] Every id that reaches a URL path is passed through `encodeURIComponent`.
-- [ ] `rew_api_connect` accepts `127.0.0.1`, `localhost` and `::1` as `host`. Any other value is rejected with a message naming `REW_ALLOW_REMOTE_HOST=1`, and is accepted when that variable is set.
-- [ ] The WebSocket bridge closes a connection that carries a browser `Origin` header. The TUI client still connects.
-- [ ] The full suite and lint pass.
+- [x] An id that is not a REW UUID or a positive integer index is rejected with a validation error, and no request is sent. `group_id: "../measurements"` is the test case: today it becomes `DELETE /measurements`.
+- [x] Every id that reaches a URL path is passed through `encodeURIComponent`.
+- [x] `rew_api_connect` accepts `127.0.0.1`, `localhost` and `::1` as `host`. Any other value is rejected with a message naming `REW_ALLOW_REMOTE_HOST=1`, and is accepted when that variable is set.
+- [x] The WebSocket bridge closes a connection that carries a browser `Origin` header. The TUI client still connects.
+- [ ] The full suite and lint pass. (Lint: 0 errors, 35 warnings. Suite: 1311 pass; the 5 failures are `calculateRT60Bands` in `src/analysis/decay.test.ts` and `src/correctness-regressions.test.ts`, from ticket 09's uncommitted work on `src/analysis/decay.ts`. All of this ticket's tests pass.)
 
 ## Comments
 
