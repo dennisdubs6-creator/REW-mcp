@@ -7,11 +7,15 @@
 import { z } from 'zod';
 import { measurementStore } from '../store/measurement.js';
 import {
+  analyzeDecayCurve,
   estimateDecayAtFrequency,
   classifyDecayCharacter,
-  classifyDecaySeverity
+  classifyDecaySeverity,
+  detectIssues
 } from '../analysis/index.js';
-import type { ToolResponse, ProblematicDecay, ConfidenceLevel } from '../types/index.js';
+import type { DecayMethod, NoiseFloorEstimate } from '../analysis/index.js';
+import type { ToolResponse, ProblematicDecay, ConfidenceLevel, DetectedPeak } from '../types/index.js';
+import type { CannotAssess } from '../types/availability.js';
 import { tuiEventBus } from '../events/index.js';
 
 // Input schema
@@ -26,6 +30,30 @@ export const DecayInputSchema = z.object({
 
 export type DecayInput = z.infer<typeof DecayInputSchema>;
 
+/** How a measured decay time was obtained and how far to trust it. */
+interface DecayQuality {
+  /** Metric the decay time came from: T30 (>= 35 dB usable decay) or T20 (>= 25 dB). */
+  method: DecayMethod;
+  /** Decay range above the band's noise floor, dB. */
+  usable_decay_db: number;
+  /** From the usable decay range: high >= 45 dB, medium >= 35 dB, low >= 25 dB. */
+  confidence: ConfidenceLevel;
+}
+
+/** A frequency-response peak inside the band whose decay is being assessed. */
+interface CorrelatedPeak {
+  frequency_hz: number;
+  deviation_db: number;
+  /** High when the peak lies within a sixth of an octave of the analysed frequency, else medium. */
+  correlation_confidence: ConfidenceLevel;
+}
+
+/** A frequency whose decay exceeds the threshold. */
+export type DecayFinding = Omit<ProblematicDecay, 'correlated_peak'> & DecayQuality & {
+  /** The largest frequency-response peak in the analysed band, when one exists. */
+  correlated_peak?: CorrelatedPeak;
+};
+
 export interface DecayResult {
   measurement_id: string;
   analysis_type: 'decay_analysis';
@@ -35,12 +63,22 @@ export interface DecayResult {
     source: 'impulse_response' | 'waterfall' | 'computed';
     mode: string;
   };
-  problematic_frequencies: ProblematicDecay[];
+  /**
+   * Broadband noise floor measured at the end of the impulse response (noise
+   * RMS re IR peak, dB), or why none was found.
+   */
+  noise_floor: NoiseFloorEstimate;
+  /**
+   * Whether long decays could be checked against frequency-response peaks
+   * (modal ringing). Needs a frequency response with the measurement.
+   */
+  peak_correlation: { status: 'assessed'; peaks_considered: number } | CannotAssess;
+  problematic_frequencies: DecayFinding[];
   acceptable_frequencies: Array<{
     frequency_hz: number;
     t60_seconds: number;
     assessment: string;
-  }>;
+  } & DecayQuality>;
   /** Frequencies where no decay time could be measured, each with the reason. */
   not_measurable_frequencies: Array<{
     frequency_hz: number;
@@ -114,10 +152,22 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
           freqRange[1]
         ];
 
-    const problematic: ProblematicDecay[] = [];
-    const acceptable: Array<{ frequency_hz: number; t60_seconds: number; assessment: string }> = [];
+    const problematic: DecayFinding[] = [];
+    const acceptable: DecayResult['acceptable_frequencies'] = [];
     const notMeasurable: DecayResult['not_measurable_frequencies'] = [];
     const t60ByFreq = new Map<number, number>();
+    const confidences: ConfidenceLevel[] = [];
+
+    // Peaks for modal-ringing correlation, from the measurement's own frequency response
+    const fr = measurement.frequency_response;
+    const peaks: DetectedPeak[] | null = fr.frequencies_hz.length > 0 ? detectIssues(fr).peaks : null;
+    const peakCorrelation: DecayResult['peak_correlation'] = peaks !== null
+      ? { status: 'assessed', peaks_considered: peaks.length }
+      : {
+          status: 'cannot_assess',
+          reason: 'The measurement has no frequency response, so long decays cannot be checked against ' +
+            'response peaks; modal ringing is not reported'
+        };
 
     for (const freq of testFrequencies) {
       const decay = estimateDecayAtFrequency(measurement.impulse_response, freq);
@@ -127,14 +177,23 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
       }
       const t60 = decay.t60_seconds;
       t60ByFreq.set(freq, t60);
+      confidences.push(decay.confidence);
+      const quality: DecayQuality = {
+        method: decay.method,
+        usable_decay_db: round1(decay.usable_decay_db),
+        confidence: decay.confidence
+      };
       const severity = classifyDecaySeverity(t60, threshold);
 
       if (t60 > threshold && severity !== 'negligible') {
-        const character = classifyDecayCharacter(t60, freq, false);
+        const peak = peaks !== null ? correlatedPeak(peaks, freq) : undefined;
+        const character = classifyDecayCharacter(t60, freq, peak !== undefined);
 
         problematic.push({
           frequency_hz: freq,
           t60_seconds: t60,
+          ...quality,
+          ...(peak && { correlated_peak: peak }),
           severity,
           threshold_seconds: threshold,
           excess_seconds: t60 - threshold,
@@ -148,7 +207,8 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
         acceptable.push({
           frequency_hz: freq,
           t60_seconds: t60,
-          assessment: t60 < threshold * 0.8 ? 'Well controlled' : 'Acceptable'
+          assessment: t60 < threshold * 0.8 ? 'Well controlled' : 'Acceptable',
+          ...quality
         });
       }
     }
@@ -220,19 +280,21 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
           : 'Add broadband absorption',
         type: 'acoustic_treatment',
         expected_improvement: `Reduce T60 from ${p.t60_seconds.toFixed(2)}s to ~${threshold.toFixed(2)}s`,
-        confidence: 'medium' as ConfidenceLevel,
+        confidence: p.confidence,
         note: p.likely_cause
       }));
     
     const result: DecayResult = {
       measurement_id: validated.measurement_id,
       analysis_type: 'decay_analysis',
-      analysis_confidence: measurement.data_quality.confidence,
+      analysis_confidence: lowestConfidence([measurement.data_quality.confidence, ...confidences]),
       frequency_range_analyzed_hz: freqRange,
       decay_data: {
         source: 'impulse_response',
-        mode: 'schroeder_integration'
+        mode: 'schroeder_integration_truncated_at_noise_floor'
       },
+      noise_floor: roundNoiseFloor(analyzeDecayCurve(measurement.impulse_response).noise_floor),
+      peak_correlation: peakCorrelation,
       problematic_frequencies: problematic,
       acceptable_frequencies: acceptable,
       not_measurable_frequencies: notMeasurable,
@@ -271,6 +333,38 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
       message: error instanceof Error ? error.message : 'Unknown error'
     };
   }
+}
+
+const CONFIDENCE_ORDER: ConfidenceLevel[] = ['uncertain', 'low', 'medium', 'high'];
+
+/** The least confident of `levels`. */
+function lowestConfidence(levels: ConfidenceLevel[]): ConfidenceLevel {
+  return levels.reduce((low, c) => (CONFIDENCE_ORDER.indexOf(c) < CONFIDENCE_ORDER.indexOf(low) ? c : low));
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function roundNoiseFloor(floor: NoiseFloorEstimate): NoiseFloorEstimate {
+  return floor.status === 'measured'
+    ? { ...floor, level_db: round1(floor.level_db), truncation_time_ms: round1(floor.truncation_time_ms) }
+    : floor;
+}
+
+/**
+ * The largest frequency-response peak inside the octave band analysed at
+ * `frequencyHz` (the band whose decay was measured), if any.
+ */
+function correlatedPeak(peaks: DetectedPeak[], frequencyHz: number): CorrelatedPeak | undefined {
+  const inBand = peaks.filter(p => Math.abs(Math.log2(p.frequency_hz / frequencyHz)) <= 0.5);
+  if (inBand.length === 0) return undefined;
+  const largest = inBand.reduce((a, b) => (b.deviation_db > a.deviation_db ? b : a));
+  return {
+    frequency_hz: largest.frequency_hz,
+    deviation_db: largest.deviation_db,
+    correlation_confidence: Math.abs(Math.log2(largest.frequency_hz / frequencyHz)) <= 1 / 6 ? 'high' : 'medium'
+  };
 }
 
 /**

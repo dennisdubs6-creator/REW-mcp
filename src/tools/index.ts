@@ -65,7 +65,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_analyze_decay',
           title: 'Analyze Decay Times',
-          description: 'Analyze decay characteristics from impulse response data to identify frequencies with excessive ringing or resonance. Implements ISO 3382 compliant T20/T30/EDT calculations.',
+          description: 'Analyze decay characteristics from impulse response data to identify frequencies with excessive ringing or resonance. Each frequency reports ISO 3382 T30 (or T20 when less decay lies above the noise floor) from a Schroeder curve truncated at the measured noise floor, with confidence from the usable dynamic range.',
           inputSchema: zodToJsonSchema(DecayInputSchema)
         },
         {

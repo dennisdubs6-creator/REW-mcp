@@ -14,6 +14,12 @@
  * - T20: Slope measured from -5 dB to -25 dB, extrapolated by factor of 3 to 60 dB
  * - T30: Slope measured from -5 dB to -35 dB, extrapolated by factor of 2 to 60 dB
  * - EDT: Slope measured from 0 dB to -10 dB, extrapolated by factor of 6 to 60 dB
+ *
+ * Noise floor: the Schroeder integral is truncated where the decay meets the
+ * noise floor (Lundeby's method) with the noise subtracted and the tail beyond
+ * the truncation point extrapolated, so the noise never enters the decay.
+ * T30 needs 35 dB of usable decay above the floor, T20 25 dB; confidence
+ * follows the usable range (see DECAY_RANGE_REQUIRED_DB, decayConfidence).
  */
 
 import type { ImpulseResponseData, DecayCharacter, Severity, ConfidenceLevel } from '../types/index.js';
@@ -37,8 +43,12 @@ export interface RT60Result {
   t30_seconds: number | null;   // -5 to -35 dB slope
   topt_seconds: number | null;  // REW's adaptive method
   edt_seconds: number | null;   // Early Decay Time (0 to -10 dB)
+  /** From the usable decay range ({@link decayConfidence}). */
   confidence: ConfidenceLevel;
-  noise_floor_db: number;
+  /** Decay range above the noise floor, dB. */
+  usable_decay_db: number;
+  /** The measured noise floor, or why none was found. */
+  noise_floor: NoiseFloorEstimate;
 }
 
 /**
@@ -51,6 +61,10 @@ export interface RT60BandResult {
   t30_seconds: number | null;
   topt_seconds: number | null;
   edt_seconds: number | null;
+  /** Decay range above the band's noise floor, dB; null when the band could not be analysed. */
+  usable_decay_db: number | null;
+  /** From the usable decay range; 'uncertain' when not measurable. */
+  confidence: ConfidenceLevel;
   /** 'not_measurable' when no plausible decay could be fitted in the band. */
   assessment: 'excellent' | 'good' | 'acceptable' | 'problematic' | 'severe' | 'not_measurable';
   target_seconds: number;
@@ -69,6 +83,9 @@ export interface RT60BandResult {
  * 
  * The function name is kept as generateETC for backward compatibility,
  * but it actually returns the Schroeder integral.
+ *
+ * This is the raw integral over the whole IR, noise tail included. Decay times
+ * come from {@link analyzeDecayCurve}, which stops at the noise floor.
  * 
  * @alias calculateSchroederIntegral
  */
@@ -118,20 +135,301 @@ export function generateETC(ir: ImpulseResponseData): {
 }
 
 /**
- * Build Schroeder Curve (per REW docs)
- *
- * "a plot of the energy (squared values) of the impulse response
- * that is backwards integrated"
+ * Usable decay (dB of decay above the noise floor) each metric needs. A metric
+ * whose evaluation range would reach into the noise is not reported.
  */
-export function buildSchroederCurve(ir: ImpulseResponseData): SchroederCurve {
-  const etc = generateETC(ir);
+export const DECAY_RANGE_REQUIRED_DB = {
+  t30: 35,
+  t20: 25,
+  edt: 10
+} as const;
+
+/**
+ * Usable decay for each confidence level. 45 dB leaves ISO 3382-1's 10 dB
+ * margin below T30's -35 dB evaluation limit; 35 dB is the T30 minimum and
+ * 25 dB the T20 minimum.
+ */
+export const DECAY_CONFIDENCE_RANGE_DB = {
+  high: 45,
+  medium: DECAY_RANGE_REQUIRED_DB.t30,
+  low: DECAY_RANGE_REQUIRED_DB.t20
+} as const;
+
+/** Confidence in a decay time measured with `usableDecayDb` of decay above the noise floor. */
+export function decayConfidence(usableDecayDb: number): ConfidenceLevel {
+  if (usableDecayDb >= DECAY_CONFIDENCE_RANGE_DB.high) return 'high';
+  if (usableDecayDb >= DECAY_CONFIDENCE_RANGE_DB.medium) return 'medium';
+  if (usableDecayDb >= DECAY_CONFIDENCE_RANGE_DB.low) return 'low';
+  return 'uncertain';
+}
+
+/**
+ * The stationary noise floor found at the end of an impulse response, or why
+ * none was found. `level_db` is the mean noise energy per sample relative to
+ * the energy of the peak sample (for a broadband IR: noise RMS re IR peak).
+ */
+export type NoiseFloorEstimate =
+  | {
+      status: 'measured';
+      level_db: number;
+      /** Where the decay meets the noise floor, ms after the peak; integration stops here. */
+      truncation_time_ms: number;
+    }
+  | NotMeasurable;
+
+/**
+ * A Schroeder decay curve integrated only over the part of the response above
+ * the noise floor, with how much decay that part holds.
+ */
+export interface DecayCurve {
+  /** Backward-integrated decay, 0 dB at the peak, ending at -`usable_decay_db`. */
+  schroeder: SchroederCurve;
+  /** Decay range above the noise floor (or to the end of the IR when it has none), dB. */
+  usable_decay_db: number;
+  noise_floor: NoiseFloorEstimate;
+}
+
+/** Lundeby: initial averaging interval, ms (the method suggests 10–50 ms). */
+const LUNDEBY_INITIAL_INTERVAL_MS = 20;
+/** Lundeby: averaging intervals per 10 dB of decay once the slope is known (3–10). */
+const LUNDEBY_INTERVALS_PER_10_DB = 5;
+/** Lundeby: the noise is estimated from this far (dB of decay) past the crossing point. */
+const LUNDEBY_NOISE_MARGIN_DB = 10;
+/** Lundeby: the late-decay fit runs from this far above the noise ... */
+const LUNDEBY_FIT_FLOOR_MARGIN_DB = 5;
+/**
+ * ... over this much decay (capped at the decay's start). Lundeby suggests
+ * 10–20 dB; 30 dB steadies the slope, and with it the tail compensation, in
+ * narrow low-frequency bands whose envelope fluctuates by several dB.
+ */
+const LUNDEBY_FIT_SPAN_DB = 30;
+const LUNDEBY_MAX_ITERATIONS = 5;
+/** The noise floor is estimated from at least this fraction of the response. */
+const LUNDEBY_MIN_NOISE_FRACTION = 0.1;
+
+interface Line {
+  /** dB per sample */
+  slope: number;
+  /** dB at sample 0 */
+  intercept: number;
+}
+
+/** Mean energy over consecutive `interval`-sample blocks, in dB, with block-centre positions. */
+function blockLevels(energy: Float64Array, interval: number): { centres: number[]; levels: number[] } {
+  const centres: number[] = [];
+  const levels: number[] = [];
+  for (let start = 0; start + interval <= energy.length; start += interval) {
+    let sum = 0;
+    for (let i = start; i < start + interval; i++) sum += energy[i];
+    centres.push(start + (interval - 1) / 2);
+    levels.push(toDb(sum / interval));
+  }
+  return { centres, levels };
+}
+
+function toDb(energy: number): number {
+  return 10 * Math.log10(Math.max(energy, 1e-300));
+}
+
+function argMax(values: number[]): number {
+  let best = 0;
+  for (let i = 1; i < values.length; i++) if (values[i] > values[best]) best = i;
+  return best;
+}
+
+function meanEnergy(energy: Float64Array, from: number, to: number): number {
+  let sum = 0;
+  for (let i = from; i < to; i++) sum += energy[i];
+  return to > from ? sum / (to - from) : 0;
+}
+
+/** Least-squares line through blocks `from`..`to` inclusive; null if fewer than 2 or not decaying. */
+function fitBlocks(centres: number[], levels: number[], from: number, to: number): Line | null {
+  if (to - from < 1) return null;
+  let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (let i = from; i <= to; i++) {
+    n++;
+    sx += centres[i];
+    sy += levels[i];
+    sxx += centres[i] * centres[i];
+    sxy += centres[i] * levels[i];
+  }
+  const denom = n * sxx - sx * sx;
+  if (Math.abs(denom) < 1e-12) return null;
+  const slope = (n * sxy - sx * sy) / denom;
+  if (!(slope < 0)) return null;
+  return { slope, intercept: (sy - slope * sx) / n };
+}
+
+interface NoiseFloorSearch {
+  /** Mean noise energy per sample; 0 when the decay never reaches a floor. */
+  noiseEnergy: number;
+  /** True when a stationary floor was found. */
+  found: boolean;
+  /** Integration stops at this sample. */
+  truncation: number;
+  /** Energy of the decay beyond `truncation`, extrapolated from the late-decay fit. */
+  compensation: number;
+}
+
+/**
+ * Find where a decay meets the stationary noise floor, after Lundeby et al.
+ * (1995), "Uncertainties of measurements in room acoustics", Acustica 81:
+ * average the squared response in intervals, estimate the noise from the tail,
+ * fit the late decay just above it, take the crossing point, and iterate with
+ * the noise re-estimated from past the crossing point. The decay energy beyond
+ * the crossing point is extrapolated from the late-decay fit (tail compensation).
+ *
+ * A floor is accepted only if the noise region is stationary; an IR that is
+ * still decaying at its end (noise-free or cut short) has no floor, and is
+ * integrated to its end with the remaining tail extrapolated the same way.
+ *
+ * Returns null when no decay can be fitted at all.
+ */
+function searchNoiseFloor(energy: Float64Array, sampleRateHz: number): NoiseFloorSearch | null {
+  const length = energy.length;
+  const minNoiseStart = Math.floor(length * (1 - LUNDEBY_MIN_NOISE_FRACTION));
+  let interval = Math.max(1, Math.round((LUNDEBY_INITIAL_INTERVAL_MS / 1000) * sampleRateHz));
+  if (length < 4 * interval) interval = Math.max(1, Math.floor(length / 4));
+  if (length < 4) return null;
+
+  let noiseStart = minNoiseStart;
+  let noise = meanEnergy(energy, noiseStart, length);
+  let { centres, levels } = blockLevels(energy, interval);
+  const startBlock = argMax(levels);
+
+  // First estimate: the decay from its maximum down to 10 dB above the tail level
+  const firstBelow = (from: number, db: number): number => {
+    for (let i = from; i < levels.length; i++) if (levels[i] < db) return i;
+    return levels.length;
+  };
+  let line = fitBlocks(centres, levels, startBlock, firstBelow(startBlock, toDb(noise) + 10) - 1);
+  if (line === null) return null;
+  let crossing = (toDb(noise) - line.intercept) / line.slope;
+
+  for (let iteration = 0; iteration < LUNDEBY_MAX_ITERATIONS; iteration++) {
+    const samplesPer10Db = 10 / -line.slope;
+    interval = Math.max(1, Math.min(Math.floor(length / 10), Math.round(samplesPer10Db / LUNDEBY_INTERVALS_PER_10_DB)));
+    ({ centres, levels } = blockLevels(energy, interval));
+
+    noiseStart = Math.max(
+      0,
+      Math.min(minNoiseStart, Math.round(crossing + (LUNDEBY_NOISE_MARGIN_DB / 10) * samplesPer10Db))
+    );
+    noise = meanEnergy(energy, noiseStart, length);
+    const noiseDb = toDb(noise);
+
+    const peak = argMax(levels);
+    const upper = noiseDb + LUNDEBY_FIT_FLOOR_MARGIN_DB + LUNDEBY_FIT_SPAN_DB;
+    let from = peak;
+    while (from < levels.length && levels[from] > upper) from++;
+    const to = firstBelow(from, noiseDb + LUNDEBY_FIT_FLOOR_MARGIN_DB) - 1;
+    const next = fitBlocks(centres, levels, Math.min(from, to - 1), to);
+    if (next === null) break;
+    const nextCrossing = (noiseDb - next.intercept) / next.slope;
+    const converged = Math.abs(nextCrossing - crossing) < interval;
+    line = next;
+    crossing = nextCrossing;
+    if (converged) break;
+  }
+
+  const fit = line;
+  // Energy of the fitted exponential decay from `sample` onwards: a geometric series
+  const perSampleRatio = Math.pow(10, fit.slope / 10);
+  const tailSum = (sample: number): number =>
+    Math.pow(10, (fit.intercept + fit.slope * sample) / 10) / (1 - perSampleRatio);
+
+  // Stationarity: a still-decaying tail falls between the halves of the noise region as the fit predicts
+  const half = Math.floor((length - noiseStart) / 2);
+  const predictedFallDb = -fit.slope * half;
+  const actualFallDb = half > 0
+    ? toDb(meanEnergy(energy, noiseStart, noiseStart + half)) - toDb(meanEnergy(energy, noiseStart + half, length))
+    : 0;
+  const stillDecaying = predictedFallDb >= 3 && actualFallDb > predictedFallDb / 2;
+
+  if (stillDecaying || !(crossing > 0)) {
+    return { noiseEnergy: 0, found: false, truncation: length, compensation: tailSum(length) };
+  }
+  const truncation = Math.min(length, Math.max(1, Math.round(crossing)));
+  return { noiseEnergy: noise, found: true, truncation, compensation: tailSum(truncation) };
+}
+
+/**
+ * Build the decay curve of an impulse response from its peak: the Schroeder
+ * backward integral of the squared response, truncated where the decay meets
+ * the noise floor, with the mean noise energy subtracted before integration
+ * and the extrapolated decay beyond the truncation point added back.
+ */
+export function analyzeDecayCurve(ir: ImpulseResponseData): DecayCurve {
+  const { samples, sample_rate_hz, peak_index } = ir;
+  const empty: DecayCurve = {
+    schroeder: { time_ms: [], energy_db: [], sample_rate_hz },
+    usable_decay_db: 0,
+    noise_floor: { status: 'not_measurable', reason: 'Impulse response has no samples after its peak' }
+  };
+  if (!samples || samples.length === 0 || sample_rate_hz <= 0) return empty;
+
+  const start = Math.max(0, Math.min(peak_index, samples.length - 1));
+  const energy = new Float64Array(samples.length - start);
+  for (let i = 0; i < energy.length; i++) energy[i] = samples[start + i] * samples[start + i];
+  let peakEnergy = 0;
+  for (const e of energy) if (e > peakEnergy) peakEnergy = e;
+  if (peakEnergy <= 0) {
+    return { ...empty, noise_floor: { status: 'not_measurable', reason: 'Impulse response is silent' } };
+  }
+
+  const search = searchNoiseFloor(energy, sample_rate_hz);
+  const truncation = search?.truncation ?? energy.length;
+  const noiseEnergy = search?.noiseEnergy ?? 0;
+  const compensation = search?.compensation ?? 0;
+
+  // Backward integration, kept non-increasing so noise subtraction cannot make it rise
+  const edc = new Float64Array(truncation + 1);
+  edc[truncation] = compensation;
+  let acc = compensation;
+  for (let i = truncation - 1; i >= 0; i--) {
+    acc += energy[i] - noiseEnergy;
+    edc[i] = Math.max(acc, edc[i + 1]);
+  }
+  const total = edc[0];
+  const time_ms: number[] = new Array(truncation + 1);
+  const energy_db: number[] = new Array(truncation + 1);
+  for (let i = 0; i <= truncation; i++) {
+    time_ms[i] = (i / sample_rate_hz) * 1000;
+    energy_db[i] = total > 0 ? 10 * Math.log10(Math.max(edc[i] / total, 1e-30)) : -300;
+  }
+
+  const noise_floor: NoiseFloorEstimate = search === null
+    ? { status: 'not_measurable', reason: 'No decay could be fitted, so no noise floor could be located' }
+    : search.found
+      ? {
+          status: 'measured',
+          level_db: toDb(search.noiseEnergy / peakEnergy),
+          truncation_time_ms: (search.truncation / sample_rate_hz) * 1000
+        }
+      : {
+          status: 'not_measurable',
+          reason: 'The decay is still falling at the end of the impulse response, so it reaches no noise floor ' +
+            '(the IR is noise-free or was cut short); it is integrated to its end'
+        };
+
   return {
-    time_ms: etc.time_ms,
-    energy_db: etc.energy_db,
-    sample_rate_hz: ir.sample_rate_hz
+    schroeder: { time_ms, energy_db, sample_rate_hz },
+    usable_decay_db: Math.max(0, -energy_db[truncation]),
+    noise_floor
   };
 }
 
+/**
+ * Build Schroeder Curve (per REW docs)
+ *
+ * "a plot of the energy (squared values) of the impulse response
+ * that is backwards integrated", here integrated only down to the noise floor
+ * (see {@link analyzeDecayCurve}), so the curve never includes the noise tail.
+ */
+export function buildSchroederCurve(ir: ImpulseResponseData): SchroederCurve {
+  return analyzeDecayCurve(ir).schroeder;
+}
 /**
  * Find time at specific dB level on decay curve using linear interpolation
  */
@@ -325,9 +623,9 @@ export function calculateTopt(schroeder: SchroederCurve): number | null {
   // Calculate dB level at intersection point using T30 line
   const intersectionDb = Math.min(0, t30Line.slope * intersectionTime + t30Line.intercept);
 
-  // Use the intersection as start point and -35 dB as end point (staying >= 5 dB above noise floor)
-  const noiseFloor = estimateNoiseFloor(schroeder);
-  const endDb = Math.max(-35, noiseFloor + 5);
+  // Use the intersection as start point and -35 dB as end point. The curve is
+  // truncated at the noise floor, so -35 dB lies above it whenever the T30 line exists.
+  const endDb = -35;
 
   if (intersectionDb - endDb < 5) {
     return calculateT30(schroeder);
@@ -349,51 +647,37 @@ export function calculateTopt(schroeder: SchroederCurve): number | null {
 }
 
 /**
- * Estimate noise floor from end of decay curve
- */
-export function estimateNoiseFloor(schroeder: SchroederCurve): number {
-  const { energy_db } = schroeder;
-  
-  // Use last 10% of samples to estimate noise floor
-  const tailStart = Math.floor(energy_db.length * 0.9);
-  const tailSamples = energy_db.slice(tailStart);
-  
-  if (tailSamples.length === 0) return -60;
-  
-  return tailSamples.reduce((a, b) => a + b, 0) / tailSamples.length;
-}
-
-/**
- * Calculate full RT60 result with all methods
+ * Calculate full RT60 result with all methods. Each metric is reported only
+ * when the decay above the noise floor covers its evaluation range
+ * ({@link DECAY_RANGE_REQUIRED_DB}); confidence follows the usable range.
  */
 export function calculateRT60Full(
   ir: ImpulseResponseData,
   frequencyHz: number = 0
 ): RT60Result {
-  const schroeder = buildSchroederCurve(ir);
-  
-  const t20 = calculateT20(schroeder);
-  const t30 = calculateT30(schroeder);
-  const topt = calculateTopt(schroeder);
-  const edt = calculateEDT(schroeder);
-  const noiseFloor = estimateNoiseFloor(schroeder);
-  
-  // Determine confidence based on available measurements
-  let confidence: ConfidenceLevel = 'high';
-  if (t30 === null && t20 === null) {
-    confidence = 'low';
-  } else if (t30 === null || noiseFloor > -35) {
-    confidence = 'medium';
-  }
-  
+  const curve = analyzeDecayCurve(ir);
+  const metrics = gatedMetrics(curve);
+
   return {
     frequency_hz: frequencyHz,
-    t20_seconds: t20,
-    t30_seconds: t30,
-    topt_seconds: topt,
-    edt_seconds: edt,
-    confidence,
-    noise_floor_db: noiseFloor
+    t20_seconds: metrics.t20,
+    t30_seconds: metrics.t30,
+    topt_seconds: metrics.topt,
+    edt_seconds: metrics.edt,
+    confidence: decayConfidence(curve.usable_decay_db),
+    usable_decay_db: curve.usable_decay_db,
+    noise_floor: curve.noise_floor
+  };
+}
+
+/** The ISO 3382 metrics a decay curve supports, each null without enough usable decay. */
+function gatedMetrics(curve: DecayCurve): Record<DecayMetric, number | null> {
+  const { schroeder, usable_decay_db: range } = curve;
+  return {
+    t30: range >= DECAY_RANGE_REQUIRED_DB.t30 ? calculateT30(schroeder) : null,
+    t20: range >= DECAY_RANGE_REQUIRED_DB.t20 ? calculateT20(schroeder) : null,
+    edt: range >= DECAY_RANGE_REQUIRED_DB.edt ? calculateEDT(schroeder) : null,
+    topt: range >= DECAY_RANGE_REQUIRED_DB.t20 ? calculateTopt(schroeder) : null
   };
 }
 
@@ -522,16 +806,32 @@ function applyBandpassFilter(
   return output;
 }
 
-/** Which ISO 3382 metric a band's decay time was taken from. */
-export type DecayMethod = 't30' | 't20' | 'edt' | 'topt';
+/** The ISO 3382 decay metrics. */
+export type DecayMetric = 't30' | 't20' | 'edt' | 'topt';
+
+/**
+ * Which metric a band's decay time was taken from: T30 with at least 35 dB of
+ * usable decay, else T20 with at least 25 dB. EDT and Topt are not used as a
+ * band's decay time.
+ */
+export type DecayMethod = 't30' | 't20';
 
 /**
  * A band's decay time, or the reason it could not be measured. There is no
- * default: an IR that is silent, a frequency outside the analysable range, or a
- * fit outside 0.01–10 s is reported as not measurable.
+ * default: an IR that is silent, a frequency outside the analysable range, a
+ * band with too little decay above its noise floor, or a fit outside 0.01–10 s
+ * is reported as not measurable.
  */
 export type DecayEstimate =
-  | { status: 'measured'; t60_seconds: number; method: DecayMethod }
+  | {
+      status: 'measured';
+      t60_seconds: number;
+      method: DecayMethod;
+      /** Decay range above the band's noise floor, dB. */
+      usable_decay_db: number;
+      /** From the usable decay range ({@link decayConfidence}). */
+      confidence: ConfidenceLevel;
+    }
   | NotMeasurable;
 
 /** Lowest band centre frequency decay analysis accepts, Hz. */
@@ -541,16 +841,17 @@ const DECAY_MAX_NYQUIST_FRACTION = 0.9;
 /** Plausible decay times, seconds (exclusive). */
 const PLAUSIBLE_DECAY_S: readonly [number, number] = [0.01, 10];
 
-interface BandDecay {
-  t20: number | null;
-  t30: number | null;
-  topt: number | null;
-  edt: number | null;
+interface BandDecay extends Record<DecayMetric, number | null> {
+  /** Null when the band could not be analysed at all. */
+  usable_decay_db: number | null;
   best: DecayEstimate;
 }
 
 function notMeasurable(reason: string): BandDecay {
-  return { t20: null, t30: null, topt: null, edt: null, best: { status: 'not_measurable', reason } };
+  return {
+    t20: null, t30: null, topt: null, edt: null, usable_decay_db: null,
+    best: { status: 'not_measurable', reason }
+  };
 }
 
 /**
@@ -606,42 +907,56 @@ function analyzeBandDecay(
     }
   }
 
-  const filteredIR: ImpulseResponseData = {
+  const curve = analyzeDecayCurve({
     samples: filteredSamples,
     sample_rate_hz,
     peak_index: filteredPeakIndex,
     start_time_s: 0,
     duration_s: filteredSamples.length / sample_rate_hz
-  };
-
-  const schroeder = buildSchroederCurve(filteredIR);
-  const raw: Record<DecayMethod, number | null> = {
-    t30: calculateT30(schroeder),
-    t20: calculateT20(schroeder),
-    edt: calculateEDT(schroeder),
-    topt: calculateTopt(schroeder)
-  };
+  });
+  const usable = curve.usable_decay_db;
+  const raw = gatedMetrics(curve);
   const plausible = (v: number | null): number | null =>
     v !== null && isFinite(v) && v > PLAUSIBLE_DECAY_S[0] && v < PLAUSIBLE_DECAY_S[1] ? v : null;
+  const metrics = {
+    t30: plausible(raw.t30),
+    t20: plausible(raw.t20),
+    edt: plausible(raw.edt),
+    topt: plausible(raw.topt),
+    usable_decay_db: usable
+  };
 
-  const t30 = plausible(raw.t30);
-  const t20 = plausible(raw.t20);
-  const topt = plausible(raw.topt);
-  const edt = plausible(raw.edt);
-  const metrics = { t20, t30, topt, edt };
+  if (usable < DECAY_RANGE_REQUIRED_DB.t20) {
+    return {
+      ...metrics,
+      best: {
+        status: 'not_measurable',
+        reason: `Only ${usable.toFixed(1)} dB of decay above the noise floor at ${freqLabel}; ` +
+          `T20 needs ${DECAY_RANGE_REQUIRED_DB.t20} dB and T30 ${DECAY_RANGE_REQUIRED_DB.t30} dB`
+      }
+    };
+  }
 
-  // Preference order: T30, T20, EDT, Topt
-  const order: DecayMethod[] = ['t30', 't20', 'edt', 'topt'];
+  const order: DecayMethod[] = ['t30', 't20'];
   const method = order.find(m => metrics[m] !== null);
   if (method !== undefined) {
-    return { ...metrics, best: { status: 'measured', t60_seconds: metrics[method]!, method } };
+    return {
+      ...metrics,
+      best: {
+        status: 'measured',
+        t60_seconds: metrics[method]!,
+        method,
+        usable_decay_db: usable,
+        confidence: decayConfidence(usable)
+      }
+    };
   }
 
   const implausible = order.map(m => raw[m]).find((v): v is number => v !== null && isFinite(v) && v > 0);
   const reason = implausible !== undefined
     ? `Decay fit at ${freqLabel} gave an implausible ${implausible.toFixed(3)} s ` +
       `(outside ${PLAUSIBLE_DECAY_S[0]}–${PLAUSIBLE_DECAY_S[1]} s); there is no room decay to measure in this band`
-    : `Decay at ${freqLabel} does not fall the 10 dB needed for a fit`;
+    : `Decay at ${freqLabel} does not fall the ${DECAY_RANGE_REQUIRED_DB.t20} dB needed for a T20 fit`;
   return { ...metrics, best: { status: 'not_measurable', reason } };
 }
 
@@ -650,10 +965,12 @@ function analyzeBandDecay(
  *
  * Per ISO 3382-1 and REW methodology:
  * 1. Apply bandpass filter centered at the target frequency
- * 2. Build Schroeder curve from filtered impulse response
- * 3. Take T30 (falling back to T20/EDT/Topt) from the filtered decay
+ * 2. Build the Schroeder curve from the filtered impulse response, truncated
+ *    at the band's noise floor ({@link analyzeDecayCurve})
+ * 3. Take T30 (with >= 35 dB of usable decay), else T20 (>= 25 dB)
  *
- * Returns 'not_measurable' with a reason when no plausible decay can be fitted.
+ * Returns 'not_measurable' with a reason when the band has too little decay
+ * above its noise floor or no plausible decay can be fitted.
  *
  * @param ir - Impulse response data
  * @param frequency_hz - Center frequency for analysis
@@ -704,6 +1021,8 @@ export function calculateRT60Bands(
       t30_seconds: decay.t30,
       topt_seconds: decay.topt,
       edt_seconds: decay.edt,
+      usable_decay_db: decay.usable_decay_db,
+      confidence: decay.best.status === 'measured' ? decay.best.confidence : 'uncertain',
       assessment: measured !== null ? assessRT60Quality(measured, target) : 'not_measurable',
       target_seconds: target,
       deviation_seconds: measured !== null ? measured - target : null,

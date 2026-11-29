@@ -59,6 +59,45 @@ Analyzes waterfall/spectrogram data to identify frequencies with problematic dec
           "frequency_resolution_ppo": { "type": "number" }
         }
       },
+      "noise_floor": {
+        "description": "Broadband noise floor measured at the end of the impulse response, or why none was found",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": { "const": "measured" },
+              "level_db": { "type": "number", "description": "Noise RMS relative to the IR peak, dB" },
+              "truncation_time_ms": { "type": "number", "description": "Where the broadband decay meets the noise floor, ms after the peak" }
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": { "const": "not_measurable" },
+              "reason": { "type": "string" }
+            }
+          }
+        ]
+      },
+      "peak_correlation": {
+        "description": "Whether long decays were checked against frequency-response peaks (modal ringing)",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": { "const": "assessed" },
+              "peaks_considered": { "type": "integer" }
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": { "const": "cannot_assess" },
+              "reason": { "type": "string" }
+            }
+          }
+        ]
+      },
       "problematic_frequencies": {
         "type": "array",
         "items": {
@@ -66,17 +105,20 @@ Analyzes waterfall/spectrogram data to identify frequencies with problematic dec
           "properties": {
             "frequency_hz": { "type": "number" },
             "t60_seconds": { "type": "number" },
-            "t30_seconds": { "type": "number" },
+            "method": { "type": "string", "enum": ["t30", "t20"], "description": "Metric the decay time came from" },
+            "usable_decay_db": { "type": "number", "description": "Decay range above the band's noise floor, dB" },
+            "confidence": { "type": "string", "enum": ["high", "medium", "low"], "description": "From usable_decay_db" },
             "severity": { "type": "string", "enum": ["significant", "moderate", "minor"] },
             "threshold_seconds": { "type": "number" },
             "excess_seconds": { "type": "number" },
             "decay_character": { "type": "string", "enum": ["modal_ringing", "severe_resonance", "extended_decay", "normal_decay"] },
             "correlated_peak": {
               "type": "object",
+              "description": "Largest frequency-response peak inside the analysed octave band; absent when there is none or no frequency response",
               "properties": {
-                "found": { "type": "boolean" },
-                "peak_deviation_db": { "type": "number" },
-                "correlation_confidence": { "type": "string", "enum": ["high", "medium", "low"] }
+                "frequency_hz": { "type": "number" },
+                "deviation_db": { "type": "number" },
+                "correlation_confidence": { "type": "string", "enum": ["high", "medium"] }
               }
             },
             "likely_cause": { "type": "string" },
@@ -104,7 +146,10 @@ Analyzes waterfall/spectrogram data to identify frequencies with problematic dec
           "properties": {
             "frequency_hz": { "type": "number" },
             "t60_seconds": { "type": "number" },
-            "assessment": { "type": "string" }
+            "assessment": { "type": "string" },
+            "method": { "type": "string", "enum": ["t30", "t20"] },
+            "usable_decay_db": { "type": "number" },
+            "confidence": { "type": "string", "enum": ["high", "medium", "low"] }
           }
         }
       },
@@ -152,7 +197,7 @@ Analyzes waterfall/spectrogram data to identify frequencies with problematic dec
             "action": { "type": "string" },
             "type": { "type": "string" },
             "expected_improvement": { "type": "string" },
-            "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+            "confidence": { "type": "string", "enum": ["high", "medium", "low"], "description": "The target frequency's decay confidence" },
             "note": { "type": "string" }
           }
         }
@@ -173,6 +218,51 @@ Analyzes waterfall/spectrogram data to identify frequencies with problematic dec
 }
 ```
 
+## Noise Floor and Usable Decay
+
+Each frequency is analysed in a one-octave band (zero-phase Butterworth)
+centred on it. The band's Schroeder decay curve is integrated only over the
+part of the response above its noise floor:
+
+1. The noise floor and the point where the decay meets it are found with
+   Lundeby's iterative method (Lundeby et al., 1995): the squared response is
+   averaged in intervals, the noise is estimated from the tail past the
+   crossing point (at least the last 10 % of the IR), and the late decay just
+   above the noise is fitted.
+2. The mean noise energy is subtracted, integration stops at the crossing
+   point, and the decay beyond it is extrapolated from the late-decay fit
+   (tail compensation).
+3. A floor is accepted only if the tail is stationary. An IR that is still
+   decaying at its end (noise-free or cut short) is integrated to its end, and
+   `noise_floor` says no floor was found.
+
+`usable_decay_db` is the decay range the curve holds above the noise floor.
+The band's decay time is T30 when it is at least 35 dB, otherwise T20 when it
+is at least 25 dB; below 25 dB the frequency is not measurable. Confidence
+follows the same range: `high` from 45 dB (ISO 3382-1's 10 dB margin below
+T30's -35 dB limit), `medium` from 35 dB, `low` from 25 dB.
+`analysis_confidence` is the lowest of the measurement's data-quality
+confidence and every measured frequency's confidence.
+
+`noise_floor` reports the broadband floor of the whole IR (noise RMS re IR
+peak). It is the measured floor, not the Schroeder curve's tail.
+
+**Accuracy.** On synthetic diffuse decays, octave bands from 250 Hz up read
+within 5 % on average, and one IR within 5 % at 1 kHz and above. Low bands are
+limited by the band's bandwidth × T60 (ISO 3382-2 Annex A): at 31.5 Hz a 0.3 s
+room has B·T ≈ 7, so a single IR scatters by roughly ±35 % and the band
+filter's ringing adds a +5–15 % bias; the mean over several IRs is within
+20 % at 31.5 Hz and 15 % at 63 Hz.
+
+## Modal Ringing
+
+`decay_character` is `modal_ringing` only when the measurement also carries a
+frequency response (for example a measurement fetched from the REW API with
+both) and the shared peak detection finds a peak inside the analysed octave
+band, at a frequency below 200 Hz with T60 above 0.5 s. The peak is reported as
+`correlated_peak`. Without a frequency response, `peak_correlation` is
+`cannot_assess` with the reason and modal ringing is never reported.
+
 ## Not Measurable
 
 A frequency where no decay time can be computed is listed in
@@ -182,8 +272,10 @@ substituted. This happens when:
 
 - the frequency is below 20 Hz or above 90% of Nyquist;
 - the impulse response is silent (every sample zero, or nothing in the band);
+- the band has less than 25 dB of decay above its noise floor (the reason
+  gives the usable range);
 - no decay fit falls between 0.01 s and 10 s (for example an anechoic impulse
-  with no room decay, or a band that does not fall the 10 dB needed for a fit).
+  with no room decay).
 
 When no analysed frequency is measurable, `overall_assessment.quality` is
 `not_measurable` and `average_bass_t60_seconds` is `null`.
@@ -227,7 +319,7 @@ When no analysed frequency is measurable, `overall_assessment.quality` is
 {
   "measurement_id": "meas_L_pre_glm",
   "analysis_type": "decay_analysis",
-  "analysis_confidence": "high",
+  "analysis_confidence": "low",
   "frequency_range_analyzed_hz": [20, 500],
   
   "decay_data": {
@@ -236,19 +328,24 @@ When no analysed frequency is measurable, `overall_assessment.quality` is
     "time_range_ms": 500,
     "frequency_resolution_ppo": 48
   },
+
+  "noise_floor": { "status": "measured", "level_db": -72.4, "truncation_time_ms": 512.0 },
+  "peak_correlation": { "status": "assessed", "peaks_considered": 6 },
   
   "problematic_frequencies": [
     {
       "frequency_hz": 63,
       "t60_seconds": 0.72,
-      "t30_seconds": 0.35,
+      "method": "t30",
+      "usable_decay_db": 47.3,
+      "confidence": "high",
       "severity": "significant",
       "threshold_seconds": 0.4,
       "excess_seconds": 0.32,
       "decay_character": "modal_ringing",
       "correlated_peak": {
-        "found": true,
-        "peak_deviation_db": 7.8,
+        "frequency_hz": 64.2,
+        "deviation_db": 7.8,
         "correlation_confidence": "high"
       },
       "likely_cause": "Strong room mode with insufficient damping",
@@ -265,14 +362,17 @@ When no analysed frequency is measurable, `overall_assessment.quality` is
     {
       "frequency_hz": 125,
       "t60_seconds": 0.52,
-      "t30_seconds": 0.25,
+      "method": "t20",
+      "usable_decay_db": 31.0,
+      "confidence": "low",
       "severity": "moderate",
       "threshold_seconds": 0.4,
       "excess_seconds": 0.12,
       "decay_character": "modal_ringing",
       "correlated_peak": {
-        "found": true,
-        "peak_deviation_db": 4.2
+        "frequency_hz": 118.0,
+        "deviation_db": 4.2,
+        "correlation_confidence": "medium"
       }
     }
   ],
@@ -342,7 +442,7 @@ When no analysed frequency is measurable, `overall_assessment.quality` is
       "action": "Additional corner treatment",
       "type": "treatment",
       "expected_improvement": "Moderate decay reduction",
-      "confidence": "medium"
+      "confidence": "low"
     }
   ],
   
@@ -357,6 +457,10 @@ When no analysed frequency is measurable, `overall_assessment.quality` is
 ## Analysis Algorithms
 
 ### T60 Estimation from Waterfall
+
+> Not implemented: the tool measures decay from the impulse response as described
+> in [Noise Floor and Usable Decay](#noise-floor-and-usable-decay). The sketch below
+> is kept for a future waterfall source.
 
 ```python
 def estimate_t60_at_frequency(waterfall: WaterfallData, 

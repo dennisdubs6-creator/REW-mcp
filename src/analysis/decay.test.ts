@@ -11,7 +11,7 @@ import {
   calculateT30,
   calculateTopt,
   calculateRT60Full,
-  estimateNoiseFloor,
+  analyzeDecayCurve,
   getTargetRT60,
   assessRT60Quality,
   calculateRT60Bands
@@ -184,7 +184,8 @@ describe('Decay Analysis', () => {
       const result = calculateRT60Full(ir, 100);
       
       expect(result.frequency_hz).toBe(100);
-      expect(result.noise_floor_db).toBeDefined();
+      expect(result.noise_floor).toBeDefined();
+      expect(result.usable_decay_db).toBeGreaterThan(0);
       expect(['high', 'medium', 'low']).toContain(result.confidence);
     });
 
@@ -203,14 +204,18 @@ describe('Decay Analysis', () => {
     });
   });
 
-  describe('estimateNoiseFloor', () => {
-    it('should estimate noise floor from curve tail', () => {
+  describe('analyzeDecayCurve', () => {
+    it('ends the curve at the usable decay above the noise floor', () => {
+      // createTestIR adds uniform noise of RMS ~-71 dB re the unit peak
       const ir = createTestIR(0.3);
-      const schroeder = buildSchroederCurve(ir);
-      const noiseFloor = estimateNoiseFloor(schroeder);
-      
-      // Noise floor should be negative (in dB)
-      expect(noiseFloor).toBeLessThan(0);
+      const curve = analyzeDecayCurve(ir);
+
+      expect(curve.noise_floor.status).toBe('measured');
+      if (curve.noise_floor.status === 'measured') {
+        expect(curve.noise_floor.level_db).toBeGreaterThan(-74);
+        expect(curve.noise_floor.level_db).toBeLessThan(-68);
+      }
+      expect(curve.schroeder.energy_db[curve.schroeder.energy_db.length - 1]).toBeCloseTo(-curve.usable_decay_db, 6);
     });
   });
 
