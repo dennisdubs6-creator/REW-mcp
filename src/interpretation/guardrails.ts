@@ -56,10 +56,11 @@ export interface AdviceEvidence {
   roomDimensionsGiven?: boolean;
   /**
    * Whether speaker and listener positions graded the causes: `used`,
-   * `not_given`, or `not_used` (given, but not for the measured speaker; the
-   * tool reports why in `gaps`). Leave undefined for tools that take none.
+   * `not_given`, `not_used` (given, but not for the measured speaker) or
+   * `combined` (given, but the measurement is Combined); the tool reports why
+   * in `gaps`. Leave undefined for tools that take none.
    */
-  roomPositions?: 'used' | 'not_given' | 'not_used';
+  roomPositions?: RoomPositionsEvidence;
   /** Candidate-cause assessments of the reported peaks and nulls. */
   causes?: Array<CauseAssessment | undefined>;
   /** The reported peaks and nulls (for undetermined Q). */
@@ -69,6 +70,9 @@ export interface AdviceEvidence {
   /** Gaps the tool found in its own results (not measured, not measurable, fallbacks). */
   gaps?: ConfidenceLimitation[];
 }
+
+/** How speaker and listener positions entered a call (see `AdviceEvidence.roomPositions`). */
+export type RoomPositionsEvidence = 'used' | 'not_given' | 'not_used' | 'combined';
 
 /** A limitation (shorthand for tools building `gaps`). */
 export function limitation(code: LimitationCode, detail: string): ConfidenceLimitation {
@@ -224,11 +228,15 @@ function geometryLimitations(roomPositions: AdviceEvidence['roomPositions']): Co
 function missingPositionEvidence(roomPositions: AdviceEvidence['roomPositions']): string {
   switch (roomPositions) {
     case 'used':
-      return 'the given positions grade only boundary nulls, and predict none at these frequencies';
+      return 'the given positions grade only nulls below the transition frequency, and none of these matched a predicted boundary null';
     case 'not_used':
       return 'no position was given for the measured speaker';
-    default:
+    case 'combined':
+      return 'a Combined measurement has no single speaker position';
+    case 'not_given':
       return 'speaker and listener positions were not given';
+    default:
+      return 'this tool does not take speaker and listener positions';
   }
 }
 

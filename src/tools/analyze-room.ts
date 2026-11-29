@@ -39,7 +39,7 @@ import { worstSeverity } from '../analysis/rules.js';
 import { analyzeSubIntegration } from '../analysis/sub-integration.js';
 import type { Severity, StoredMeasurement } from '../types/index.js';
 import type { IssueList } from '../types/issues.js';
-import { RoomDimensionsInputSchema, resolvePlacement, roomDimensionsInMetres } from './room-dimensions.js';
+import { RoomDimensionsInputSchema, positionsEvidence, resolvePlacement, roomDimensionsInMetres } from './room-dimensions.js';
 import type { RoomPositionsUsed } from './room-dimensions.js';
 import { sbirSummary } from '../analysis/causes.js';
 import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
@@ -154,6 +154,8 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     const dimensionsM = roomDimensionsInMetres(validated.room_dimensions);
     const placement = resolvePlacement(validated.room_dimensions, primaryMeasurement.metadata.speaker_id);
     if (placement.status === 'not_used') gaps.push(placement.limitation);
+    // The GLM section grades remaining deep nulls with the same room evidence
+    const glmRoom = { dimensionsM, placement: placement.status === 'used' ? placement.placement : undefined };
     const peaksNullsInterpretation = interpretPeaksNulls(peaks, nulls, {
       dimensionsM,
       placement: placement.status === 'used' ? placement.placement : undefined,
@@ -273,7 +275,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       }
 
       analysedMeasurements.push(preMeasurement);
-      const glmComparison = compareGLMCalibration(preMeasurement, primaryMeasurement);
+      const glmComparison = compareGLMCalibration(preMeasurement, primaryMeasurement, glmRoom);
       gaps.push(...glmEffectivenessLimitations(glmComparison.effectiveness));
 
       analysisSections.glm_comparison = {
@@ -294,7 +296,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
 
     } else if (validated.glm_in_use === true) {
       // Post-only heuristic mode
-      const glmHeuristic = analyzePostOnly(primaryMeasurement);
+      const glmHeuristic = analyzePostOnly(primaryMeasurement, glmRoom);
       gaps.push(glmPostOnlyLimitation());
 
       analysisSections.glm_comparison = {
@@ -348,7 +350,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
         frequencyResponses: analysedMeasurements,
         listeningPosition: primaryMeasurement,
         roomDimensionsGiven: dimensionsM !== undefined,
-        roomPositions: placement.status,
+        roomPositions: positionsEvidence(placement),
         causes: [...peaksNullsInterpretation.data.peaks, ...peaksNullsInterpretation.data.nulls].map(f => f.causes),
         features: detected.list.issues,
         subIntegration: subAnalysisForLimits,

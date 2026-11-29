@@ -29,7 +29,9 @@ import type {
   GLMCorrection,
   GLMBeyondScope,
   GLMEffectiveness,
-  DetectedNull
+  DetectedNull,
+  RoomDimensions,
+  SpeakerPlacement
 } from '../types/index.js';
 import type { NotMeasurable } from '../types/availability.js';
 import type { FeatureChange, FeatureComparison, FeatureNotCompared } from '../types/feature-matching.js';
@@ -37,6 +39,15 @@ import type { FeatureChange, FeatureComparison, FeatureNotCompared } from '../ty
 // ============================================================================
 // Types
 // ============================================================================
+
+/**
+ * The room evidence the caller has (metres), so a deep null left after GLM is
+ * graded exactly as the caller's own peaks/nulls section grades it.
+ */
+export interface GLMRoomContext {
+  dimensionsM?: RoomDimensions;
+  placement?: SpeakerPlacement;
+}
 
 export interface GLMObservation {
   observation: string;
@@ -89,7 +100,8 @@ const CORRECTION_MIN_REDUCTION_PERCENT = 50;
  */
 export function compareGLMCalibration(
   preMeasurement: StoredMeasurement,
-  postMeasurement: StoredMeasurement
+  postMeasurement: StoredMeasurement,
+  room: GLMRoomContext = {}
 ): GLMComparisonResult {
   const comparison = compareFeatures(
     preMeasurement.frequency_response,
@@ -132,7 +144,7 @@ export function compareGLMCalibration(
   // Deep nulls remaining in the post-GLM measurement are beyond GLM scope.
   const glm_persistent = postNulls
     .filter(n => n.depth_db >= SEVERITY_BANDS_DB.significant)
-    .map(createGLMBeyondScope);
+    .map(n => createGLMBeyondScope(n, room));
 
   const overcorrection_indicators = {
     bass_flatness: checkBassVariance(postMeasurement),
@@ -331,9 +343,9 @@ function averageReduction(corrections: GLMCorrection[]): number {
 /**
  * Create GLMBeyondScope object from deep null.
  */
-function createGLMBeyondScope(null_: DetectedNull): GLMBeyondScope {
-  // No room dimensions here: causes are graded from the null alone (SBIR at most possible)
-  const causes = assessCauses({ kind: 'null', frequency_hz: null_.frequency_hz });
+function createGLMBeyondScope(null_: DetectedNull, room: GLMRoomContext): GLMBeyondScope {
+  // Graded with the caller's room evidence (none from rew_interpret_with_glm_context)
+  const causes = assessCauses({ kind: 'null', frequency_hz: null_.frequency_hz }, room.dimensionsM, room.placement);
   const advice = adviseOnFeature(nullAsIssue(null_), causes, { glmInUse: true });
 
   const recommended_solutions: GLMBeyondScope['recommended_solutions'] = [{
@@ -383,12 +395,12 @@ function createGLMBeyondScope(null_: DetectedNull): GLMBeyondScope {
  *
  * Lists no corrections and reports effectiveness as not measurable.
  */
-export function analyzePostOnly(postMeasurement: StoredMeasurement): GLMComparisonResult {
+export function analyzePostOnly(postMeasurement: StoredMeasurement, room: GLMRoomContext = {}): GLMComparisonResult {
   const { peaks, nulls } = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm);
 
   const glm_persistent = nulls
     .filter(n => n.depth_db >= SEVERITY_BANDS_DB.significant)
-    .map(createGLMBeyondScope);
+    .map(n => createGLMBeyondScope(n, room));
   const glm_observations: GLMObservation[] = [];
 
   // quick_stats.variance_20_200hz_db holds the 20-200 Hz band range (computed at ingest)

@@ -63,11 +63,16 @@ function shortLabel(candidate: CandidateCause): string {
 
 /**
  * What to change for speaker-boundary interference: the predicted surfaces'
- * distance when the given positions predict the null, else nearby walls.
+ * distance when the given positions predict the null; nearby objects when
+ * positions were used and no wall predicts it; else nearby walls.
  */
 function boundaryToChange(sbir: CandidateCause): string {
-  const predicted = sbir.predicted_boundary_nulls ?? [];
-  if (predicted.length === 0) return "the speaker's distance from nearby walls";
+  const predicted = sbir.predicted_boundary_nulls;
+  if (predicted === undefined) return "the speaker's distance from nearby walls";
+  if (predicted.length === 0) {
+    return "the speaker's distance from nearby objects (desk, stand, console), since the given positions put no wall's " +
+      'first cancellation here';
+  }
   const surfaces = [...new Set(predicted.map(p => surfaceName(p.surface)))];
   return `speaker ${predicted[0].speaker_id}'s distance from the ${surfaces.join(' or the ')} (the given positions predict this null from it)`;
 }
@@ -144,7 +149,7 @@ export function adviseOnFeature(
       element = 'monitors';
     } else if (sbir) {
       action =
-        `Try changing ${boundaryToChange(sbir)}${mode ? ', or moving the listening position,' : ' and the floor,'} ` +
+        `Try changing ${boundaryToChange(sbir)}${mode ? ', or moving the listening position,' : sbir.predicted_boundary_nulls ? ',' : ' and the floor,'} ` +
         `then re-measure to see whether the ${at} null moves or gets shallower; ${possibleCauses(causes.candidates)}.`;
       element = 'monitors';
     } else {

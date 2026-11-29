@@ -22,7 +22,7 @@ import type { ToolResponse, DetectedPeak, DetectedNull, TheoreticalMode } from '
 import type { IssueList } from '../types/issues.js';
 import type { GuardrailFields } from '../types/guardrails.js';
 import { guardrailFields } from '../interpretation/guardrails.js';
-import { RoomDimensionsInputSchema, resolvePlacement, roomDimensionsInMetres } from './room-dimensions.js';
+import { RoomDimensionsInputSchema, positionsEvidence, resolvePlacement, roomDimensionsInMetres } from './room-dimensions.js';
 import type { RoomPositionsUsed } from './room-dimensions.js';
 
 // Input schema
@@ -207,7 +207,7 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
         frequencyResponses: [measurement],
         listeningPosition: measurement,
         roomDimensionsGiven: dimensionsM !== undefined,
-        roomPositions: placement.status,
+        roomPositions: positionsEvidence(placement),
         causes: [...correlatedPeaks, ...nulls].map(f => f.causes),
         features: detected.list.issues,
         gaps: placement.status === 'not_used' ? [placement.limitation] : []

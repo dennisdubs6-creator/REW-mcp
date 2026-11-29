@@ -182,7 +182,9 @@ describe('3d-02: without a placement, the path-length estimate is unchanged', ()
     expect(reflection.surface_candidates).toBeUndefined();
     expect(codes(out)).toContain('reflection_source_unconfirmed');
     expect(limitations.find(l => l.code === 'not_analysed')?.detail).toMatch(reason);
-    expect(limitations.find(l => l.code === 'reflection_source_unconfirmed')?.detail).toMatch(/no position was given for the measured speaker/);
+    expect(limitations.find(l => l.code === 'reflection_source_unconfirmed')?.detail).toMatch(
+      speakerId === 'Combined' ? /a Combined measurement has no single speaker position/ : /no position was given for the measured speaker/
+    );
   });
 
   it('invalid positions are a validation error with their path', async () => {

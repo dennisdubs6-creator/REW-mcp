@@ -62,19 +62,19 @@ function boundaryCauseGrade(): EvidenceGrade {
 }
 
 /**
- * The boundary nulls `placement` predicts at `frequencyHz`: every surface below
- * the transition frequency whose predicted range covers it.
+ * The boundary nulls `placement` predicts at `frequencyHz` (a null already
+ * below the transition frequency): every surface whose predicted first
+ * cancellation's range covers it. Higher-order cancellations, at odd multiples,
+ * are not matched, so as not to widen the chance of a match.
  */
 function matchingBoundaryNulls(
   frequencyHz: number,
   placement: SpeakerPlacement,
-  dimensionsM: RoomDimensions,
-  transitionHz: number
+  dimensionsM: RoomDimensions
 ): PredictedBoundaryNull[] {
   return firstOrderReflections(placement.source, placement.listener, dimensionsM)
     .map(reflection => ({ reflection, predicted: predictedBoundaryNull(reflection) }))
     .filter(({ predicted }) =>
-      predicted.frequency_hz < transitionHz &&
       frequencyHz >= predicted.range_hz.low_hz &&
       (predicted.range_hz.high_hz === null || frequencyHz <= predicted.range_hz.high_hz)
     )
@@ -140,7 +140,6 @@ function roomModeCandidate(frequencyHz: number, dimensionsM?: RoomDimensions): C
  */
 function sbirCandidate(
   frequencyHz: number,
-  transitionHz: number,
   dimensionsM?: RoomDimensions,
   placement?: SpeakerPlacement
 ): CandidateCause | undefined {
@@ -150,7 +149,7 @@ function sbirCandidate(
     `${hz(frequencyHz)} (quarter-wave cancellation)`;
 
   if (placement && dimensionsM) {
-    const matches = matchingBoundaryNulls(frequencyHz, placement, dimensionsM, transitionHz);
+    const matches = matchingBoundaryNulls(frequencyHz, placement, dimensionsM);
     if (matches.length > 0) {
       return {
         cause: 'sbir',
@@ -168,8 +167,9 @@ function sbirCandidate(
       cause: 'sbir',
       grade: boundaryCauseGrade(),
       evidence:
-        `${quarterWave}, but the given positions of speaker ${placement.speaker_id} and the listener predict no room-boundary ` +
-        `null near ${hz(frequencyHz)}, so a nearer surface (desk, stand, console) or another cause is more plausible.`,
+        `${quarterWave}, but the given positions of speaker ${placement.speaker_id} and the listener put no room boundary's ` +
+        `first cancellation near ${hz(frequencyHz)}. A nearer surface (desk, stand, console), a higher-order cancellation ` +
+        'from a wall (odd multiples of its first, which are not checked) or another cause may produce it.',
       quarter_wave_distance: { metres, feet },
       predicted_boundary_nulls: []
     };
@@ -272,7 +272,7 @@ export function assessCauses(
   const listed: Array<CandidateCause | undefined> = below
     ? [
         roomModeCandidate(f, dimensionsM),
-        feature.kind === 'null' ? sbirCandidate(f, transition.hz, dimensionsM, placement) : boundaryGainCandidate()
+        feature.kind === 'null' ? sbirCandidate(f, dimensionsM, placement) : boundaryGainCandidate()
       ]
     : feature.kind === 'null'
       ? [reflectionCandidate(), speakerResponseCandidate(feature.kind, transition.hz)]

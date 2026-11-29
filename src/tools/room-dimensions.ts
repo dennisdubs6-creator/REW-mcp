@@ -32,6 +32,7 @@ import type {
   SpeakerPlacement
 } from '../types/index.js';
 import type { ConfidenceLimitation } from '../types/guardrails.js';
+import type { RoomPositionsEvidence } from '../interpretation/guardrails.js';
 
 export type RoomDimensionUnit = 'm' | 'ft';
 
@@ -250,6 +251,12 @@ export type PlacementResolution =
   | { status: 'used'; placement: SpeakerPlacement; positions_used: RoomPositionsUsed }
   | { status: 'not_given' }
   | { status: 'not_used'; speaker_id: SpeakerId; limitation: ConfidenceLimitation };
+
+/** The placement as guardrail evidence (`AdviceEvidence.roomPositions`). */
+export function positionsEvidence(placement: PlacementResolution): RoomPositionsEvidence {
+  if (placement.status === 'not_used' && placement.speaker_id === 'Combined') return 'combined';
+  return placement.status;
+}
 
 export function resolvePlacement(input: RoomDimensionsInput | undefined, speakerId: SpeakerId): PlacementResolution {
   const positions = input?.positions;

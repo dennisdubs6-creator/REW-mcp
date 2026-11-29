@@ -39,7 +39,7 @@ import type { IssueList } from '../types/issues.js';
 import type { FeatureChange, FeatureNotCompared } from '../types/feature-matching.js';
 import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
 import type { PlacementRecommendation } from '../optimization/types.js';
-import { RoomDimensionsInputSchema, resolvePlacement, roomDimensionsInMetres } from './room-dimensions.js';
+import { RoomDimensionsInputSchema, positionsEvidence, resolvePlacement, roomDimensionsInMetres } from './room-dimensions.js';
 import type { RoomPositionsUsed } from './room-dimensions.js';
 import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
 import {
@@ -311,7 +311,7 @@ async function getRecommendation(
     frequencyResponses: analysedMeasurements,
     listeningPosition: measurement,
     roomDimensionsGiven: dimensionsM !== undefined,
-    roomPositions: placement.status,
+    roomPositions: positionsEvidence(placement),
     causes: featureCauses,
     features: detected.list.issues,
     subIntegration: subAnalysisResult,

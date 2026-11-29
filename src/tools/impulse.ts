@@ -30,6 +30,7 @@ import type {
 import {
   RoomDimensionsInputSchema,
   pointInUnit,
+  positionsEvidence,
   resolvePlacement,
   roomDimensionsInMetres,
   type PlacementResolution,
@@ -112,9 +113,11 @@ function impulseGaps(
   if (bandLimitedNote) gaps.push(limitation('band_limited_reflection_search', bandLimitedNote));
   if (placement.status === 'not_used') gaps.push(placement.limitation);
   if (reflectionCount > 0 && placement.status !== 'used') {
-    const why = placement.status === 'not_used'
-      ? 'no position was given for the measured speaker'
-      : 'speaker and listener positions were not given';
+    const why = placement.status === 'not_given'
+      ? 'speaker and listener positions were not given'
+      : placement.speaker_id === 'Combined'
+        ? 'a Combined measurement has no single speaker position'
+        : 'no position was given for the measured speaker';
     gaps.push(limitation(
       'reflection_source_unconfirmed',
       `Each reflection's likely_source is estimated from its path length alone (${why}), so the surface is a guess to ` +
@@ -388,7 +391,7 @@ export async function executeImpulse(input: ImpulseInput): Promise<ToolResponse<
       // No single-position limitation: reflections belong to the position measured, which is what the advice is about
       ...guardrailFields({
         impulseResponses: [measurement],
-        roomPositions: placement.status,
+        roomPositions: positionsEvidence(placement),
         gaps: impulseGaps(searchNote, enhancedReflections.length, placement)
       })
     };

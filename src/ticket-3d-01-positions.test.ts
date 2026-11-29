@@ -143,7 +143,8 @@ describe('3d-01: a null the positions predict is a likely SBIR cause', () => {
 
     expect(candidate?.grade).toBe('possible');
     expect(candidate?.predicted_boundary_nulls).toEqual([]);
-    expect(candidate?.evidence).toMatch(/predict no room-boundary null near 13\d Hz/);
+    expect(candidate?.evidence).toMatch(/put no room boundary's first cancellation near 13\d Hz/);
+    expect(candidate?.evidence).toMatch(/higher-order cancellation/);
     expect(candidate?.quarter_wave_distance).toBeDefined();
     expect(codes(out)).toContain('geometry_predicted');
   });
@@ -176,6 +177,11 @@ describe('3d-01: positions that do not apply to the measurement', () => {
       l => l.code === 'not_analysed' && /Room positions were given but not used/.test(l.detail)
     );
     expect(notUsed?.detail).toMatch(reason);
+    // causes_not_confirmed gives the same reason
+    const notConfirmed = (out.confidence_limitations as ToolJson[]).find(l => l.code === 'causes_not_confirmed');
+    expect(notConfirmed?.detail).toMatch(
+      speakerId === 'Combined' ? /a Combined measurement has no single speaker position/ : /no position was given for the measured speaker/
+    );
   });
 
   it('without positions the limitation says positions were not given, not that no tool takes them', async () => {
@@ -248,5 +254,44 @@ describe('3d-01: positions are validated', () => {
     const outcome = await rew.call('rew_analyze_room', { measurement_id: id, room_dimensions: dims });
 
     expect(outcome.json.message).toMatch(/speakers\.L\.from_front: .*Did you swap from_left and from_front\?/);
+  });
+});
+
+describe('3d-01 review fixes', () => {
+  it('a null inside a surface\'s range is likely even when the predicted centre is above the transition frequency', async () => {
+    // Ceiling: path difference 0.970 m, predicted 177 Hz (range 147-221 Hz); transition 155 Hz
+    const out = await call('rew_analyze_room_modes', 150, LAYOUT_M);
+    const candidate = sbir(nullCauses('rew_analyze_room_modes', out, 150));
+
+    expect(candidate?.grade).toBe('likely');
+    expect(candidate?.predicted_boundary_nulls.map((p: ToolJson) => p.surface)).toEqual(['ceiling']);
+  });
+
+  it('a null no wall predicts gets advice about nearby objects, not walls', async () => {
+    const out = await call('rew_analyze_room', UNPREDICTED_HZ, LAYOUT_M);
+    const rec = (out.top_recommendations as ToolJson[]).find(r => r.feature?.kind === 'null');
+
+    expect(rec?.action).toMatch(/nearby objects \(desk, stand, console\)/);
+    expect(rec?.action).not.toMatch(/nearby walls/);
+  });
+
+  it('the GLM section of rew_analyze_room grades a remaining null with the same positions', async () => {
+    const pre = await rew.ingest(buildFrequencyResponse({ features: [nullAt(PREDICTED_HZ, 15, 8)], condition: 'pre_glm' }));
+    const post = await rew.ingest(buildFrequencyResponse({ features: [nullAt(PREDICTED_HZ, 15, 8)], condition: 'post_glm' }));
+    const out = await rew.callOk('rew_analyze_room', { measurement_id: post, pre_measurement_id: pre, room_dimensions: LAYOUT_M });
+
+    const persistent = (out.analysis_sections.glm_comparison.data.glm_persistent as ToolJson[]).find(p => sbir(p.causes));
+    expect(persistent, 'the null persists after GLM').toBeDefined();
+    expect(sbir(persistent!.causes)?.grade).toBe('likely');
+    expect(sbir(nullCauses('rew_analyze_room', out, PREDICTED_HZ))?.grade).toBe('likely');
+    expect(JSON.stringify(out.analysis_sections.glm_comparison)).not.toMatch(/positions were not given/);
+  });
+
+  it('a tool that takes no positions says so, not that they were not given', async () => {
+    const id = await rew.ingest(buildFrequencyResponse({ features: [nullAt(PREDICTED_HZ, 15, 8)] }));
+    const out = await rew.callOk('rew_interpret_with_glm_context', { measurement_id: id });
+    const notConfirmed = (out.confidence_limitations as ToolJson[]).find(l => l.code === 'causes_not_confirmed');
+
+    expect(notConfirmed?.detail).toMatch(/this tool does not take speaker and listener positions/);
   });
 });

@@ -42,3 +42,8 @@ See `.scratch/3d-room/spec.md`: "Coordinates and input", "Selecting the speaker"
   - Positions given but not used (a `Combined` measurement, or a speaker with no position) are reported with the existing `not_analysed` code.
   - The boundary-gain evidence for peaks now says reinforcement "is not graded from speaker positions", in place of "no speaker-to-boundary distances were given".
 - Tests: `src/ticket-3d-01-positions.test.ts` at the tool seam and `src/analysis/room-geometry.test.ts` for the pure geometry. The `optimize-room.test.ts` mock measurement gained the `metadata` field that real measurements always have.
+- Code review fixes (after the first commit):
+  - The GLM section of `rew_analyze_room` now grades remaining nulls with the same dimensions and positions.
+  - A null inside a surface's range counts as predicted even when the range's centre lies above the transition frequency.
+  - Unmatched evidence names higher-order wall cancellations, which are deliberately not matched because that would widen the chance of a match, and the advice then points at nearby objects.
+  - The Combined case, and tools that take no positions, each get their own limitation wording.
