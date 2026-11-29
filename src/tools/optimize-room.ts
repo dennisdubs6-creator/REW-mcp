@@ -12,7 +12,7 @@ import { detectIssues } from '../analysis/peaks-nulls.js';
 import { compareFeatures } from '../analysis/feature-matching.js';
 import { broadbandLevelOffset, channelDeviation, deviationAfterOffset } from '../analysis/band-stats.js';
 import { FREQUENCY_RANGES, LR_DEVIATION_DB, LR_LEVEL_TRIM_MIN_DB } from '../analysis/rules.js';
-import { assessCauses } from '../analysis/causes.js';
+import { assessCauses, causePlacement } from '../analysis/causes.js';
 import { analyzeSubIntegration, type SubIntegrationAnalysis } from '../analysis/sub-integration.js';
 import { adviseOnFeature } from '../interpretation/feature-advice.js';
 import { prioritizeIssues } from '../interpretation/prioritization.js';
@@ -227,8 +227,14 @@ async function getRecommendation(
     ...detected.list.issues.filter(f => f.kind === 'peak'),
     ...detected.list.issues.filter(f => f.kind === 'null')
   ];
+  // With the measurement's impulse response, the surfaces it shows reflections from
+  const placed = causePlacement(placement.status === 'used' ? placement.placement : undefined, dimensionsM, measurement.impulse_response);
   features.forEach(feature => {
-    const causes = assessCauses(feature, dimensionsM, placement.status === 'used' ? placement.placement : undefined);
+    const causes = assessCauses(
+      { kind: feature.kind, frequency_hz: feature.frequency_hz, ...(feature.kind === 'null' && { depth_db: feature.magnitude_db }) },
+      dimensionsM,
+      placed
+    );
     featureCauses.push(causes);
     const advice = adviseOnFeature(feature, causes);
     allIssues.push({

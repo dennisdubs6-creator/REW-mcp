@@ -278,6 +278,26 @@ export const CAUSE_ATTRIBUTION = {
   sbir_max_quarter_wave_m: 2
 } as const;
 
+/**
+ * How a null the speaker and listener positions predict from a room boundary
+ * is graded (docs/analysis-rules.md, "Boundary nulls from positions").
+ *
+ * - `depth_margin_db`: a null may be this much deeper than the deepest the
+ *   surface's reflection can produce, -20·log10(1 − direct / reflected path),
+ *   and still be explained by it.
+ * - `max_chance_for_likely`: largest chance (0–1) that a random frequency
+ *   falls in a surface's predicted range, over the ±½-octave band around the
+ *   null, for a position match alone to grade `likely`; the mode test's
+ *   `high` bound.
+ * - `max_frequency_hz`: boundary nulls are considered up to this frequency,
+ *   whatever the transition frequency.
+ */
+export const BOUNDARY_NULL_GRADING = {
+  depth_margin_db: 3,
+  max_chance_for_likely: 0.04,
+  max_frequency_hz: 500
+} as const;
+
 // ============================================================================
 // Room geometry (speaker and listener positions)
 // ============================================================================

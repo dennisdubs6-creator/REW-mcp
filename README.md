@@ -27,7 +27,7 @@ REW MCP Server lets an LLM control Room EQ Wizard, analyze your measurements, an
 
 > *"There is an 11.6 dB null at 88 Hz. Its cause is not determined from this measurement alone: it could be a room mode, or speaker-boundary interference (a boundary about 0.97 m from the speaker would produce a null here). Don't boost it with EQ. Try changing the speaker's distance from nearby walls, or moving the listening position, then re-measure to see whether the null moves or gets shallower."*
 
-<sub>Paraphrased from what `rew_analyze_room` reports for a measurement with a null near 88 Hz. The server does not know where your speakers are, so it names possible causes and what to try; it does not give a target distance.</sub>
+<sub>Paraphrased from what `rew_analyze_room` reports for a measurement with a null near 88 Hz and no speaker positions. With room dimensions and speaker and listener positions it names the wall whose reflection predicts the null, but calls that wall the likely cause only when it can cut a null that deep and the match would rarely be chance, or the measurement's impulse response shows that wall's reflection; otherwise the wall is a possible cause. It never gives a target distance.</sub>
 
 ### Key capabilities
 

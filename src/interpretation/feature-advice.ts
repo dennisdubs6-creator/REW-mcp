@@ -129,6 +129,9 @@ export function adviseOnFeature(
         action:
           `Do not boost the ${at} null with EQ. Move the microphone a few centimetres and re-measure: a null that shifts ` +
           "or changes depth with the microphone position points to a reflection, one that stays points to the speaker's own response. " +
+          (sbir?.predicted_boundary_nulls?.length
+            ? `If it stays, also try changing ${boundaryToChange(sbir)} and re-measure. `
+            : '') +
           `Its cause is not determined from this measurement (${possibleCauses(causes.candidates)}).`,
         expected_impact: 'Informational: tells a reflection from the speaker\'s own response; EQ cannot fill a cancellation',
         fixability: 'placement',

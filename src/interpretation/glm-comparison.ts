@@ -346,7 +346,7 @@ function averageReduction(corrections: GLMCorrection[]): number {
  */
 function createGLMBeyondScope(null_: DetectedNull, room: GLMRoomContext): GLMBeyondScope {
   // Graded with the caller's room evidence (none from rew_interpret_with_glm_context)
-  const causes = assessCauses({ kind: 'null', frequency_hz: null_.frequency_hz }, room.dimensionsM, room.placement);
+  const causes = assessCauses({ kind: 'null', frequency_hz: null_.frequency_hz, depth_db: null_.depth_db }, room.dimensionsM, room.placement);
   const advice = adviseOnFeature(nullAsIssue(null_), causes, { glmInUse: true });
 
   const recommended_solutions: GLMBeyondScope['recommended_solutions'] = [{

@@ -13,7 +13,8 @@ import {
   correlateNullsWithModes,
   assessModeDistribution,
   markDetectedModes,
-  assessCauses
+  assessCauses,
+  causePlacement
 } from '../analysis/index.js';
 import { adviseOnFeature } from '../interpretation/feature-advice.js';
 import { nullAsIssue, peakAsIssue } from '../interpretation/peaks-nulls-interpret.js';
@@ -124,9 +125,9 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
 
     // Candidate causes of every peak and null, graded from the evidence given
     const placement = resolvePlacement(validated.room_dimensions, measurement.metadata.speaker_id);
-    const placed = placement.status === 'used' ? placement.placement : undefined;
+    const placed = causePlacement(placement.status === 'used' ? placement.placement : undefined, dimensionsM, measurement.impulse_response);
     correlatedPeaks = correlatedPeaks.map(p => ({ ...p, causes: assessCauses({ kind: 'peak', frequency_hz: p.frequency_hz }, dimensionsM, placed) }));
-    nulls = nulls.map(n => ({ ...n, causes: assessCauses({ kind: 'null', frequency_hz: n.frequency_hz }, dimensionsM, placed) }));
+    nulls = nulls.map(n => ({ ...n, causes: assessCauses({ kind: 'null', frequency_hz: n.frequency_hz, depth_db: n.depth_db }, dimensionsM, placed) }));
 
     // Analyze results (use correlatedPeaks so mode correlation & classification are preserved)
     const modesCorrelated = correlatedPeaks.filter(p => p.mode_correlation).length;

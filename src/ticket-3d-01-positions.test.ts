@@ -3,13 +3,15 @@
  * (.scratch/3d-room/issues/01-positions-and-boundary-nulls.md).
  *
  * `room_dimensions` takes optional positions; a null that the measured
- * speaker's position predicts from a room boundary is graded a `likely` SBIR
- * cause naming the boundary, one it does not predict stays `possible`, and
- * every output that used positions says the grade is a prediction.
+ * speaker's position predicts from a room boundary is an SBIR cause naming the
+ * boundary (`likely` only on the further evidence of comparison-findings
+ * ticket 07), one it does not predict stays `possible`, and every output that
+ * used positions says the grade is a prediction.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildFrequencyResponse, nullAt, startRewServer } from './test-support/index.js';
+import { buildFrequencyResponse, buildImpulseResponse, nullAt, startRewServer } from './test-support/index.js';
+import { measurementStore } from './store/measurement.js';
 import type { RewTestServer, ToolJson } from './test-support/index.js';
 
 const METRES_PER_FOOT = 0.3048;
@@ -96,12 +98,13 @@ async function call(tool: Tool, hz: number, roomDimensions: Record<string, unkno
   return rew.callOk(tool, argsFor(tool, id, roomDimensions));
 }
 
-describe('3d-01: a null the positions predict is a likely SBIR cause', () => {
-  it.each(TOOLS)('%s: the 100 Hz null is likely SBIR from the front wall, labelled a prediction', async tool => {
+describe('3d-01: a null the positions predict names the boundary as an SBIR cause', () => {
+  it.each(TOOLS)('%s: the 100 Hz null names the front wall as SBIR, labelled a prediction', async tool => {
     const out = await call(tool, PREDICTED_HZ, LAYOUT_M);
     const candidate = sbir(nullCauses(tool, out, PREDICTED_HZ));
 
-    expect(candidate?.grade).toBe('likely');
+    // Position match alone, and 15 dB is deeper than the front wall can cut (cf-07): possible
+    expect(candidate?.grade).toBe('possible');
     expect(candidate?.predicted_boundary_nulls).toHaveLength(1);
     const predicted = candidate!.predicted_boundary_nulls[0];
     expect(predicted.surface).toBe('front_wall');
@@ -122,7 +125,15 @@ describe('3d-01: a null the positions predict is a likely SBIR cause', () => {
   });
 
   it('rew_analyze_room leads its advice with the front wall, over a room mode that is only possible', async () => {
-    const out = await call('rew_analyze_room', PREDICTED_HZ, LAYOUT_M);
+    // Likely SBIR needs more than positions (cf-07): an 8 dB null the front wall can cut, and an
+    // impulse response showing its reflection at the predicted 5.0 ms
+    const id = await rew.ingest(buildFrequencyResponse({ features: [nullAt(PREDICTED_HZ, 8, 8)] }));
+    const irId = await rew.ingest(buildImpulseResponse({
+      t60Seconds: 0.3, tailLevelDb: -60, noiseFloorDb: -90, durationSeconds: 0.5,
+      reflections: [{ delayMs: (1.714 / 343) * 1000, levelDb: -4 }]
+    }));
+    measurementStore.store({ ...measurementStore.get(id)!, impulse_response: measurementStore.get(irId)!.impulse_response });
+    const out = await rew.callOk('rew_analyze_room', argsFor('rew_analyze_room', id, LAYOUT_M));
     const rec = (out.top_recommendations as ToolJson[]).find(r => r.feature?.kind === 'null');
     const causes = nullCauses('rew_analyze_room', out, PREDICTED_HZ);
 
@@ -258,12 +269,13 @@ describe('3d-01: positions are validated', () => {
 });
 
 describe('3d-01 review fixes', () => {
-  it('a null inside a surface\'s range is likely even when the predicted centre is above the transition frequency', async () => {
+  it('a null inside a surface\'s range is matched even when the predicted centre is above the transition frequency', async () => {
     // Ceiling: path difference 0.970 m, predicted 177 Hz (range 147-221 Hz); transition 155 Hz
     const out = await call('rew_analyze_room_modes', 150, LAYOUT_M);
     const candidate = sbir(nullCauses('rew_analyze_room_modes', out, 150));
 
-    expect(candidate?.grade).toBe('likely');
+    // A position match alone is possible (cf-07)
+    expect(candidate?.grade).toBe('possible');
     expect(candidate?.predicted_boundary_nulls.map((p: ToolJson) => p.surface)).toEqual(['ceiling']);
   });
 
@@ -282,8 +294,10 @@ describe('3d-01 review fixes', () => {
 
     const persistent = (out.analysis_sections.glm_comparison.data.glm_persistent as ToolJson[]).find(p => sbir(p.causes));
     expect(persistent, 'the null persists after GLM').toBeDefined();
-    expect(sbir(persistent!.causes)?.grade).toBe('likely');
-    expect(sbir(nullCauses('rew_analyze_room', out, PREDICTED_HZ))?.grade).toBe('likely');
+    // The same grade in both sections; a position match alone is possible (cf-07)
+    expect(sbir(persistent!.causes)?.grade).toBe('possible');
+    expect(sbir(persistent!.causes)?.predicted_boundary_nulls.map((p: ToolJson) => p.surface)).toEqual(['front_wall']);
+    expect(sbir(nullCauses('rew_analyze_room', out, PREDICTED_HZ))?.grade).toBe('possible');
     expect(JSON.stringify(out.analysis_sections.glm_comparison)).not.toMatch(/positions were not given/);
   });
 

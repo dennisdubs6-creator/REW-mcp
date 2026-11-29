@@ -61,7 +61,7 @@ All physical changes (speaker placement, acoustic treatment, EQ settings) are ex
 
 ### 3. Never Claim Certainty About Causes
 
-> **As implemented**, a cause is never a single `cause` field: each peak and null carries `causes.candidates[]`, each with a `cause`, an evidence `grade` (`likely` or `possible`) and the `evidence` it rests on. The candidate list is the `alternatives` below (docs/analysis-rules.md, "Cause attribution").
+> **As implemented**, a cause is never a single `cause` field: each peak and null carries `causes.candidates[]`, each with a `cause`, an evidence `grade` (`likely` or `possible`) and the `evidence` it rests on. The candidate list is the `alternatives` below (docs/analysis-rules.md, "Cause attribution"). A wall is never `likely` from speaker and listener positions alone: a predicted boundary null is `likely` only when the wall can cut a null that deep and the match would rarely arise by chance (at most 4% over the ±½-octave band) or the impulse response shows that wall's reflection. Otherwise the wall is named as `possible`, with the chance of the match.
 
 ❌ **Prohibited**:
 ```json

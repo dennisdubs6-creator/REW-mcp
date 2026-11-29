@@ -12,11 +12,10 @@ import type {
   DetectedNull,
   ConfidenceLevel,
   RoomDimensions,
-  Severity,
-  SpeakerPlacement
+  Severity
 } from '../types/index.js';
 import type { DetectedIssue } from '../types/issues.js';
-import type { CauseAssessment } from '../types/causes.js';
+import type { CauseAssessment, CausePlacement } from '../types/causes.js';
 import type { InterpretedResult, Recommendation } from './types.js';
 import { worstSeverity } from '../analysis/rules.js';
 import { assessCauses, sbirSummary, transitionFrequency } from '../analysis/causes.js';
@@ -36,8 +35,12 @@ export interface PeaksNullsData {
 export interface PeaksNullsOptions {
   /** Room dimensions in metres, when known: room modes and the Schroeder frequency enter the cause grades. */
   dimensionsM?: RoomDimensions;
-  /** The measured speaker's and the listener's positions (metres), when given: boundary nulls enter the SBIR grade. */
-  placement?: SpeakerPlacement;
+  /**
+   * The measured speaker's and the listener's positions (metres), when given,
+   * with the surfaces the measurement's impulse response shows reflections
+   * from: boundary nulls enter the SBIR grade.
+   */
+  placement?: CausePlacement;
   /** True when the caller declared Genelec GLM in use; otherwise no advice names GLM. */
   glmInUse?: boolean;
 }
@@ -80,7 +83,10 @@ export function interpretPeaksNulls(
   const transition = transitionFrequency(options.dimensionsM);
   const data: PeaksNullsData = {
     peaks: peaks.map(p => ({ ...p, causes: assessCauses({ kind: 'peak', frequency_hz: p.frequency_hz }, options.dimensionsM, options.placement) })),
-    nulls: nulls.map(n => ({ ...n, causes: assessCauses({ kind: 'null', frequency_hz: n.frequency_hz }, options.dimensionsM, options.placement) })),
+    nulls: nulls.map(n => ({
+      ...n,
+      causes: assessCauses({ kind: 'null', frequency_hz: n.frequency_hz, depth_db: n.depth_db }, options.dimensionsM, options.placement)
+    })),
     transition_frequency_hz: transition.hz,
     transition_basis: transition.basis
   };

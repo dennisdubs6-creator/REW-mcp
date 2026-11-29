@@ -95,6 +95,15 @@ export function predictedBoundaryNull(reflection: PredictedReflection): Predicte
   };
 }
 
+/**
+ * The deepest null a reflection can cut, dB (positive): where it arrives in
+ * opposite phase at the amplitude its longer path leaves it (1/r spreading off
+ * a rigid surface), -20·log10(1 − direct / reflected path).
+ */
+export function deepestBoundaryNullDb(reflection: PredictedReflection): number {
+  return -20 * Math.log10(1 - reflection.direct_path_m / reflection.reflected_path_m);
+}
+
 /** "front wall" */
 export function surfaceName(surface: RoomSurface): string {
   return surface.replace('_', ' ');

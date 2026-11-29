@@ -590,11 +590,13 @@ derived from the inputs given. Without `room_dimensions` the transition
 frequency is 300 Hz and room modes are only `possible`; with them it is the
 room's Schroeder frequency, and a feature on a computed mode lists that mode
 alongside speaker-boundary interference with "repositioning the speaker may
-not move it". Speaker-boundary interference is `likely` only when the given
-speaker and listener positions predict a boundary null there (and the output
-then carries `room_positions_used` and the `geometry_predicted` limitation);
-otherwise it is at most `possible`. Above the transition frequency no boundary
-or modal cause is offered. The full rules are in
+not move it". With speaker and listener positions, a null a room surface
+predicts names that surface (and the output carries `room_positions_used` and
+the `geometry_predicted` limitation); speaker-boundary interference is `likely`
+only when that surface can cut the null's depth and the match is unlikely to be
+chance or the measurement's impulse response shows the surface's reflection,
+otherwise at most `possible`. Above the transition frequency no modal cause is
+offered, and a boundary cause only with positions, up to 500 Hz. The full rules are in
 [analysis-rules.md, "Cause attribution"](../analysis-rules.md#cause-attribution).
 
 ```json
@@ -608,7 +610,8 @@ or modal cause is offered. The full rules are in
     "evidence": "string - what the grade rests on and what is missing",
     "quarter_wave_distance": "{ metres, feet } - sbir only: a boundary this far from the speaker would produce the null (information, not an instruction)",
     "mode": "{ frequency_hz, mode_type, dimension, order, match_error_percent, correlation } - room_mode with dimensions",
-    "predicted_boundary_nulls": "[{ surface, speaker_id, predicted_hz, predicted_range_hz: { low_hz, high_hz }, path_difference_m }] - sbir, only when positions were used: the surfaces predicting this null (empty when none does)"
+    "predicted_boundary_nulls": "[{ surface, speaker_id, predicted_hz, predicted_range_hz: { low_hz, high_hz }, path_difference_m, deepest_null_db, explains_depth: boolean | null, confirmed_by_impulse_response: boolean | null }] - sbir, only when positions were used: the surfaces predicting this null (empty when none does)",
+    "chance_match_probability": "number 0-1 - sbir, only when positions were used: share of the ±½-octave band around the null covered by the six surfaces' predicted ranges"
   }],
   "speaker_move_may_not_move_it": "boolean - the feature falls on a computed room mode (false when the positions make SBIR likely and the mode is only possible)",
   "explanation": "string - the candidates in a sentence, worded to their grades"

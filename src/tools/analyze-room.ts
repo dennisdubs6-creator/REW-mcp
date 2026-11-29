@@ -34,6 +34,7 @@ import {
 } from '../interpretation/glm-comparison.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
 import type { CauseAssessment } from '../types/causes.js';
+import { causePlacement } from '../analysis/causes.js';
 import type { DetectedIssue } from '../types/issues.js';
 import { worstSeverity } from '../analysis/rules.js';
 import { analyzeSubIntegration } from '../analysis/sub-integration.js';
@@ -159,11 +160,17 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     const dimensionsM = roomDimensionsInMetres(validated.room_dimensions);
     const placement = resolvePlacement(validated.room_dimensions, primaryMeasurement.metadata.speaker_id);
     if (placement.status === 'not_used') gaps.push(placement.limitation);
+    // With the measurement's impulse response, the surfaces it shows reflections from
+    const placed = causePlacement(
+      placement.status === 'used' ? placement.placement : undefined,
+      dimensionsM,
+      primaryMeasurement.impulse_response
+    );
     // The GLM section grades remaining deep nulls with the same room evidence
-    const glmRoom = { dimensionsM, placement: placement.status === 'used' ? placement.placement : undefined };
+    const glmRoom = { dimensionsM, placement: placed };
     const peaksNullsInterpretation = interpretPeaksNulls(peaks, nulls, {
       dimensionsM,
-      placement: placement.status === 'used' ? placement.placement : undefined,
+      placement: placed,
       glmInUse: validated.glm_in_use === true || validated.pre_measurement_id !== undefined
     });
 
