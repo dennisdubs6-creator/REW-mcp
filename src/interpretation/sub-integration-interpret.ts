@@ -8,11 +8,15 @@
 import type {
   SubIntegrationAnalysis,
   CrossoverAnalysis,
-  PolarityRecommendation
+  PolarityRecommendation,
+  TimingRecommendation,
+  SummationPrediction
 } from '../analysis/sub-integration.js';
 import type { ConfidenceLevel, Severity } from '../types/index.js';
+import type { CannotAssess } from '../types/availability.js';
 
 export interface PhaseInversionDetection {
+  status: 'assessed';
   is_inverted: boolean;
   phase_difference_deg: number;
   confidence: ConfidenceLevel;
@@ -32,13 +36,14 @@ export interface InterpretedResult<T> {
   data: T;
   summary: string;
   recommendations: Recommendation[];
-  severity: Severity;
+  /** 'cannot_assess' when the measurements carry no phase data. */
+  severity: Severity | 'cannot_assess';
   confidence: ConfidenceLevel;
 }
 
 export interface SubIntegrationData {
   analysis: SubIntegrationAnalysis;
-  phase_inversion: PhaseInversionDetection;
+  phase_inversion: PhaseInversionDetection | CannotAssess;
 }
 
 /**
@@ -49,9 +54,17 @@ export interface SubIntegrationData {
  */
 export function detectPhaseInversion(
   crossover: CrossoverAnalysis,
-  polarity: PolarityRecommendation
-): PhaseInversionDetection {
-  const phaseDiff = Math.abs(crossover.phase_difference_deg);
+  polarity: PolarityRecommendation | CannotAssess
+): PhaseInversionDetection | CannotAssess {
+  if (crossover.phase_difference_deg === null || polarity.status === 'cannot_assess') {
+    return {
+      status: 'cannot_assess',
+      reason: crossover.phase_unavailable_reason ??
+        (polarity.status === 'cannot_assess' ? polarity.reason : 'Phase data is unavailable')
+    };
+  }
+  const phaseDifferenceDeg = crossover.phase_difference_deg;
+  const phaseDiff = Math.abs(phaseDifferenceDeg);
 
   // Phase inversion range: 150-210 degrees (near 180)
   const isInverted = phaseDiff >= 150 && phaseDiff <= 210;
@@ -70,16 +83,17 @@ export function detectPhaseInversion(
 
   let explanation: string;
   if (isInverted) {
-    explanation = `Phase difference of ${crossover.phase_difference_deg.toFixed(1)}° at crossover (${crossover.detected_crossover_hz.toFixed(0)} Hz) indicates polarity inversion. Sub and mains are out of phase.`;
+    explanation = `Phase difference of ${phaseDifferenceDeg.toFixed(1)}° at crossover (${crossover.detected_crossover_hz.toFixed(0)} Hz) indicates polarity inversion. Sub and mains are out of phase.`;
   } else if (phaseDiff > 90) {
-    explanation = `Phase difference of ${crossover.phase_difference_deg.toFixed(1)}° at crossover suggests timing misalignment, not polarity inversion.`;
+    explanation = `Phase difference of ${phaseDifferenceDeg.toFixed(1)}° at crossover suggests timing misalignment, not polarity inversion.`;
   } else {
-    explanation = `Phase difference of ${crossover.phase_difference_deg.toFixed(1)}° at crossover is within normal range.`;
+    explanation = `Phase difference of ${phaseDifferenceDeg.toFixed(1)}° at crossover is within normal range.`;
   }
 
   return {
+    status: 'assessed',
     is_inverted: isInverted,
-    phase_difference_deg: crossover.phase_difference_deg,
+    phase_difference_deg: phaseDifferenceDeg,
     confidence,
     explanation,
     expected_improvement_db: isInverted ? polarity.expected_improvement_db : undefined
@@ -91,6 +105,9 @@ export function detectPhaseInversion(
  */
 function summarizeCrossover(crossover: CrossoverAnalysis): string {
   const freq = crossover.detected_crossover_hz.toFixed(0);
+  if (crossover.phase_alignment_quality === 'cannot_assess' || crossover.phase_difference_deg === null) {
+    return `Crossover estimated at ${freq} Hz from the magnitude responses.`;
+  }
   const phaseDiff = Math.abs(crossover.phase_difference_deg).toFixed(1);
 
   const qualityDescription = {
@@ -107,7 +124,7 @@ function summarizeCrossover(crossover: CrossoverAnalysis): string {
  * Generate plain language summary for timing recommendations
  */
 function summarizeTiming(
-  timing: SubIntegrationAnalysis['timing_recommendations']
+  timing: TimingRecommendation
 ): string {
   const adjustment = timing.adjustment_needed_ms;
 
@@ -125,7 +142,7 @@ function summarizeTiming(
  * Generate recommendations from sub integration analysis
  */
 function generateRecommendations(
-  analysis: SubIntegrationAnalysis,
+  analysis: AssessedSubIntegration,
   phaseInversion: PhaseInversionDetection
 ): Recommendation[] {
   const recommendations: Recommendation[] = [];
@@ -185,7 +202,7 @@ function generateRecommendations(
  * Determine severity from sub integration analysis
  */
 function determineSeverity(
-  analysis: SubIntegrationAnalysis,
+  analysis: AssessedSubIntegration,
   phaseInversion: PhaseInversionDetection
 ): Severity {
   // Phase inversion is always significant
@@ -231,9 +248,23 @@ export function interpretSubIntegration(
     analysis.polarity_recommendation
   );
 
+  const assessed = asAssessed(analysis);
+  if (assessed === null || phaseInversion.status === 'cannot_assess') {
+    const reason = phaseInversion.status === 'cannot_assess'
+      ? phaseInversion.reason
+      : 'Phase data is unavailable';
+    return {
+      data: { analysis, phase_inversion: phaseInversion },
+      summary: `${summarizeCrossover(analysis.crossover_analysis)} Cannot assess phase alignment, polarity or delay: ${reason}`,
+      recommendations: [],
+      severity: 'cannot_assess',
+      confidence: 'low'
+    };
+  }
+
   // Build plain language summary
-  const crossoverSummary = summarizeCrossover(analysis.crossover_analysis);
-  const timingSummary = summarizeTiming(analysis.timing_recommendations);
+  const crossoverSummary = summarizeCrossover(assessed.crossover_analysis);
+  const timingSummary = summarizeTiming(assessed.timing_recommendations);
 
   let summary = `${crossoverSummary} ${timingSummary}`;
 
@@ -241,15 +272,15 @@ export function interpretSubIntegration(
     summary += ` ${phaseInversion.explanation}`;
   }
 
-  if (analysis.summation_prediction.improvement_db > 1) {
-    summary += ` Optimizing timing and polarity can improve summation by ${analysis.summation_prediction.improvement_db.toFixed(1)} dB.`;
+  if (assessed.summation_prediction.improvement_db > 1) {
+    summary += ` Optimizing timing and polarity can improve summation by ${assessed.summation_prediction.improvement_db.toFixed(1)} dB.`;
   }
 
   // Generate recommendations
-  const recommendations = generateRecommendations(analysis, phaseInversion);
+  const recommendations = generateRecommendations(assessed, phaseInversion);
 
   // Determine severity
-  const severity = determineSeverity(analysis, phaseInversion);
+  const severity = determineSeverity(assessed, phaseInversion);
 
   return {
     data: {
@@ -261,4 +292,18 @@ export function interpretSubIntegration(
     severity,
     confidence: analysis.confidence
   };
+}
+
+/** A sub-integration analysis whose phase statements were all assessed. */
+interface AssessedSubIntegration extends SubIntegrationAnalysis {
+  timing_recommendations: TimingRecommendation;
+  polarity_recommendation: PolarityRecommendation;
+  summation_prediction: SummationPrediction;
+}
+
+/** The analysis narrowed to its assessed form, or null when any phase statement could not be assessed. */
+function asAssessed(analysis: SubIntegrationAnalysis): AssessedSubIntegration | null {
+  const { timing_recommendations: t, polarity_recommendation: p, summation_prediction: s } = analysis;
+  if (t.status === 'cannot_assess' || p.status === 'cannot_assess' || s.status === 'cannot_assess') return null;
+  return { ...analysis, timing_recommendations: t, polarity_recommendation: p, summation_prediction: s };
 }

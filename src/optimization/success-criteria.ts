@@ -6,15 +6,17 @@
  */
 
 import type { StoredMeasurement } from '../types/index.js';
-import { bandRangeDb, channelDeviation } from '../analysis/band-stats.js';
+import { bandStats, channelDeviation } from '../analysis/band-stats.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
+import { missingPhaseReason, predictCombinedResponse } from '../analysis/sub-integration.js';
 import {
   CROSSOVER_RANGE_DB,
   FREQUENCY_RANGES,
   LR_DEVIATION_DB,
   SEVERITY_BANDS_DB,
   SMOOTHNESS_RANGE_DB,
-  TARGET_TOLERANCE_DB
+  TARGET_TOLERANCE_DB,
+  type FrequencyRange
 } from '../analysis/rules.js';
 
 // ============================================================================
@@ -22,6 +24,9 @@ import {
 // ============================================================================
 
 export type SuccessZone = 'good' | 'acceptable' | 'needs_work';
+
+/** The criteria a progress check evaluates. */
+export type CriterionName = 'smoothness' | 'lr_balance' | 'sub_integration';
 
 export interface ZoneEvaluation {
   zone: SuccessZone;
@@ -38,11 +43,25 @@ export interface BalanceEvaluation {
   message: string;
 }
 
+/**
+ * A criterion whose input was absent or unusable. It carries no value, and is
+ * excluded from `overall_zone` and `should_stop`.
+ */
+export interface NotMeasuredCriterion {
+  zone: 'not_measured';
+  reason: string;
+  message: string;
+}
+
 export interface SuccessCriteriaResult {
-  smoothness: ZoneEvaluation;
-  lr_balance: BalanceEvaluation;
-  sub_integration: ZoneEvaluation;
-  overall_zone: SuccessZone;
+  smoothness: ZoneEvaluation | NotMeasuredCriterion;
+  lr_balance: BalanceEvaluation | NotMeasuredCriterion;
+  sub_integration: ZoneEvaluation | NotMeasuredCriterion;
+  /** Worst zone of the measured criteria; 'not_measured' when none was measured. */
+  overall_zone: SuccessZone | 'not_measured';
+  /** Criteria left out of `overall_zone` and `should_stop` because they were not measured. */
+  criteria_not_measured: CriterionName[];
+  /** True only when at least one criterion was measured and every measured criterion is 'good'. */
   should_stop: boolean;
   progress_summary: string;
   limitation_note?: string;
@@ -51,6 +70,7 @@ export interface SuccessCriteriaResult {
 export interface SuccessCriteriaOptions {
   leftMeasurement?: StoredMeasurement;
   rightMeasurement?: StoredMeasurement;
+  /** Sub measured alone. `measurement` is then taken as the mains measured alone. */
   subMeasurement?: StoredMeasurement;
 }
 
@@ -64,7 +84,12 @@ export interface SuccessCriteriaOptions {
  * Zone thresholds come from the shared rules (src/analysis/rules.ts):
  * - Smoothness (40-200 Hz band range): good <= 3 dB, acceptable <= 5 dB
  * - L/R Balance (max deviation): good <= 1 dB, acceptable <= 2 dB
- * - Sub Integration (40-100 Hz band range): good <= 4 dB, acceptable <= 6 dB
+ * - Sub Integration (40-100 Hz band range of mains + sub summed with phase):
+ *   good <= 4 dB, acceptable <= 6 dB
+ *
+ * A criterion whose measurements are absent (or, for sub integration, lack
+ * phase data) is 'not_measured' with a reason, and is excluded from the
+ * overall zone and the stop signal.
  */
 export function evaluateSuccessCriteria(
   measurement: StoredMeasurement,
@@ -72,25 +97,27 @@ export function evaluateSuccessCriteria(
 ): SuccessCriteriaResult {
   const { leftMeasurement, rightMeasurement, subMeasurement } = options;
 
-  // Evaluate smoothness (primary metric)
   const smoothness = evaluateSmoothness(measurement);
-
-  // Evaluate L/R balance (if separate measurements provided)
   const lr_balance = evaluateLRBalance(leftMeasurement, rightMeasurement);
-
-  // Evaluate sub integration (if sub measurement provided)
   const sub_integration = evaluateSubIntegration(measurement, subMeasurement);
 
-  // Determine overall zone (worst of the three)
-  const overall_zone = getWorstZone([smoothness.zone, lr_balance.zone, sub_integration.zone]);
+  const criteria: Array<[CriterionName, { zone: SuccessZone | 'not_measured' }]> = [
+    ['smoothness', smoothness],
+    ['lr_balance', lr_balance],
+    ['sub_integration', sub_integration]
+  ];
+  const measuredZones = criteria
+    .map(([, c]) => c.zone)
+    .filter((z): z is SuccessZone => z !== 'not_measured');
+  const criteria_not_measured = criteria
+    .filter(([, c]) => c.zone === 'not_measured')
+    .map(([name]) => name);
 
-  // Determine if optimization should stop
-  const should_stop = smoothness.zone === 'good';
+  // Overall zone and the stop signal rest on every measured criterion
+  const overall_zone = measuredZones.length > 0 ? getWorstZone(measuredZones) : 'not_measured';
+  const should_stop = measuredZones.length > 0 && measuredZones.every(z => z === 'good');
 
-  // Generate progress summary
   const progress_summary = generateProgressSummary(smoothness, lr_balance, sub_integration);
-
-  // Generate limitation note if applicable
   const limitation_note = generateLimitationNote(smoothness, measurement);
 
   return {
@@ -98,6 +125,7 @@ export function evaluateSuccessCriteria(
     lr_balance,
     sub_integration,
     overall_zone,
+    criteria_not_measured,
     should_stop,
     progress_summary,
     limitation_note
@@ -108,11 +136,24 @@ export function evaluateSuccessCriteria(
 // Zone Evaluations
 // ============================================================================
 
+function notMeasured(reason: string): NotMeasuredCriterion {
+  return { zone: 'not_measured', reason, message: `Not measured: ${reason}` };
+}
+
+function bandLabel([minHz, maxHz]: FrequencyRange): string {
+  return `${minHz}-${maxHz} Hz`;
+}
+
 /**
  * Evaluate smoothness (range in the 40-200 Hz band).
  */
-function evaluateSmoothness(measurement: StoredMeasurement): ZoneEvaluation {
-  const range_db = bandRangeDb(measurement.frequency_response, FREQUENCY_RANGES.smoothness);
+function evaluateSmoothness(measurement: StoredMeasurement): ZoneEvaluation | NotMeasuredCriterion {
+  const band = FREQUENCY_RANGES.smoothness;
+  const stats = bandStats(measurement.frequency_response, band);
+  if (stats.count < 2) {
+    return notMeasured(`The measurement has fewer than 2 points in ${bandLabel(band)}`);
+  }
+  const range_db = stats.range_db;
   const target_db = TARGET_TOLERANCE_DB;
 
   let zone: SuccessZone;
@@ -133,27 +174,31 @@ function evaluateSmoothness(measurement: StoredMeasurement): ZoneEvaluation {
 }
 
 /**
- * Evaluate L/R balance.
+ * Evaluate L/R balance. Needs both a left and a right measurement.
  */
 function evaluateLRBalance(
   leftMeasurement?: StoredMeasurement,
   rightMeasurement?: StoredMeasurement
-): BalanceEvaluation {
-  // If measurements not provided, default to 'good' zone
+): BalanceEvaluation | NotMeasuredCriterion {
+  if (!leftMeasurement && !rightMeasurement) {
+    return notMeasured('No left/right measurements given (left_measurement_id and right_measurement_id)');
+  }
   if (!leftMeasurement || !rightMeasurement) {
-    return {
-      zone: 'good',
-      max_deviation_db: 0,
-      target_db: LR_DEVIATION_DB.excellent,
-      message: 'L/R measurements not provided - skipping balance evaluation'
-    };
+    const given = leftMeasurement ? 'left' : 'right';
+    const missing = leftMeasurement ? 'right_measurement_id' : 'left_measurement_id';
+    return notMeasured(`Only the ${given} measurement was given; L/R balance also needs ${missing}`);
   }
 
-  const max_deviation_db = channelDeviation(
+  const band = FREQUENCY_RANGES.lr_balance;
+  const deviation = channelDeviation(
     leftMeasurement.frequency_response,
     rightMeasurement.frequency_response,
-    FREQUENCY_RANGES.lr_balance
-  ).max_deviation_db;
+    band
+  );
+  if (deviation.points_compared === 0) {
+    return notMeasured(`The left and right measurements share no points in ${bandLabel(band)}`);
+  }
+  const max_deviation_db = deviation.max_deviation_db;
   const target_db = LR_DEVIATION_DB.excellent;
 
   let zone: SuccessZone;
@@ -174,14 +219,29 @@ function evaluateLRBalance(
 }
 
 /**
- * Evaluate sub integration (range in the 40-100 Hz crossover band).
+ * Evaluate sub integration: the range, in the 40-100 Hz crossover band, of the
+ * mains and sub responses summed with their measured phase. Needs a sub
+ * measurement, and phase data in both.
  */
 function evaluateSubIntegration(
-  measurement: StoredMeasurement,
-  _subMeasurement?: StoredMeasurement
-): ZoneEvaluation {
-  // If sub measurement not provided, use crossover region range from main measurement
-  const range_db = bandRangeDb(measurement.frequency_response, FREQUENCY_RANGES.crossover);
+  mains: StoredMeasurement,
+  subMeasurement?: StoredMeasurement
+): ZoneEvaluation | NotMeasuredCriterion {
+  if (!subMeasurement) {
+    return notMeasured('No sub measurement given (sub_measurement_id)');
+  }
+  const noPhase = missingPhaseReason(mains.frequency_response, subMeasurement.frequency_response);
+  if (noPhase !== null) {
+    return notMeasured(noPhase);
+  }
+
+  const band = FREQUENCY_RANGES.crossover;
+  const combined = predictCombinedResponse(mains.frequency_response, subMeasurement.frequency_response);
+  const stats = bandStats(combined, band);
+  if (stats.count < 2) {
+    return notMeasured(`The mains and sub measurements have fewer than 2 points in ${bandLabel(band)}`);
+  }
+  const range_db = stats.range_db;
   const target_db = CROSSOVER_RANGE_DB.good;
 
   let zone: SuccessZone;
@@ -215,24 +275,22 @@ function getWorstZone(zones: SuccessZone[]): SuccessZone {
 }
 
 /**
- * Generate plain language progress summary.
+ * Generate plain language progress summary, naming each criterion's zone or
+ * "Not measured".
  */
 function generateProgressSummary(
-  smoothness: ZoneEvaluation,
-  lr_balance: BalanceEvaluation,
-  sub_integration: ZoneEvaluation
+  smoothness: { zone: SuccessZone | 'not_measured' },
+  lr_balance: { zone: SuccessZone | 'not_measured' },
+  sub_integration: { zone: SuccessZone | 'not_measured' }
 ): string {
-  const parts: string[] = [];
+  const label = (zone: SuccessZone | 'not_measured'): string =>
+    capitalizeFirstLetter(zone.replace('_', ' '));
 
-  parts.push("Smoothness: " + capitalizeFirstLetter(smoothness.zone.replace('_', ' ')));
-
-  if (lr_balance.max_deviation_db > 0) {
-    parts.push("L/R Balance: " + capitalizeFirstLetter(lr_balance.zone.replace('_', ' ')));
-  }
-
-  parts.push("Sub: " + capitalizeFirstLetter(sub_integration.zone.replace('_', ' ')));
-
-  return parts.join('. ') + '.';
+  return [
+    "Smoothness: " + label(smoothness.zone),
+    "L/R Balance: " + label(lr_balance.zone),
+    "Sub: " + label(sub_integration.zone)
+  ].join('. ') + '.';
 }
 
 /**
@@ -241,7 +299,7 @@ function generateProgressSummary(
  * smoothness band.
  */
 function generateLimitationNote(
-  smoothness: ZoneEvaluation,
+  smoothness: ZoneEvaluation | NotMeasuredCriterion,
   measurement: StoredMeasurement
 ): string | undefined {
   if (smoothness.zone !== 'needs_work') return undefined;

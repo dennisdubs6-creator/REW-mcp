@@ -55,6 +55,15 @@ Returns analysis with:
 - `summation_prediction` - Expected improvement at crossover
 - `recommendations` - Human-readable action items
 
+Phase alignment, timing, polarity and summation need phase data in both the
+mains and the sub measurement (REW writes 0.0 for every phase value when it has
+none). Without it, `phase_alignment_quality` is `cannot_assess`, the phase
+values are `null`, and `timing_recommendations`, `polarity_recommendation` and
+`summation_prediction` are `{ "status": "cannot_assess", "reason": "..." }`.
+No delay, polarity or alignment advice is given. In `rew_analyze_room` the
+sub section then has severity `cannot_assess` and does not count towards the
+overall severity.
+
 ## Workflow
 
 1. Measure mains solo (sub off)

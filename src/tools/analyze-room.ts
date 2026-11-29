@@ -193,15 +193,18 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
         confidence: subIntegrationInterpretation.confidence
       };
 
-      // Collect issues from sub integration recommendations
-      subIntegrationInterpretation.recommendations.forEach(rec => {
-        allIssues.push({
-          issue: rec.action,
-          severity: subIntegrationInterpretation.severity,
-          fixability: rec.fixability,
-          category: rec.category
+      // Collect issues from sub integration recommendations (none when phase cannot be assessed)
+      const subSeverity = subIntegrationInterpretation.severity;
+      if (subSeverity !== 'cannot_assess') {
+        subIntegrationInterpretation.recommendations.forEach(rec => {
+          allIssues.push({
+            issue: rec.action,
+            severity: subSeverity,
+            fixability: rec.fixability,
+            category: rec.category
+          });
         });
-      });
+      }
     }
 
     // 4. L/R Symmetry Analysis (if both L and R measurements provided)
@@ -404,8 +407,13 @@ function generateOverallSummary(
     }
   }
 
-  if (sections.sub_integration && sections.sub_integration.data.phase_inversion.is_inverted) {
-    summary += `Phase inversion detected at subwoofer crossover - polarity flip recommended. `;
+  if (sections.sub_integration) {
+    const phaseInversion = sections.sub_integration.data.phase_inversion;
+    if (phaseInversion.status === 'cannot_assess') {
+      summary += `Sub integration: cannot assess phase, polarity or delay without phase data. `;
+    } else if (phaseInversion.is_inverted) {
+      summary += `Phase inversion detected at subwoofer crossover - polarity flip recommended. `;
+    }
   }
 
   if (sections.lr_symmetry) {
@@ -441,7 +449,10 @@ function determineOverallSeverity(
 
   if (sections.peaks_nulls) severities.push(sections.peaks_nulls.severity as Severity);
   if (sections.room_modes) severities.push(sections.room_modes.severity as Severity);
-  if (sections.sub_integration) severities.push(sections.sub_integration.severity as Severity);
+  // A sub section that could not be assessed contributes no severity
+  if (sections.sub_integration && sections.sub_integration.severity !== 'cannot_assess') {
+    severities.push(sections.sub_integration.severity as Severity);
+  }
   if (sections.lr_symmetry) severities.push(sections.lr_symmetry.severity as Severity);
 
   // Issues beyond GLM scope keep their own severity (from the shared bands)

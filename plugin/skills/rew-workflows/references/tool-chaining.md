@@ -351,12 +351,14 @@ rew_optimize_room({
 
 Evaluates zone-based success criteria (good / acceptable / needs_work):
 - Smoothness: band range (max − min SPL) in 40-200 Hz, reported as `range_db`
-- L/R balance: if L/R measurements provided
-- Sub integration: if sub measurement provided
+- L/R balance: max left/right deviation; needs both `left_measurement_id` and `right_measurement_id`
+- Sub integration: band range in 40-100 Hz of `measurement_id` (the mains, sub off) and `sub_measurement_id` (the sub alone) summed with their phase; needs phase data in both
+
+A criterion whose measurements are absent (or, for the sub, have no phase data) has `zone: "not_measured"` and a `reason`, is listed in `criteria_not_measured`, and is left out of `overall_zone` and `should_stop`. Tell the user which criteria were not measured; never report them as passed.
 
 It also returns `detected_issues`, the same peak/null list (and severities) that `rew_analyze_room`, `rew_analyze_room_modes` and `get_recommendation` report.
 
-When `should_stop` is true, the room has reached "good" smoothness. Further optimization yields diminishing returns.
+When `should_stop` is true, every measured criterion is in the "good" zone. Further optimization yields diminishing returns.
 
 ### Full Optimization Loop
 

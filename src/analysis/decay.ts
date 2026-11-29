@@ -17,6 +17,7 @@
  */
 
 import type { ImpulseResponseData, DecayCharacter, Severity, ConfidenceLevel } from '../types/index.js';
+import type { NotMeasurable } from '../types/availability.js';
 
 /**
  * Schroeder curve representation
@@ -50,9 +51,13 @@ export interface RT60BandResult {
   t30_seconds: number | null;
   topt_seconds: number | null;
   edt_seconds: number | null;
-  assessment: 'excellent' | 'good' | 'acceptable' | 'problematic' | 'severe';
+  /** 'not_measurable' when no plausible decay could be fitted in the band. */
+  assessment: 'excellent' | 'good' | 'acceptable' | 'problematic' | 'severe' | 'not_measurable';
   target_seconds: number;
-  deviation_seconds: number;
+  /** Measured minus target; null when not measurable. */
+  deviation_seconds: number | null;
+  /** Why the band is not measurable, when it is not. */
+  not_measurable_reason?: string;
 }
 
 /**
@@ -517,6 +522,37 @@ function applyBandpassFilter(
   return output;
 }
 
+/** Which ISO 3382 metric a band's decay time was taken from. */
+export type DecayMethod = 't30' | 't20' | 'edt' | 'topt';
+
+/**
+ * A band's decay time, or the reason it could not be measured. There is no
+ * default: an IR that is silent, a frequency outside the analysable range, or a
+ * fit outside 0.01–10 s is reported as not measurable.
+ */
+export type DecayEstimate =
+  | { status: 'measured'; t60_seconds: number; method: DecayMethod }
+  | NotMeasurable;
+
+/** Lowest band centre frequency decay analysis accepts, Hz. */
+export const DECAY_MIN_FREQUENCY_HZ = 20;
+/** Highest band centre frequency as a fraction of Nyquist. */
+const DECAY_MAX_NYQUIST_FRACTION = 0.9;
+/** Plausible decay times, seconds (exclusive). */
+const PLAUSIBLE_DECAY_S: readonly [number, number] = [0.01, 10];
+
+interface BandDecay {
+  t20: number | null;
+  t30: number | null;
+  topt: number | null;
+  edt: number | null;
+  best: DecayEstimate;
+}
+
+function notMeasurable(reason: string): BandDecay {
+  return { t20: null, t30: null, topt: null, edt: null, best: { status: 'not_measurable', reason } };
+}
+
 /**
  * Filter IR at a specific frequency band and compute all ISO 3382 decay metrics
  */
@@ -524,18 +560,25 @@ function analyzeBandDecay(
   ir: ImpulseResponseData,
   frequency_hz: number,
   bandwidth: number = 1
-): {
-  t20: number | null;
-  t30: number | null;
-  topt: number | null;
-  edt: number | null;
-  best: number;
-} {
+): BandDecay {
   const { samples, sample_rate_hz, peak_index } = ir;
   const nyquist = sample_rate_hz / 2;
+  const freqLabel = `${Math.round(frequency_hz)} Hz`;
 
-  if (samples.length === 0 || sample_rate_hz <= 0 || frequency_hz < 20 || frequency_hz > nyquist * 0.9) {
-    return { t20: null, t30: null, topt: null, edt: null, best: 0.3 };
+  if (samples.length === 0 || sample_rate_hz <= 0) {
+    return notMeasurable('Impulse response has no samples');
+  }
+  if (frequency_hz < DECAY_MIN_FREQUENCY_HZ) {
+    return notMeasurable(`${freqLabel} is below the ${DECAY_MIN_FREQUENCY_HZ} Hz lower limit of decay analysis`);
+  }
+  const maxFrequency = nyquist * DECAY_MAX_NYQUIST_FRACTION;
+  if (frequency_hz > maxFrequency) {
+    return notMeasurable(
+      `${freqLabel} is above the ${Math.round(maxFrequency)} Hz upper limit of decay analysis at ${sample_rate_hz} Hz sample rate`
+    );
+  }
+  if (samples.every(s => s === 0)) {
+    return notMeasurable('Impulse response is silent (every sample is zero)');
   }
 
   const filteredSamples = applyBandpassFilter(
@@ -544,6 +587,9 @@ function analyzeBandDecay(
     frequency_hz,
     bandwidth
   );
+  if (filteredSamples.every(s => s === 0)) {
+    return notMeasurable(`Impulse response is silent in the ${freqLabel} band`);
+  }
 
   // Find peak in filtered data around direct sound arrival
   let filteredPeakIndex = Math.max(0, Math.min(peak_index, filteredSamples.length - 1));
@@ -569,35 +615,55 @@ function analyzeBandDecay(
   };
 
   const schroeder = buildSchroederCurve(filteredIR);
-  const validRange = (v: number | null): number | null =>
-    v !== null && isFinite(v) && v > 0.01 && v < 10 ? v : null;
+  const raw: Record<DecayMethod, number | null> = {
+    t30: calculateT30(schroeder),
+    t20: calculateT20(schroeder),
+    edt: calculateEDT(schroeder),
+    topt: calculateTopt(schroeder)
+  };
+  const plausible = (v: number | null): number | null =>
+    v !== null && isFinite(v) && v > PLAUSIBLE_DECAY_S[0] && v < PLAUSIBLE_DECAY_S[1] ? v : null;
 
-  const t30 = validRange(calculateT30(schroeder));
-  const t20 = validRange(calculateT20(schroeder));
-  const topt = validRange(calculateTopt(schroeder));
-  const edt = validRange(calculateEDT(schroeder));
+  const t30 = plausible(raw.t30);
+  const t20 = plausible(raw.t20);
+  const topt = plausible(raw.topt);
+  const edt = plausible(raw.edt);
+  const metrics = { t20, t30, topt, edt };
 
-  const best = t30 ?? t20 ?? edt ?? topt ?? 0.3;
-  return { t20, t30, topt, edt, best };
+  // Preference order: T30, T20, EDT, Topt
+  const order: DecayMethod[] = ['t30', 't20', 'edt', 'topt'];
+  const method = order.find(m => metrics[m] !== null);
+  if (method !== undefined) {
+    return { ...metrics, best: { status: 'measured', t60_seconds: metrics[method]!, method } };
+  }
+
+  const implausible = order.map(m => raw[m]).find((v): v is number => v !== null && isFinite(v) && v > 0);
+  const reason = implausible !== undefined
+    ? `Decay fit at ${freqLabel} gave an implausible ${implausible.toFixed(3)} s ` +
+      `(outside ${PLAUSIBLE_DECAY_S[0]}–${PLAUSIBLE_DECAY_S[1]} s); there is no room decay to measure in this band`
+    : `Decay at ${freqLabel} does not fall the 10 dB needed for a fit`;
+  return { ...metrics, best: { status: 'not_measurable', reason } };
 }
 
 /**
- * Estimate T60 for specific frequency band using bandpass filtering
+ * Estimate the decay time for a specific frequency band using bandpass filtering
  *
  * Per ISO 3382-1 and REW methodology:
  * 1. Apply bandpass filter centered at the target frequency
  * 2. Build Schroeder curve from filtered impulse response
- * 3. Calculate T30 (falling back to T20/EDT) from the filtered decay
+ * 3. Take T30 (falling back to T20/EDT/Topt) from the filtered decay
+ *
+ * Returns 'not_measurable' with a reason when no plausible decay can be fitted.
  *
  * @param ir - Impulse response data
  * @param frequency_hz - Center frequency for analysis
  * @param bandwidth - Filter bandwidth in octaves (default: 1)
  */
-export function estimateT60AtFrequency(
+export function estimateDecayAtFrequency(
   ir: ImpulseResponseData,
   frequency_hz: number,
   bandwidth: number = 1
-): number {
+): DecayEstimate {
   return analyzeBandDecay(ir, frequency_hz, bandwidth).best;
 }
 
@@ -629,8 +695,7 @@ export function calculateRT60Bands(
 
   while (freq <= frequencyRange[1] * 1.0001) {
     const decay = analyzeBandDecay(ir, freq, octaveFraction);
-    const measured = decay.best;
-    const assessment = assessRT60Quality(measured, target);
+    const measured = decay.best.status === 'measured' ? decay.best.t60_seconds : null;
 
     results.push({
       center_frequency_hz: Math.round(freq),
@@ -639,9 +704,10 @@ export function calculateRT60Bands(
       t30_seconds: decay.t30,
       topt_seconds: decay.topt,
       edt_seconds: decay.edt,
-      assessment,
+      assessment: measured !== null ? assessRT60Quality(measured, target) : 'not_measurable',
       target_seconds: target,
-      deviation_seconds: measured - target
+      deviation_seconds: measured !== null ? measured - target : null,
+      ...(decay.best.status === 'not_measurable' ? { not_measurable_reason: decay.best.reason } : {})
     });
 
     freq = freq * Math.pow(2, octaveFraction);

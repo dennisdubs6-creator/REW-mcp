@@ -4,9 +4,9 @@
  * Tests zone-based classification at exact boundaries:
  * - Smoothness: 3.0/3.1/5.0/5.1 dB thresholds
  * - L/R Balance: 1.0/1.1/2.0/2.1 dB thresholds
- * - Sub Integration: 4.0/6.0/6.1 dB thresholds
- * - overall_zone calculation (worst of three)
- * - should_stop logic (smoothness primary metric)
+ * - Sub Integration: mains + sub summed with phase; not measured without a sub or phase
+ * - overall_zone calculation (worst of the measured criteria)
+ * - should_stop logic (every measured criterion good)
  * - Progress summary formatting
  */
 
@@ -62,6 +62,34 @@ function createMockMeasurement(
     },
     source: 'api'
   };
+}
+
+/** A copy of `m` carrying constant (non-zero) phase, so it counts as having phase data. */
+function withPhase(m: StoredMeasurement, phaseDeg: number = 10): StoredMeasurement {
+  return {
+    ...m,
+    frequency_response: {
+      ...m.frequency_response,
+      phase_degrees: m.frequency_response.frequencies_hz.map(() => phaseDeg)
+    }
+  };
+}
+
+/** A sub measurement at `levelDb` everywhere, in phase with {@link withPhase} mains. */
+function flatSub(levelDb: number, phaseDeg: number = 10): StoredMeasurement {
+  const frequencies = Array.from({ length: 57 }, (_, i) => 20 + i * 5);
+  return {
+    id: 'sub',
+    name: 'Sub',
+    timestamp: new Date().toISOString(),
+    frequency_response: {
+      frequencies_hz: frequencies,
+      spl_db: frequencies.map(() => levelDb),
+      phase_degrees: frequencies.map(() => phaseDeg)
+    },
+    quick_stats: { variance_20_200hz_db: 0, peak_deviation_db: 0, worst_null_db: 0 },
+    source: 'api'
+  } as unknown as StoredMeasurement;
 }
 
 // ============================================================================
@@ -191,30 +219,41 @@ describe('evaluateSuccessCriteria - L/R balance zone thresholds', () => {
 // ============================================================================
 
 describe('evaluateSuccessCriteria - sub integration zone thresholds', () => {
-  it('should classify 4.0 dB as good', () => {
+  it('should be not measured without a sub measurement', () => {
     const measurement = createMockMeasurement(4.0);
     const result = evaluateSuccessCriteria(measurement);
+
+    expect(result.sub_integration.zone).toBe('not_measured');
+    expect(result.criteria_not_measured).toContain('sub_integration');
+  });
+
+  it('should be not measured when the mains or sub has no phase data', () => {
+    const measurement = createMockMeasurement(4.0); // no phase
+    const result = evaluateSuccessCriteria(measurement, { subMeasurement: flatSub(80) });
+
+    expect(result.sub_integration.zone).toBe('not_measured');
+    if (result.sub_integration.zone === 'not_measured') {
+      expect(result.sub_integration.reason).toContain('mains');
+    }
+  });
+
+  it('should classify a smooth mains + sub sum as good', () => {
+    const mains = withPhase(createMockMeasurement(0));
+    const result = evaluateSuccessCriteria(mains, { subMeasurement: flatSub(80) });
 
     expect(result.sub_integration.zone).toBe('good');
     expect(result.sub_integration.message).toContain('Smooth crossover');
   });
 
-  it('should classify a crossover range <=6 dB as acceptable or better', () => {
-    // Sub integration uses 40-100 Hz range which may have less variance than full 40-200 Hz
-    // With our sine wave pattern, actual variance in narrower band is less
-    const measurement = createMockMeasurement(10.0); // Higher input to get >4 dB in 40-100 Hz
-    const result = evaluateSuccessCriteria(measurement);
-
-    // Verify calculation uses narrower band
-    expect(result.sub_integration.range_db).toBeGreaterThan(0);
-  });
-
   it('should classify a high crossover range as needs_work', () => {
-    const measurement = createMockMeasurement(15.0); // High variance input
-    const result = evaluateSuccessCriteria(measurement);
+    // A negligible sub leaves the mains' own 40-100 Hz ripple in the sum
+    const mains = withPhase(createMockMeasurement(15.0));
+    const result = evaluateSuccessCriteria(mains, { subMeasurement: flatSub(-100) });
 
-    // With high input variance, 40-100 Hz should also show high variance
-    expect(result.sub_integration.range_db).toBeGreaterThan(0);
+    expect(result.sub_integration.zone).toBe('needs_work');
+    if (result.sub_integration.zone !== 'not_measured') {
+      expect(result.sub_integration.range_db).toBeGreaterThan(6);
+    }
   });
 });
 
@@ -224,11 +263,15 @@ describe('evaluateSuccessCriteria - sub integration zone thresholds', () => {
 
 describe('evaluateSuccessCriteria - overall_zone calculation', () => {
   it('should return good when all metrics are good', () => {
-    const measurement = createMockMeasurement(3.0);
+    const measurement = withPhase(createMockMeasurement(3.0));
     const leftMeasurement = createMockMeasurement(3.0, 'left');
     const rightMeasurement = createMockMeasurement(3.0, 'right');
 
-    const result = evaluateSuccessCriteria(measurement, { leftMeasurement, rightMeasurement });
+    const result = evaluateSuccessCriteria(measurement, {
+      leftMeasurement,
+      rightMeasurement,
+      subMeasurement: flatSub(80)
+    });
 
     expect(result.smoothness.zone).toBe('good');
     expect(result.lr_balance.zone).toBe('good');
@@ -289,7 +332,7 @@ describe('evaluateSuccessCriteria - should_stop logic', () => {
     expect(result.should_stop).toBe(false);
   });
 
-  it('should stop even when L/R balance needs work (smoothness is primary)', () => {
+  it('should not stop when measured L/R balance needs work, even with good smoothness', () => {
     const measurement = createMockMeasurement(3.0);
     const leftMeasurement = createMockMeasurement(3.0, 'left');
 
@@ -310,7 +353,17 @@ describe('evaluateSuccessCriteria - should_stop logic', () => {
 
     expect(result.smoothness.zone).toBe('good');
     expect(result.lr_balance.zone).toBe('needs_work');
-    expect(result.should_stop).toBe(true); // Smoothness is primary
+    expect(result.should_stop).toBe(false); // every measured criterion counts
+  });
+
+  it('should not stop when nothing was measured', () => {
+    const empty = createMockMeasurement(3.0);
+    empty.frequency_response = { frequencies_hz: [1000, 2000], spl_db: [80, 80] } as FrequencyResponseData;
+    const result = evaluateSuccessCriteria(empty);
+
+    expect(result.smoothness.zone).toBe('not_measured');
+    expect(result.overall_zone).toBe('not_measured');
+    expect(result.should_stop).toBe(false);
   });
 });
 
@@ -374,27 +427,28 @@ describe('evaluateSuccessCriteria - message formatting', () => {
 // ============================================================================
 
 describe('evaluateSuccessCriteria - options handling', () => {
-  it('should handle missing L/R measurements gracefully', () => {
+  it('should report missing L/R measurements as not measured', () => {
     const measurement = createMockMeasurement(4);
     const result = evaluateSuccessCriteria(measurement);
 
-    expect(result.lr_balance.zone).toBe('good');
-    expect(result.lr_balance.message).toContain('not provided');
+    expect(result.lr_balance.zone).toBe('not_measured');
+    expect(result.lr_balance.message).toContain('Not measured');
+    expect(result.criteria_not_measured).toEqual(['lr_balance', 'sub_integration']);
   });
 
-  it('should handle missing sub measurement gracefully', () => {
+  it('should report a missing sub measurement as not measured', () => {
     const measurement = createMockMeasurement(4);
     const result = evaluateSuccessCriteria(measurement);
 
-    // Should use main measurement crossover region range
-    expect(result.sub_integration.range_db).toBeGreaterThanOrEqual(0);
+    expect(result.sub_integration.zone).toBe('not_measured');
+    expect(result.progress_summary).toContain('Sub: Not measured');
   });
 
   it('should accept all optional measurements', () => {
-    const measurement = createMockMeasurement(3);
+    const measurement = withPhase(createMockMeasurement(3));
     const leftMeasurement = createMockMeasurement(3, 'left');
     const rightMeasurement = createMockMeasurement(3, 'right');
-    const subMeasurement = createMockMeasurement(3, 'sub');
+    const subMeasurement = flatSub(80);
 
     const result = evaluateSuccessCriteria(measurement, {
       leftMeasurement,

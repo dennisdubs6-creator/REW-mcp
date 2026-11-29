@@ -99,7 +99,7 @@ export function AnalysisPane({
             <Box key={i} gap={1}>
               <Text dimColor>{band.band}:</Text>
               <Text>
-                T60={band.avg_t60_seconds.toFixed(2)}s (target {band.target_t60_seconds.toFixed(2)}s)
+                T60={band.avg_t60_seconds !== null ? `${band.avg_t60_seconds.toFixed(2)}s` : 'not measurable'} (target {band.target_t60_seconds.toFixed(2)}s)
               </Text>
             </Box>
           ))}

@@ -29,6 +29,7 @@ import {
   type SuccessCriteriaResult
 } from '../optimization/success-criteria.js';
 import type { ToolResponse, RoomDimensions, StoredMeasurement } from '../types/index.js';
+import type { CannotAssess } from '../types/availability.js';
 import type { IssueList } from '../types/issues.js';
 import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
 import type { PlacementRecommendation } from '../optimization/types.js';
@@ -61,7 +62,7 @@ export const OptimizeRoomInputSchema = z.object({
   right_measurement_id: z.string().optional()
     .describe('Right channel measurement for L/R analysis'),
   sub_measurement_id: z.string().optional()
-    .describe('Subwoofer measurement for integration analysis'),
+    .describe('Subwoofer measurement (sub alone) for integration analysis; measurement_id is then the mains alone. Needs phase data in both.'),
   room_dimensions: z.object({
     length: z.number().positive(),
     width: z.number().positive(),
@@ -84,6 +85,8 @@ export interface GetRecommendationResult {
   detected_issues: IssueList;
   /** Max left/right deviation in the balance band, when L/R measurements were given. */
   lr_deviation_db?: number;
+  /** Present when a sub measurement was given but its integration could not be assessed (no phase data). */
+  sub_integration?: CannotAssess;
   next_steps: string;
 }
 
@@ -190,7 +193,7 @@ async function getRecommendation(
   nulls.forEach(n => {
     const sbir = classifySBIR(n);
     allIssues.push({
-      issue: `${sbir.is_sbir ? 'SBIR null' : 'Null'} at ${n.frequency_hz.toFixed(0)} Hz (${n.depth_db.toFixed(1)} dB, Q: ${n.q_factor.toFixed(1)})`,
+      issue: `${sbir.is_sbir ? 'SBIR null' : 'Null'} at ${n.frequency_hz.toFixed(0)} Hz (${n.depth_db.toFixed(1)} dB, Q: ${typeof n.q_factor === 'number' ? n.q_factor.toFixed(1) : n.q_factor})`,
       severity: n.severity,
       fixability: 'placement',
       category: sbir.is_sbir ? 'sbir' : 'null'
@@ -230,6 +233,7 @@ async function getRecommendation(
 
   // 3. Sub integration analysis (if provided)
   let subAnalysisResult: SubIntegrationAnalysis | undefined;
+  let subNotAssessed: CannotAssess | undefined;
   if (input.sub_measurement_id) {
     const subMeasurement = measurementStore.get(input.sub_measurement_id);
     if (!subMeasurement) {
@@ -245,10 +249,15 @@ async function getRecommendation(
       subMeasurement.frequency_response
     );
 
-    // Check phase/polarity issues
-    if (subAnalysisResult.polarity_recommendation.invert_recommended) {
+    const polarity = subAnalysisResult.polarity_recommendation;
+    const summation = subAnalysisResult.summation_prediction;
+    const phaseDifferenceDeg = subAnalysisResult.crossover_analysis.phase_difference_deg;
+    if (polarity.status === 'cannot_assess') subNotAssessed = polarity;
+
+    // Check phase/polarity issues (only with phase data)
+    if (polarity.status === 'assessed' && polarity.invert_recommended && phaseDifferenceDeg !== null) {
       allIssues.push({
-        issue: `Phase inversion detected at ${subAnalysisResult.crossover_analysis.detected_crossover_hz.toFixed(0)} Hz (${subAnalysisResult.crossover_analysis.phase_difference_deg.toFixed(0)}° difference)`,
+        issue: `Phase inversion detected at ${subAnalysisResult.crossover_analysis.detected_crossover_hz.toFixed(0)} Hz (${phaseDifferenceDeg.toFixed(0)}° difference)`,
         severity: 'significant',
         fixability: 'settings',
         category: 'sub_integration'
@@ -256,10 +265,10 @@ async function getRecommendation(
     }
 
     // Check crossover summation (positive current_dip_at_crossover_db indicates a dip)
-    if (subAnalysisResult.summation_prediction.current_dip_at_crossover_db > 3) {
+    if (summation.status === 'assessed' && summation.current_dip_at_crossover_db > 3) {
       allIssues.push({
-        issue: `Crossover dip at ${subAnalysisResult.crossover_analysis.detected_crossover_hz.toFixed(0)} Hz (${subAnalysisResult.summation_prediction.current_dip_at_crossover_db.toFixed(1)} dB)`,
-        severity: subAnalysisResult.summation_prediction.current_dip_at_crossover_db > 6 ? 'significant' : 'moderate',
+        issue: `Crossover dip at ${subAnalysisResult.crossover_analysis.detected_crossover_hz.toFixed(0)} Hz (${summation.current_dip_at_crossover_db.toFixed(1)} dB)`,
+        severity: summation.current_dip_at_crossover_db > 6 ? 'significant' : 'moderate',
         fixability: 'settings',
         category: 'sub_integration'
       });
@@ -274,7 +283,8 @@ async function getRecommendation(
         recommendation: {
           element: 'listening_position',
           action: 'No significant issues detected - room response is well optimized',
-          reason: 'All measurements show good frequency response within target thresholds',
+          reason: 'All measurements show good frequency response within target thresholds' +
+            (subNotAssessed ? '. Sub integration was not assessed: ' + subNotAssessed.reason : ''),
           confidence: 'high',
           expected_improvement: 'Response is already optimal',
           issue_frequency_hz: 0,
@@ -285,6 +295,7 @@ async function getRecommendation(
         total_issues: 0,
         detected_issues: detected.list,
         lr_deviation_db: lrDeviationDb,
+        sub_integration: subNotAssessed,
         next_steps: 'Run check_progress to confirm you have reached target. Consider fine-tuning if desired.'
       }
     };
@@ -301,11 +312,14 @@ async function getRecommendation(
 
   if (topIssue.category === 'sub_integration') {
     // Generate subwoofer recommendation with exact phase/boundary/crossover context
-    const phaseInfo = subAnalysisResult
+    // Sub issues are raised only from assessed phase data, so both are present here
+    const polarity = subAnalysisResult?.polarity_recommendation;
+    const phaseDifferenceDeg = subAnalysisResult?.crossover_analysis.phase_difference_deg;
+    const phaseInfo = polarity?.status === 'assessed' && typeof phaseDifferenceDeg === 'number'
       ? {
-          is_inverted: subAnalysisResult.polarity_recommendation.invert_recommended,
-          phase_difference_deg: subAnalysisResult.crossover_analysis.phase_difference_deg,
-          expected_improvement_db: subAnalysisResult.polarity_recommendation.expected_improvement_db
+          is_inverted: polarity.invert_recommended,
+          phase_difference_deg: phaseDifferenceDeg,
+          expected_improvement_db: polarity.expected_improvement_db
         }
       : undefined;
 
@@ -331,6 +345,7 @@ async function getRecommendation(
       total_issues: allIssues.length,
       detected_issues: detected.list,
       lr_deviation_db: lrDeviationDb,
+      sub_integration: subNotAssessed,
       next_steps: 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.'
     }
   };
@@ -417,11 +432,12 @@ async function validateAdjustmentAction(
  * Check overall progress toward target criteria.
  *
  * Evaluates zone-based success criteria:
- * - smoothness (40-200 Hz variance)
- * - L/R balance (if measurements provided)
- * - sub integration (if sub measurement provided)
+ * - smoothness (40-200 Hz band range)
+ * - L/R balance (needs both left and right measurements)
+ * - sub integration (mains + sub summed with phase; needs a sub with phase data)
  *
- * Returns should_stop flag when smoothness reaches 'good' zone.
+ * Criteria without their measurements are 'not_measured' and excluded from
+ * the verdict. should_stop is true when every measured criterion is 'good'.
  */
 async function checkProgressAction(
   input: OptimizeRoomInput

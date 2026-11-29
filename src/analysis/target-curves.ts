@@ -44,12 +44,19 @@ export interface WorstDeviation {
 }
 
 export interface TargetDeviationResult {
+  status: 'evaluated';
   target_used: string;
   alignment_offset_db: number;
   deviation_statistics: TargetDeviationStatistics;
   by_band: BandDeviation[];
   worst_deviations: WorstDeviation[];
   overall_grade: 'excellent' | 'good' | 'acceptable' | 'needs_work' | 'poor';
+}
+
+/** The evaluation range held no measurement points, so there is nothing to grade. */
+export interface TargetCannotEvaluate {
+  status: 'cannot_evaluate';
+  reason: string;
 }
 
 // ============================================================================
@@ -374,7 +381,7 @@ export function calculateTargetDeviation(
     alignment_range_hz?: [number, number];
     evaluation_range_hz?: [number, number];
   } = {}
-): TargetDeviationResult {
+): TargetDeviationResult | TargetCannotEvaluate {
   const evalRange = options.evaluation_range_hz || [20, 20000];
   
   // Align on the average level over the alignment band
@@ -401,20 +408,11 @@ export function calculateTargetDeviation(
   }
   
   if (deviations.length === 0) {
+    const f = measurement.frequencies_hz;
+    const measured = f.length > 0 ? ` (measurement covers ${f[0]}-${f[f.length - 1]} Hz)` : '';
     return {
-      target_used: target.name,
-      alignment_offset_db: alignmentOffset,
-      deviation_statistics: {
-        average_deviation_db: 0,
-        max_positive_deviation_db: 0,
-        max_negative_deviation_db: 0,
-        rms_deviation_db: 0,
-        max_positive_frequency_hz: 0,
-        max_negative_frequency_hz: 0
-      },
-      by_band: [],
-      worst_deviations: [],
-      overall_grade: 'acceptable'
+      status: 'cannot_evaluate',
+      reason: `No measurement points fall in the evaluation range ${evalRange[0]}-${evalRange[1]} Hz${measured}`
     };
   }
   
@@ -496,6 +494,7 @@ export function calculateTargetDeviation(
   };
   
   return {
+    status: 'evaluated',
     target_used: target.name,
     alignment_offset_db: Math.round(alignmentOffset * 10) / 10,
     deviation_statistics: stats,

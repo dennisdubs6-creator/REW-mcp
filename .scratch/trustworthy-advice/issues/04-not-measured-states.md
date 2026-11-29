@@ -4,11 +4,11 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Decay reports 'not measurable' with a reason where it used to fall back to 0.3 s (silent IR, out-of-range frequency, implausible fit)
-- [ ] Sub integration with no phase data reports 'cannot assess' for phase, polarity and delay, and never 'excellent'
-- [ ] The progress check lists left/right symmetry and sub integration as 'not measured' when those measurements are absent, and excludes them from the overall verdict
-- [ ] The stop-optimising signal depends on every criterion that was measured
-- [ ] Target comparison over an empty evaluation range returns an error state, not 'acceptable'
-- [ ] Full suite and lint pass
+- [x] Decay reports 'not measurable' with a reason where it used to fall back to 0.3 s (silent IR, out-of-range frequency, implausible fit)
+- [x] Sub integration with no phase data reports 'cannot assess' for phase, polarity and delay, and never 'excellent'
+- [x] The progress check lists left/right symmetry and sub integration as 'not measured' when those measurements are absent, and excludes them from the overall verdict
+- [x] The stop-optimising signal depends on every criterion that was measured
+- [x] Target comparison over an empty evaluation range returns an error state, not 'acceptable'
+- [x] Full suite and lint pass

@@ -32,7 +32,7 @@ export const TargetCompareInputSchema = z.object({
     .refine(([low, high]) => low < high, { message: 'alignment_range_hz must be [min, max] with min < max' })
     .describe('Frequency band [min, max] Hz whose average level is aligned to the target. Falls back to the whole measurement if it has no points in the band.'),
   evaluation_range_hz: z.array(z.number()).length(2).default([20, 20000])
-    .describe('Frequency range for evaluation [min, max]')
+    .describe('Frequency range for evaluation [min, max]. A range holding no measurement points returns a cannot-evaluate error.')
 });
 
 export type TargetCompareInput = z.infer<typeof TargetCompareInputSchema>;
@@ -186,6 +186,14 @@ export async function executeTargetCompare(input: TargetCompareInput): Promise<T
         evaluation_range_hz: validated.evaluation_range_hz as [number, number]
       }
     );
+    if (result.status === 'cannot_evaluate') {
+      return {
+        status: 'error',
+        error_type: 'insufficient_data',
+        message: `Cannot evaluate against the target: ${result.reason}`,
+        suggestion: 'Choose an evaluation_range_hz [min, max] with min < max inside the measured frequency range'
+      };
+    }
 
     // Generate recommendations
     const recommendations = generateRecommendations(result);

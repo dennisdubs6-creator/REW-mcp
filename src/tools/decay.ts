@@ -7,7 +7,7 @@
 import { z } from 'zod';
 import { measurementStore } from '../store/measurement.js';
 import {
-  estimateT60AtFrequency,
+  estimateDecayAtFrequency,
   classifyDecayCharacter,
   classifyDecaySeverity
 } from '../analysis/index.js';
@@ -41,18 +41,26 @@ export interface DecayResult {
     t60_seconds: number;
     assessment: string;
   }>;
+  /** Frequencies where no decay time could be measured, each with the reason. */
+  not_measurable_frequencies: Array<{
+    frequency_hz: number;
+    reason: string;
+  }>;
   frequency_band_summary: Array<{
     band: string;
     range_hz: [number, number];
-    avg_t60_seconds: number;
+    /** Mean of the measured decay times in the band; null when none was measurable. */
+    avg_t60_seconds: number | null;
     assessment: string;
     target_t60_seconds: number;
   }>;
   overall_assessment: {
-    quality: 'good' | 'acceptable' | 'needs_improvement' | 'poor';
+    /** 'not_measurable' when no analysed frequency gave a decay time. */
+    quality: 'good' | 'acceptable' | 'needs_improvement' | 'poor' | 'not_measurable';
     primary_issue_hz?: number;
     dominant_problem?: string;
-    average_bass_t60_seconds: number;
+    /** Null when no decay time was measurable. */
+    average_bass_t60_seconds: number | null;
   };
   recommendations: Array<{
     priority: number;
@@ -108,10 +116,16 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
 
     const problematic: ProblematicDecay[] = [];
     const acceptable: Array<{ frequency_hz: number; t60_seconds: number; assessment: string }> = [];
+    const notMeasurable: DecayResult['not_measurable_frequencies'] = [];
     const t60ByFreq = new Map<number, number>();
 
     for (const freq of testFrequencies) {
-      const t60 = estimateT60AtFrequency(measurement.impulse_response, freq);
+      const decay = estimateDecayAtFrequency(measurement.impulse_response, freq);
+      if (decay.status === 'not_measurable') {
+        notMeasurable.push({ frequency_hz: freq, reason: decay.reason });
+        continue;
+      }
+      const t60 = decay.t60_seconds;
       t60ByFreq.set(freq, t60);
       const severity = classifyDecaySeverity(t60, threshold);
 
@@ -142,7 +156,7 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
     // Sort problematic frequencies by worst decay time first
     problematic.sort((a, b) => b.t60_seconds - a.t60_seconds);
 
-    // Band summary (only include bands that contain analyzed frequencies to avoid NaN)
+    // Band summary (only bands that contain analyzed frequencies; measured values only)
     const bands = [
       { name: 'Deep Bass', range: [20, 60] as [number, number], target: 0.35 },
       { name: 'Bass', range: [60, 200] as [number, number], target: 0.3 },
@@ -153,7 +167,18 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
       .map(band => {
         const freqsInBand = testFrequencies.filter(f => f >= band.range[0] && f <= band.range[1]);
         if (freqsInBand.length === 0) return null;
-        const t60Values = freqsInBand.map(f => t60ByFreq.get(f)!);
+        const t60Values = freqsInBand
+          .map(f => t60ByFreq.get(f))
+          .filter((t): t is number => t !== undefined);
+        if (t60Values.length === 0) {
+          return {
+            band: band.name,
+            range_hz: band.range,
+            avg_t60_seconds: null,
+            assessment: 'Not measurable',
+            target_t60_seconds: band.target
+          };
+        }
         const avgT60 = t60Values.reduce((a, b) => a + b, 0) / t60Values.length;
 
         return {
@@ -166,15 +191,20 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
       })
       .filter((b): b is NonNullable<typeof b> => b !== null);
 
-    // Overall assessment (avoid division by zero / NaN when bass bands excluded)
-    const bassBands = bandSummary.filter(b => b.band.includes('Bass'));
+    // Overall assessment from measured values only (null when nothing was measurable)
+    const bassAverages = bandSummary
+      .filter(b => b.band.includes('Bass'))
+      .map(b => b.avg_t60_seconds)
+      .filter((t): t is number => t !== null);
     const allT60s = Array.from(t60ByFreq.values());
-    const avgBassT60 = bassBands.length > 0
-      ? bassBands.reduce((sum, b) => sum + b.avg_t60_seconds, 0) / bassBands.length
-      : (allT60s.length > 0 ? allT60s.reduce((a, b) => a + b, 0) / allT60s.length : 0);
+    const mean = (values: number[]): number => values.reduce((a, b) => a + b, 0) / values.length;
+    const avgBassT60 = bassAverages.length > 0
+      ? mean(bassAverages)
+      : (allT60s.length > 0 ? mean(allT60s) : null);
 
-    let quality: 'good' | 'acceptable' | 'needs_improvement' | 'poor';
-    if (problematic.length === 0) quality = 'good';
+    let quality: DecayResult['overall_assessment']['quality'];
+    if (allT60s.length === 0) quality = 'not_measurable';
+    else if (problematic.length === 0) quality = 'good';
     else if (problematic.filter(p => p.severity === 'significant').length === 0) quality = 'acceptable';
     else if (problematic.filter(p => p.severity === 'significant').length <= 2) quality = 'needs_improvement';
     else quality = 'poor';
@@ -205,6 +235,7 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
       },
       problematic_frequencies: problematic,
       acceptable_frequencies: acceptable,
+      not_measurable_frequencies: notMeasurable,
       frequency_band_summary: bandSummary,
       overall_assessment: {
         quality,

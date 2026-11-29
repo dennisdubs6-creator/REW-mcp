@@ -57,9 +57,10 @@ Call `rew_optimize_room` with action `check_progress` and the latest measurement
 
 Present the progress assessment:
 - Smoothness zone (how close to the +/-3 dB target)
-- L/R balance status (if applicable)
-- Sub integration status (if applicable)
-- Whether the `should_stop` flag is set (response is in the "good" zone)
+- L/R balance status (needs both left and right measurements)
+- Sub integration status (needs a sub measurement with phase data)
+- Any criteria listed in `criteria_not_measured`, with their `reason`: say they were not measured, not that they passed
+- Whether the `should_stop` flag is set (every measured criterion is in the "good" zone)
 
 ### 5. Continue or Stop
 

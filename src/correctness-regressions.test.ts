@@ -10,7 +10,7 @@ import {
   generateETC,
   calculateEDT,
   calculateT30,
-  estimateT60AtFrequency,
+  estimateDecayAtFrequency,
   calculateRT60Bands
 } from './analysis/decay.js';
 import { detectNulls } from './analysis/peaks-nulls.js';
@@ -107,8 +107,12 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
         duration_s: duration
       };
 
-      const t60High = estimateT60AtFrequency(ir, 16000, 1);
-      const t60Low = estimateT60AtFrequency(ir, 250, 1);
+      const decayHigh = estimateDecayAtFrequency(ir, 16000, 1);
+      const decayLow = estimateDecayAtFrequency(ir, 250, 1);
+      expect(decayHigh.status).toBe('measured');
+      expect(decayLow.status).toBe('measured');
+      const t60High = decayHigh.status === 'measured' ? decayHigh.t60_seconds : NaN;
+      const t60Low = decayLow.status === 'measured' ? decayLow.t60_seconds : NaN;
 
       expect(isFinite(t60High)).toBe(true);
       expect(t60High).toBeGreaterThan(0.4);
@@ -365,16 +369,17 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
       const freqs: number[] = [];
       for (let f = 20; f <= 300; f += 5) freqs.push(f);
 
+      // Phase all 0 means "no phase data" (REW's export), so the mains carry a 10 deg reference
       const mains: FrequencyResponseData = {
         frequencies_hz: freqs,
         spl_db: freqs.map(f => (f >= 80 ? 80 : 80 - 12 * Math.log2(80 / f))),
-        phase_degrees: freqs.map(() => 0)
+        phase_degrees: freqs.map(() => 10)
       };
       // Sub is 180 deg inverted relative to mains across crossover
       const sub: FrequencyResponseData = {
         frequencies_hz: freqs,
         spl_db: freqs.map(f => (f <= 80 ? 80 : 80 - 24 * Math.log2(f / 80))),
-        phase_degrees: freqs.map(() => 180)
+        phase_degrees: freqs.map(() => 190)
       };
 
       const analysis = analyzeSubIntegration(mains, sub, { crossover_hz: 80 });
@@ -424,13 +429,14 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
       const mainFR: FrequencyResponseData = {
         frequencies_hz: freqs,
         spl_db: freqs.map(f => (f >= 80 ? 80 : 80 - 12 * Math.log2(80 / f))),
-        phase_degrees: freqs.map(() => 0)
+        phase_degrees: freqs.map(() => 10)
       };
-      // 110 deg out of phase => dip > 3 dB at crossover, not full 180 inversion
+      // 150 deg out of phase => dip > 3 dB at crossover, not full 180 inversion
+      // (phase all 0 means "no phase data", so the mains carry a 10 deg reference)
       const subFR: FrequencyResponseData = {
         frequencies_hz: freqs,
         spl_db: freqs.map(f => (f <= 80 ? 80 : 80 - 24 * Math.log2(f / 80))),
-        phase_degrees: freqs.map(() => 150)
+        phase_degrees: freqs.map(() => 160)
       };
 
       measurementStore.store(makeStoredMeasurement('main_xover', mainFR));

@@ -276,13 +276,18 @@ describe('Subwoofer Integration Analysis', () => {
       expect(analysis.polarity_recommendation.current_polarity).toBe('inverted');
     });
 
-    it('should warn about missing phase data', () => {
+    it('should report phase, polarity, delay and summation as cannot assess without phase data', () => {
       const mains = createTestFR([80, 100, 120], [70, 70, 70]); // No phase
       const sub = createTestFR([80, 100, 120], [70, 70, 70]); // No phase
       
       const analysis = analyzeSubIntegration(mains, sub);
       
-      expect(analysis.warnings.some(w => w.includes('Phase data'))).toBe(true);
+      expect(analysis.warnings.some(w => /phase data/i.test(w))).toBe(true);
+      expect(analysis.crossover_analysis.phase_alignment_quality).toBe('cannot_assess');
+      expect(analysis.timing_recommendations.status).toBe('cannot_assess');
+      expect(analysis.polarity_recommendation.status).toBe('cannot_assess');
+      expect(analysis.summation_prediction.status).toBe('cannot_assess');
+      expect(analysis.confidence).toBe('low');
     });
 
     it('should predict summation improvement', () => {

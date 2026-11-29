@@ -178,7 +178,7 @@ Stop adding treatment when:
 - RT60 is within the target range across all frequency bands (verify with `rew_analyze_decay`)
 - The bass-to-mid RT60 ratio is below 1.5x
 - `rew_compare_to_target` shows the response is within 6 dB of the chosen target curve across all bands
-- `rew_optimize_room` with `check_progress` action reports "should_stop" or the smoothness criterion reaches the "good" zone
+- `rew_optimize_room` with `check_progress` action reports `should_stop` (every measured criterion in the "good" zone)
 - Subjective listening confirms the room sounds controlled but not dead -- transients are clean, stereo imaging is stable, and bass notes are defined rather than boomy or ringing
 
 Avoid the temptation to continue adding treatment in pursuit of perfection. Diminishing returns set in quickly once the major problems are addressed. At that point, speaker and listener positioning (guided by `rew_optimize_room`) and GLM calibration provide more return than additional treatment.

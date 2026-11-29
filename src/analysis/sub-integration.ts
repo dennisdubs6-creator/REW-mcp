@@ -6,19 +6,24 @@
  */
 
 import type { FrequencyResponseData, ImpulseResponseData, ConfidenceLevel } from '../types/index.js';
+import type { CannotAssess } from '../types/availability.js';
 
 export interface CrossoverAnalysis {
   detected_crossover_hz: number;
   mains_rolloff_hz: number;
   sub_rolloff_hz: number;
   overlap_range_hz: [number, number];
-  phase_at_crossover_mains_deg: number;
-  phase_at_crossover_sub_deg: number;
-  phase_difference_deg: number;
-  phase_alignment_quality: 'excellent' | 'good' | 'fair' | 'poor';
+  /** Phase values are null, and the quality 'cannot_assess', when either measurement has no phase data. */
+  phase_at_crossover_mains_deg: number | null;
+  phase_at_crossover_sub_deg: number | null;
+  phase_difference_deg: number | null;
+  phase_alignment_quality: 'excellent' | 'good' | 'fair' | 'poor' | 'cannot_assess';
+  /** Why phase could not be assessed, when it could not. */
+  phase_unavailable_reason?: string;
 }
 
 export interface TimingRecommendation {
+  status: 'assessed';
   current_delay_ms: number;
   optimal_delay_ms: number;
   adjustment_needed_ms: number;
@@ -27,6 +32,7 @@ export interface TimingRecommendation {
 }
 
 export interface PolarityRecommendation {
+  status: 'assessed';
   current_polarity: 'normal' | 'inverted';
   recommended_polarity: 'normal' | 'inverted';
   invert_recommended: boolean;
@@ -35,16 +41,21 @@ export interface PolarityRecommendation {
 }
 
 export interface SummationPrediction {
+  status: 'assessed';
   current_dip_at_crossover_db: number;
   predicted_dip_after_optimization_db: number;
   improvement_db: number;
 }
 
+/**
+ * Sub integration. Timing, polarity and summation are phase statements: each
+ * is 'cannot_assess', with the reason, when either measurement lacks phase data.
+ */
 export interface SubIntegrationAnalysis {
   crossover_analysis: CrossoverAnalysis;
-  timing_recommendations: TimingRecommendation;
-  polarity_recommendation: PolarityRecommendation;
-  summation_prediction: SummationPrediction;
+  timing_recommendations: TimingRecommendation | CannotAssess;
+  polarity_recommendation: PolarityRecommendation | CannotAssess;
+  summation_prediction: SummationPrediction | CannotAssess;
   confidence: ConfidenceLevel;
   warnings: string[];
 }
@@ -241,6 +252,33 @@ function calculatePhaseDifference(phase1: number, phase2: number): number {
 }
 
 /**
+ * True when a measurement carries phase data. REW writes 0.0 for every point
+ * when it has none.
+ */
+export function hasPhaseData(fr: FrequencyResponseData): boolean {
+  // Guard: measurements built outside the parser may omit the array entirely
+  return Array.isArray(fr.phase_degrees) && fr.phase_degrees.some(p => p !== 0);
+}
+
+/**
+ * Why phase, polarity and delay cannot be assessed for this mains/sub pair, or
+ * null when both measurements carry phase data.
+ */
+export function missingPhaseReason(
+  mains: FrequencyResponseData,
+  sub: FrequencyResponseData
+): string | null {
+  const missing = [
+    ...(hasPhaseData(mains) ? [] : ['mains']),
+    ...(hasPhaseData(sub) ? [] : ['sub'])
+  ];
+  if (missing.length === 0) return null;
+  return `No phase data in the ${missing.join(' and ')} measurement${missing.length > 1 ? 's' : ''} ` +
+    '(every phase value is 0). Phase alignment, polarity, delay and summation need phase for both mains and sub; ' +
+    're-export the measurements from REW with phase included.';
+}
+
+/**
  * Estimate crossover frequency from mains and sub measurements
  */
 export function estimateCrossoverFrequency(
@@ -276,15 +314,30 @@ export function analyzeCrossover(
   // Find rolloff points
   const subHighRolloff = findRolloffFrequency(sub, -3, 'ascending');
   const mainsLowRolloff = findRolloffFrequency(mains, -3, 'descending');
+
+  // Determine overlap range
+  const overlapLow = Math.min(subHighRolloff, mainsLowRolloff) * 0.5;
+  const overlapHigh = Math.max(subHighRolloff, mainsLowRolloff) * 1.5;
+
+  const noPhase = missingPhaseReason(mains, sub);
+  if (noPhase !== null) {
+    return {
+      detected_crossover_hz: detectedCrossover,
+      mains_rolloff_hz: mainsLowRolloff,
+      sub_rolloff_hz: subHighRolloff,
+      overlap_range_hz: [overlapLow, overlapHigh],
+      phase_at_crossover_mains_deg: null,
+      phase_at_crossover_sub_deg: null,
+      phase_difference_deg: null,
+      phase_alignment_quality: 'cannot_assess',
+      phase_unavailable_reason: noPhase
+    };
+  }
   
   // Get phase at crossover
   const phaseMainsAtCrossover = interpolatePhase(mains, detectedCrossover);
   const phaseSubAtCrossover = interpolatePhase(sub, detectedCrossover);
   const phaseDifference = calculatePhaseDifference(phaseSubAtCrossover, phaseMainsAtCrossover);
-  
-  // Determine overlap range
-  const overlapLow = Math.min(subHighRolloff, mainsLowRolloff) * 0.5;
-  const overlapHigh = Math.max(subHighRolloff, mainsLowRolloff) * 1.5;
   
   // Assess phase alignment quality
   let phaseQuality: 'excellent' | 'good' | 'fair' | 'poor';
@@ -374,6 +427,7 @@ export function calculateOptimalDelay(
   }
 
   return {
+    status: 'assessed',
     current_delay_ms: currentDelayMs,
     optimal_delay_ms: Math.round(optimalDelayMs * 10) / 10,
     adjustment_needed_ms: Math.round((optimalDelayMs - currentDelayMs) * 10) / 10,
@@ -418,6 +472,7 @@ export function analyzePolarity(
   const shouldInvert = improvement > 1; // Only recommend if improvement > 1 dB
 
   return {
+    status: 'assessed',
     current_polarity: currentPolarity,
     recommended_polarity: shouldInvert
       ? (currentPolarity === 'normal' ? 'inverted' : 'normal')
@@ -530,19 +585,26 @@ export function analyzeSubIntegration(
     overallConfidence = 'low';
   }
   
-  // Check for phase data
-  const mainsHasPhase = mains.phase_degrees.some(p => p !== 0);
-  const subHasPhase = sub.phase_degrees.some(p => p !== 0);
-  if (!mainsHasPhase || !subHasPhase) {
-    warnings.push('Phase data is limited or missing - results may be less accurate');
-    overallConfidence = 'medium';
-  }
-  
   const currentDelayMs = options.current_sub_delay_ms || 0;
   const currentPolarity = options.current_sub_polarity || 'normal';
   
   // Analyze crossover
   const crossoverAnalysis = analyzeCrossover(mains, sub, options.crossover_hz);
+
+  // Phase, polarity, delay and summation all need phase data on both sides
+  const noPhase = missingPhaseReason(mains, sub);
+  if (noPhase !== null) {
+    const cannotAssess: CannotAssess = { status: 'cannot_assess', reason: noPhase };
+    warnings.push(noPhase);
+    return {
+      crossover_analysis: crossoverAnalysis,
+      timing_recommendations: cannotAssess,
+      polarity_recommendation: cannotAssess,
+      summation_prediction: cannotAssess,
+      confidence: 'low',
+      warnings
+    };
+  }
 
   // Get polarity recommendation first so timing accounts for any recommended 180-deg flip
   const polarityRecommendation = analyzePolarity(
@@ -580,6 +642,7 @@ export function analyzeSubIntegration(
   const optimizedDip = calculateDipAtCrossover(optimizedCombined, crossoverAnalysis.detected_crossover_hz);
   
   const summationPrediction: SummationPrediction = {
+    status: 'assessed',
     current_dip_at_crossover_db: Math.round(currentDip * 10) / 10,
     predicted_dip_after_optimization_db: Math.round(optimizedDip * 10) / 10,
     improvement_db: Math.round((currentDip - optimizedDip) * 10) / 10

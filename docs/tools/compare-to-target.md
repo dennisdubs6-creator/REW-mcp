@@ -51,7 +51,7 @@ Supports built-in curves and custom house curves.
     "evaluation_range_hz": {
       "type": "array",
       "default": [20, 20000],
-      "description": "Frequency range for evaluation"
+      "description": "Frequency range for evaluation [min, max]. A range holding no measurement points returns a cannot-evaluate error."
     }
   },
   "required": ["measurement_id"]
@@ -75,6 +75,11 @@ Returns deviation analysis:
 - `worst_deviations` - Up to 5 distinct features (one entry per contiguous run deviating at least 1 dB in the same direction, at its most extreme point), largest first
 - `overall_grade` - excellent/good/acceptable/needs_work/poor
 - `recommendations` - Suggested improvements
+
+If no measurement point falls inside `evaluation_range_hz` (a range outside
+the measurement, or min above max), there is nothing to grade: the tool returns
+an error with `error_type: "insufficient_data"` and a "Cannot evaluate against
+the target" message naming the range, never a grade.
 
 ## Reference
 

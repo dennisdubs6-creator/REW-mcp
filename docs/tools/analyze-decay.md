@@ -108,6 +108,17 @@ Analyzes waterfall/spectrogram data to identify frequencies with problematic dec
           }
         }
       },
+      "not_measurable_frequencies": {
+        "type": "array",
+        "description": "Frequencies where no decay time could be measured, each with the reason",
+        "items": {
+          "type": "object",
+          "properties": {
+            "frequency_hz": { "type": "number" },
+            "reason": { "type": "string" }
+          }
+        }
+      },
       "frequency_band_summary": {
         "type": "array",
         "items": {
@@ -115,7 +126,7 @@ Analyzes waterfall/spectrogram data to identify frequencies with problematic dec
           "properties": {
             "band": { "type": "string" },
             "range_hz": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
-            "avg_t60_seconds": { "type": "number" },
+            "avg_t60_seconds": { "type": ["number", "null"], "description": "Mean of the measured decay times; null (assessment 'Not measurable') when none was measurable" },
             "assessment": { "type": "string" },
             "target_t60_seconds": { "type": "number" }
           }
@@ -124,10 +135,10 @@ Analyzes waterfall/spectrogram data to identify frequencies with problematic dec
       "overall_assessment": {
         "type": "object",
         "properties": {
-          "quality": { "type": "string", "enum": ["good", "acceptable", "needs_improvement", "poor"] },
+          "quality": { "type": "string", "enum": ["good", "acceptable", "needs_improvement", "poor", "not_measurable"] },
           "primary_issue_hz": { "type": "number" },
           "dominant_problem": { "type": "string" },
-          "average_bass_t60_seconds": { "type": "number" }
+          "average_bass_t60_seconds": { "type": ["number", "null"] }
         },
         "required": ["quality"]
       },
@@ -161,6 +172,21 @@ Analyzes waterfall/spectrogram data to identify frequencies with problematic dec
   }
 }
 ```
+
+## Not Measurable
+
+A frequency where no decay time can be computed is listed in
+`not_measurable_frequencies` with a reason, and appears in neither
+`problematic_frequencies` nor `acceptable_frequencies`. No default time is
+substituted. This happens when:
+
+- the frequency is below 20 Hz or above 90% of Nyquist;
+- the impulse response is silent (every sample zero, or nothing in the band);
+- no decay fit falls between 0.01 s and 10 s (for example an anechoic impulse
+  with no room decay, or a band that does not fall the 10 dB needed for a fit).
+
+When no analysed frequency is measurable, `overall_assessment.quality` is
+`not_measurable` and `average_bass_t60_seconds` is `null`.
 
 ## REW Waterfall Generation
 

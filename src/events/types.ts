@@ -183,7 +183,7 @@ export interface AnalysisDecayCompletePayload {
   frequency_band_summary: Array<{
     band: string;
     range_hz: [number, number];
-    avg_t60_seconds: number;
+    avg_t60_seconds: number | null;
     assessment: string;
     target_t60_seconds: number;
   }>;
@@ -272,27 +272,35 @@ export interface OptimizationValidatedPayload {
 }
 
 // 16. Optimization: progress
+/** A progress criterion that was not measured (input absent or unusable). */
+export interface NotMeasuredCriterionPayload {
+  zone: 'not_measured';
+  reason: string;
+  message: string;
+}
+
 export interface OptimizationProgressPayload {
-  overall_zone: Zone;
+  overall_zone: Zone | 'not_measured';
   should_stop: boolean;
+  criteria_not_measured: Array<'smoothness' | 'lr_balance' | 'sub_integration'>;
   smoothness: {
     zone: Zone;
     range_db: number;
     target_db: number;
     message: string;
-  };
+  } | NotMeasuredCriterionPayload;
   lr_balance: {
     zone: Zone;
     max_deviation_db: number;
     target_db: number;
     message: string;
-  };
+  } | NotMeasuredCriterionPayload;
   sub_integration: {
     zone: Zone;
     range_db: number;
     target_db: number;
     message: string;
-  };
+  } | NotMeasuredCriterionPayload;
   progress_summary: string;
   limitation_note?: string;
 }
