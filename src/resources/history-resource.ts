@@ -57,11 +57,10 @@ export function readHistoryResource(sessionId: string): HistoryResourceData {
 
     // If we have a UUID, try to get summary from measurement store
     if (m.uuid) {
-      // Note: Session measurements use UUID from REW, but measurement store uses generated IDs
-      // We try to find matching measurement by iterating stored measurements
-      const storedMeasurements = measurementStore.getAll();
-      const matching = storedMeasurements.find(
-        (stored) => stored.id === m.uuid || stored.parsed_file_metadata.measurement_name === m.name
+      // The store resolves a REW UUID once the measurement has been fetched
+      // with rew_api_get_measurement; fall back to matching the REW name.
+      const matching = measurementStore.get(m.uuid) ?? measurementStore.getAll().find(
+        (stored) => stored.parsed_file_metadata.measurement_name === m.name
       );
 
       if (matching) {

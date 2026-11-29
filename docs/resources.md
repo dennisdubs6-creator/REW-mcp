@@ -6,14 +6,14 @@ This document describes the MCP resources exposed by `rew-mcp`.
 
 The server exposes two kinds of resources:
 
-- Dynamic resources returned by `resources/list` for active sessions and stored measurements.
+- Dynamic resources returned by `resources/list` for active sessions. Stored measurements are not listed there; read them through the `measurement://{measurement_id}` template.
 - Resource templates returned by `resources/templates/list` for all supported URI schemes.
 
 All resources are read-only and return JSON payloads.
 
 ## Dynamic Resources
 
-When sessions or stored measurements exist, `resources/list` returns entries such as:
+When sessions exist, `resources/list` returns one entry per active session:
 
 ```json
 {
@@ -22,12 +22,6 @@ When sessions or stored measurements exist, `resources/list` returns entries suc
       "uri": "session://9d3a0c7f-64b2-43fb-a4c0-1618cf6d4c03",
       "name": "Session 9d3a0c7f",
       "description": "Measurement session created at 2026-03-15T14:20:11.019Z, step: measuring_left",
-      "mimeType": "application/json"
-    },
-    {
-      "uri": "measurement://left_baseline",
-      "name": "Measurement left_baseline",
-      "description": "L - baseline (frequency_response)",
       "mimeType": "application/json"
     }
   ]
@@ -42,7 +36,7 @@ The server advertises these templates:
 |--------------|---------|
 | `session://{session_id}` | Session state and measurement progress |
 | `measurement://{measurement_id}` | Stored measurement data and metadata |
-| `recommendations://{session_id}` | Optimization recommendations for a session |
+| `recommendations://{session_id}` | Not implemented: always returns null/empty placeholders |
 | `history://{session_id}` | Measurement history and summaries for a session |
 
 ## Resource Payloads
@@ -71,7 +65,7 @@ Returns session progress without embedding full frequency-response arrays.
 
 ### `measurement://{measurement_id}`
 
-Returns stored frequency-response data and metadata for a measurement created through `rew_ingest_measurement` or related workflows.
+Returns stored frequency-response data and metadata for a measurement loaded through `rew_ingest_measurement`, `rew_api_get_measurement` or `rew_average_measurements`. The `measurement_id` is the server's ID, or the REW UUID of a measurement fetched with `rew_api_get_measurement`.
 
 ```json
 {
@@ -92,11 +86,22 @@ Returns stored frequency-response data and metadata for a measurement created th
 
 ### `recommendations://{session_id}`
 
-Returns recommendation state for a session-driven optimization workflow.
+**Not implemented.** Recommendations are not stored per session, so for any existing session this returns placeholders only:
+
+```json
+{
+  "session_id": "9d3a0c7f-64b2-43fb-a4c0-1618cf6d4c03",
+  "current_recommendation": null,
+  "tried_recommendations": [],
+  "validation_status": null
+}
+```
+
+Do not rely on it to recall advice; call `rew_optimize_room` with `action: "get_recommendation"` on the current measurement instead.
 
 ### `history://{session_id}`
 
-Returns measurement history and summaries associated with a session.
+Returns the session's measurements (`measurement_id` is the REW UUID, plus `channel` and `timestamp`). A measurement's `summary` (40-200 Hz range, peak SPL, frequency range) is filled in only after it has been fetched into the server with `rew_api_get_measurement`; otherwise it is empty.
 
 ## Reading a Resource
 
@@ -122,4 +127,4 @@ Example request:
 ## Notes
 
 - Resources are read-only; use tools such as `rew_ingest_measurement`, `rew_api_get_measurement`, or `rew_api_measurement_session` to create data.
-- Measurements appear in `resources/list` after they have been stored by the server.
+- `resources/list` lists sessions only; a stored measurement is read by its ID through `measurement://{measurement_id}`.

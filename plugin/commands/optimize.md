@@ -12,7 +12,9 @@ Call `rew_api_connect` with default parameters. If connection fails, stop and te
 
 Check for an active measurement session by calling `rew_api_measurement_session` with action `get_status`. If a session exists, use it. If not, tell the user to run `/rew:calibrate` or `/rew:analyze` first so measurements are available, then stop.
 
-Call `rew_api_list_measurements` to see what measurements are available. Identify the most recent L/R/Sub measurements.
+Call `rew_api_list_measurements` to see what measurements are available. Identify the most recent L/R/Sub measurements (their REW UUIDs, also listed in the session's `measurements`).
+
+Load each one into the server with `rew_api_get_measurement` (`measurement_uuid`, plus `metadata: { speaker_id, condition }`, e.g. `speaker_id: "L"`). The analysis tools only see measurements loaded this way; afterwards pass either the REW UUID or the returned `measurement_id`.
 
 ## Optimization Loop
 
@@ -23,9 +25,9 @@ Call `rew_optimize_room` with action `get_recommendation` and the current primar
 Present the recommendation to the user:
 - **What to change**: the specific action (e.g., "Move left monitor 6 inches away from side wall")
 - **Why**: the underlying issue (e.g., "SBIR null at 125 Hz caused by boundary reflection")
-- **Expected improvement**: quantified when possible (e.g., "Reduce null depth by 3-6 dB")
-- **Fixability**: whether this is a placement, settings, or treatment change
-- **Priority rank**: N of M total issues
+- **Expected improvement**: `expected_improvement`, as the originating analysis stated it
+- **Confidence**: `confidence` (high / medium / low)
+- **Priority rank**: `priority_rank` of `total_issues`
 
 Tell the user to make this single physical change now. Wait for them to confirm they have done so.
 
@@ -36,6 +38,7 @@ After the user confirms the change, guide a re-measurement:
 1. Call `rew_api_check_levels` to verify the mic is still getting good signal. If levels have changed (e.g., mic was bumped), address before proceeding.
 2. Call `rew_api_measurement_session` with action `measure` for the relevant channel(s). At minimum, re-measure the channel affected by the change.
 3. Call `rew_api_measurement_session` with action `get_status` to confirm the new measurement was captured.
+4. Load the new measurement with `rew_api_get_measurement` (its UUID from the session's `measurements`) so the optimisation tools can read it.
 
 ### 3. Validate Adjustment
 
@@ -43,7 +46,7 @@ Call `rew_optimize_room` with action `validate_adjustment`. Provide:
 - `measurement_id`: the new (post-adjustment) measurement ID
 - `pre_measurement_id`: the previous measurement ID (before the adjustment)
 - `target_frequency_hz`: the frequency of the issue that was addressed
-- `target_category`: the category of the issue (peak, null, sub_integration, lr_symmetry)
+- `target_category`: the recommendation's `issue_category` (peak, null, sbir, sub_integration, lr_symmetry)
 
 Present the validation result (`improvement_type`), which compares the same feature before and after:
 - **Improved**: the feature is at least 1 dB smaller. Tell the user how much (`pre_value_db` → `post_value_db`) and move to the next issue.

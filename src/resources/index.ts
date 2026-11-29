@@ -49,7 +49,7 @@ export function registerResources(server: Server): void {
         {
           uriTemplate: 'recommendations://{session_id}',
           name: 'Session Recommendations',
-          description: 'Access recommendations for a measurement session',
+          description: 'Not implemented: recommendations are not stored per session, so this always returns null/empty placeholders. Call rew_optimize_room get_recommendation instead.',
           mimeType: 'application/json',
         },
         {

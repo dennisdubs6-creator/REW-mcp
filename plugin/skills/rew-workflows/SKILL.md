@@ -32,7 +32,7 @@ The REW MCP server exposes tools across six categories. Each tool follows an act
 
 - **`rew_analyze_room`** -- Unified analysis combining peaks/nulls, room modes (requires dimensions), sub integration (requires sub measurement), L/R symmetry (requires L+R measurements), and GLM calibration transparency for GLM users only (full with `pre_measurement_id`, post-only heuristic with `glm_in_use: true`; omitted otherwise). Returns top 5 prioritized recommendations scored 60% fixability + 40% severity. Always use this as the primary analysis entry point.
 - **`rew_analyze_room_modes`** -- Standalone room mode analysis. Correlates detected peaks with theoretical axial and low-order tangential modes from room dimensions; a match is reported only when it is unlikely to be chance, otherwise the peak's `mode_correlation_assessment` says correlation is not informative.
-- **`rew_analyze_decay`** -- ISO 3382 decay analysis (T20/T30/EDT) from impulse response data. Identifies frequencies with excessive ringing.
+- **`rew_analyze_decay`** -- Decay time (T60) per frequency from impulse response data, extrapolated from T30 (or T20 when the usable decay range is shorter), computed only above the measured noise floor. Frequencies without enough decay range are listed as not measurable. Flags frequencies whose decay exceeds the threshold.
 - **`rew_analyze_impulse`** -- Early reflection detection and path estimation from impulse data.
 - **`rew_compare_measurements`** -- Compare 2-10 measurements. Types: `before_after`, `placement_comparison`, `lr_symmetry`, `with_without_sub`. Returns per-band analysis with improvement scores.
 - **`rew_compare_to_target`** -- Compare a measurement against target curves: `flat`, `rew_room_curve` (LF rise + HF roll), `harman`, or custom. Returns deviation stats.
@@ -47,7 +47,7 @@ The REW MCP server exposes tools across six categories. Each tool follows an act
 ### Data
 
 - **`rew_ingest_measurement`** -- Parse REW text export (frequency response or impulse response) into internal store. Requires `speaker_id` (L/R/Sub/etc.) and `condition` metadata.
-- **`rew_api_get_measurement`** -- Fetch a measurement from REW by UUID (not index -- indices shift).
+- **`rew_api_get_measurement`** -- Fetch a measurement from REW by `measurement_uuid` (not index -- indices shift) and load it into the server's store (`metadata: { speaker_id, condition }`). Analysis and optimisation tools can only read measurements loaded this way or with `rew_ingest_measurement`; afterwards they accept either the REW UUID or the returned `measurement_id`.
 - **`rew_api_list_measurements`** -- List all measurements in the connected REW instance.
 - **`rew_api_import`** -- Import measurement data into REW. Actions: `frequency_response_file`, `frequency_response_data`, `impulse_response_file`, `impulse_response_data`, `rta_file`, `sweep_recording`.
 
@@ -57,7 +57,7 @@ The REW MCP server exposes tools across six categories. Each tool follows an act
 
 ### Advanced
 
-- **`rew_average_measurements`** -- Spatial averaging from multiple positions. Methods: RMS (incoherent, recommended for spatial averaging), Vector (coherent, requires phase), or hybrid.
+- **`rew_average_measurements`** -- Spatial averaging from multiple positions. Methods: `rms` (incoherent, recommended for spatial averaging), `db`, `vector` (coherent, requires phase), `rms_phase`, `db_phase`.
 - **`rew_api_spl_meter`** -- SPL meter control. Actions: `start`, `stop`, `read`, `configure`. Supports A/C/Z weighting, Slow/Fast/Impulse response.
 - **`rew_api_rta`** -- Real-time analyzer. Actions: `start`, `stop`, `capture`, `reset`, `configure`, `read_levels`, `read_captured`, `read_distortion`.
 - **`rew_api_eq`** -- Global EQ management. Actions: `list_equalisers`, `list_manufacturers`, `get_defaults`, `set_defaults`, `get_house_curve`, `set_house_curve`.
@@ -80,6 +80,7 @@ rew_api_connect
   -> rew_api_measurement_session (measure: left)
   -> rew_api_measurement_session (measure: right)
   -> rew_api_measurement_session (measure: sub)
+  -> rew_api_get_measurement (for each session measurement UUID)
   -> rew_analyze_room (with L/R/Sub measurement IDs + dimensions)
   -> rew_interpret_with_glm_context (if Genelec monitors)
   -> rew_optimize_room (get_recommendation -> validate -> check_progress loop)
@@ -95,6 +96,7 @@ Use when re-measuring after moving speakers, adding treatment, or changing posit
 rew_api_connect (if not already connected)
   -> rew_api_measurement_session (start_session)
   -> rew_api_measurement_session (measure: left/right/sub as needed)
+  -> rew_api_get_measurement (for each new measurement UUID)
   -> rew_analyze_room
   -> rew_compare_measurements (before_after with previous session's measurements)
   -> rew_optimize_room (validate_adjustment on the specific issue addressed)
@@ -128,6 +130,7 @@ The measure-adjust-validate loop. Never skip validation:
 rew_optimize_room (action: get_recommendation)
   -> [User makes physical change]
   -> rew_api_measurement_session (measure the affected channel)
+  -> rew_api_get_measurement (load the new measurement by its UUID)
   -> rew_optimize_room (action: validate_adjustment, with pre/post IDs + target freq)
   -> rew_optimize_room (action: check_progress)
   -> [Repeat until should_stop or user satisfied]
@@ -150,7 +153,7 @@ Resources provide read-only access to session and measurement state via URI temp
 
 - **`session://{session_id}`** -- Current session state: sequence step, completed measurements (with UUIDs, channels, timestamps), target SPL, notes.
 - **`measurement://{measurement_id}`** -- Full measurement data including frequency response arrays (frequencies_hz, spl_db).
-- **`recommendations://{session_id}`** -- Active recommendations for a session from analysis and optimization tools.
+- **`recommendations://{session_id}`** -- Not implemented: always returns empty placeholders (`current_recommendation: null`). Recommendations are not tracked per session; keep them from the `rew_optimize_room` / `rew_analyze_room` results.
 - **`history://{session_id}`** -- Measurement history and summaries for a session.
 
 Access resources to maintain context across tool calls without re-running analysis. Session resources update automatically as measurements are taken.

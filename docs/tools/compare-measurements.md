@@ -10,7 +10,7 @@ Compares two or more measurements to identify improvements, regressions, and unc
 ```json
 {
   "name": "rew_compare_measurements",
-  "title": "Compare Measurements",
+  "title": "Compare REW Measurements",
   "description": "Compare two or more REW measurements to determine what improved, worsened, or stayed the same. Supports pre/post GLM comparison, placement comparisons, and L/R symmetry analysis.",
   "inputSchema": {
     "type": "object",
@@ -20,7 +20,7 @@ Compares two or more measurements to identify improvements, regressions, and unc
         "items": { "type": "string" },
         "minItems": 2,
         "maxItems": 10,
-        "description": "List of measurement IDs to compare (minimum 2, maximum 10)"
+        "description": "List of measurement IDs to compare (minimum 2, maximum 10): measurement_id values, or REW UUIDs of measurements fetched with rew_api_get_measurement"
       },
       "comparison_type": {
         "type": "string",
@@ -29,7 +29,7 @@ Compares two or more measurements to identify improvements, regressions, and unc
       },
       "reference_measurement_id": {
         "type": "string",
-        "description": "Optional: ID of the reference measurement (for before_after, this is 'before')"
+        "description": "Optional: ID of the reference measurement (for before_after, this is 'before'). Must be one of measurement_ids, spelled the same way; defaults to the first"
       },
       "frequency_range_hz": {
         "type": "array",
@@ -83,31 +83,20 @@ Compares two or more measurements to identify improvements, regressions, and unc
           "required": ["band_name", "frequency_range_hz", "assessment"]
         }
       },
-      "peak_analysis": {
-        "type": "object",
-        "properties": {
-          "peaks_in_reference": { "type": "array", "items": { "type": "object" } },
-          "peaks_addressed": { "type": "array", "items": { "type": "object" } },
-          "peaks_unchanged": { "type": "array", "items": { "type": "object" } },
-          "new_peaks": { "type": "array", "items": { "type": "object" } }
-        }
-      },
-      "null_analysis": {
-        "type": "object",
-        "properties": {
-          "nulls_in_reference": { "type": "array", "items": { "type": "object" } },
-          "nulls_addressed": { "type": "array", "items": { "type": "object" } },
-          "nulls_unchanged": { "type": "array", "items": { "type": "object" } },
-          "new_nulls": { "type": "array", "items": { "type": "object" } }
-        }
-      },
       "overall_assessment": {
         "type": "object",
         "properties": {
-          "verdict": { "type": "string", "enum": ["improved", "slightly_improved", "mixed", "slightly_regressed", "regressed"] },
-          "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+          "verdict": { "type": "string", "enum": ["improved", "slightly_improved", "unchanged", "mixed", "slightly_regressed", "regressed"] },
+          "confidence": { "type": "string", "enum": ["high", "low"], "description": "low when no band had data in both measurements" },
           "improvement_score": { "type": "number", "minimum": 0, "maximum": 1 },
-          "summary": { "type": "object" }
+          "summary": {
+            "type": "object",
+            "properties": {
+              "bands_improved": { "type": "integer" },
+              "bands_regressed": { "type": "integer" },
+              "bands_unchanged": { "type": "integer" }
+            }
+          }
         },
         "required": ["verdict", "confidence"]
       },
@@ -118,14 +107,6 @@ Compares two or more measurements to identify improvements, regressions, and unc
       "analysis_limitations": {
         "type": "array",
         "items": { "type": "string" }
-      },
-      "error": {
-        "type": "string",
-        "description": "Error type if comparison failed"
-      },
-      "message": {
-        "type": "string",
-        "description": "Error message if comparison failed"
       }
     },
     "required": ["comparison_type", "analysis_confidence"]
@@ -135,33 +116,23 @@ Compares two or more measurements to identify improvements, regressions, and unc
 
 ## Comparison Types
 
-### 1. before_after
+The tool compares one pair: the reference (`reference_measurement_id`, or the
+first ID) against the first other ID. Further IDs are listed in
+`measurements_compared` and noted in `analysis_limitations`, but not compared.
+The comparison stored under `comparison_id` can be passed to
+`rew_interpret_with_glm_context`.
 
-For pre-GLM vs post-GLM or before/after treatment comparisons.
+- `before_after`, `placement_comparison`, `with_without_sub`: each band is
+  judged by the change in band range (max − min SPL; smaller is smoother).
+- `lr_symmetry`: each band is judged by the left/right difference in average
+  level and in band range; any asymmetry is reported as `slightly_regressed`
+  or `regressed`, a match as `unchanged`.
 
-- First measurement (or `reference_measurement_id`) is the "before" state
-- Subsequent measurements are "after" states
-- Reports: peaks addressed, nulls unchanged, overall improvement
-
-### 2. placement_comparison
-
-For comparing different speaker or listener positions.
-
-- All measurements treated equally (no inherent "better" baseline)
-- Reports: which placement has smoother response, fewer problems
-
-### 3. lr_symmetry
-
-For comparing left and right speaker measurements.
-
-- Expects exactly 2 measurements (L and R)
-- Reports: frequency-by-frequency differences, asymmetry issues
-
-### 4. with_without_sub
-
-For comparing response with and without subwoofer.
-
-- Reports: bass extension, crossover integration, level matching
+Peaks and nulls are not tracked by this tool. To see what happened to each
+peak and null of the earlier measurement, use
+`rew_optimize_room { action: "validate_adjustment" }` or
+`rew_optimize_room { action: "check_progress", pre_measurement_id }`
+(`feature_changes`).
 
 ## Output Specification
 
@@ -169,16 +140,16 @@ For comparing response with and without subwoofer.
 
 ```json
 {
-  "comparison_id": "comp_20240120_001",
+  "comparison_id": "comp_1742048455011_1",
   "comparison_type": "before_after",
   "measurements_compared": [
     {
-      "id": "meas_pre_glm_L",
+      "id": "l_pre_glm",
       "role": "reference",
       "condition": "pre_glm"
     },
     {
-      "id": "meas_post_glm_L", 
+      "id": "l_post_glm",
       "role": "comparison",
       "condition": "post_glm"
     }
@@ -186,7 +157,7 @@ For comparing response with and without subwoofer.
   
   "frequency_band_analysis": [
     {
-      "band_name": "sub_bass",
+      "band_name": "Deep Bass",
       "frequency_range_hz": [20, 60],
       "reference_avg_db": 78.5,
       "reference_range_db": 6.2,
@@ -194,12 +165,12 @@ For comparing response with and without subwoofer.
       "comparison_range_db": 3.8,
       "level_delta_db": -2.3,
       "range_delta_db": -2.4,
-      "assessment": "improved",
-      "assessment_reason": "Lower band range indicates smoother response"
+      "assessment": "slightly_improved",
+      "assessment_reason": "Range reduced by 2.4 dB - smoother response"
     },
     {
-      "band_name": "bass",
-      "frequency_range_hz": [60, 250],
+      "band_name": "Bass",
+      "frequency_range_hz": [60, 200],
       "reference_avg_db": 77.1,
       "reference_range_db": 8.4,
       "comparison_avg_db": 74.8,
@@ -207,77 +178,18 @@ For comparing response with and without subwoofer.
       "level_delta_db": -2.3,
       "range_delta_db": -4.3,
       "assessment": "improved",
-      "assessment_reason": "Significant band range reduction"
+      "assessment_reason": "Range reduced by 4.3 dB - significantly smoother response"
     }
   ],
-  
-  "peak_analysis": {
-    "peaks_in_reference": [
-      {
-        "frequency_hz": 63,
-        "deviation_db": 8.5,
-        "q_factor": 7.2
-      },
-      {
-        "frequency_hz": 125,
-        "deviation_db": 5.8,
-        "q_factor": 5.1
-      }
-    ],
-    "peaks_addressed": [
-      {
-        "frequency_hz": 63,
-        "reference_deviation_db": 8.5,
-        "comparison_deviation_db": 2.1,
-        "reduction_db": 6.4,
-        "status": "significantly_reduced"
-      },
-      {
-        "frequency_hz": 125,
-        "reference_deviation_db": 5.8,
-        "comparison_deviation_db": 1.9,
-        "reduction_db": 3.9,
-        "status": "reduced"
-      }
-    ],
-    "peaks_unchanged": [],
-    "new_peaks": []
-  },
-  
-  "null_analysis": {
-    "nulls_in_reference": [
-      {
-        "frequency_hz": 80,
-        "depth_db": -12.4,
-        "q_factor": 9.1
-      }
-    ],
-    "nulls_addressed": [],
-    "nulls_unchanged": [
-      {
-        "frequency_hz": 80,
-        "reference_depth_db": -12.4,
-        "comparison_depth_db": -11.8,
-        "change_db": 0.6,
-        "status": "unchanged",
-        "note": "Deep null unchanged - expected behavior for EQ-based correction"
-      }
-    ],
-    "new_nulls": []
-  },
   
   "overall_assessment": {
     "verdict": "improved",
     "confidence": "high",
-    "improvement_score": 0.72,
+    "improvement_score": 1,
     "summary": {
-      "peaks_reduced": 2,
-      "peaks_unchanged": 0,
-      "peaks_worsened": 0,
-      "nulls_reduced": 0,
-      "nulls_unchanged": 1,
-      "nulls_worsened": 0,
-      "variance_change_db": -3.2
+      "bands_improved": 2,
+      "bands_regressed": 0,
+      "bands_unchanged": 0
     }
   },
   
@@ -288,223 +200,50 @@ For comparing response with and without subwoofer.
 
 ## Analysis Algorithms
 
-### Frequency Band Comparison
+### Frequency Bands
 
-```python
-FREQUENCY_BANDS = [
-    ('sub_bass', 20, 60),
-    ('bass', 60, 250),
-    ('low_mid', 250, 500),
-    ('mid', 500, 2000),
-    ('high_mid', 2000, 6000),
-    ('high', 6000, 20000)
-]
+| `band_name` | Range |
+|-------------|-------|
+| Deep Bass | 20-60 Hz |
+| Bass | 60-200 Hz |
+| Lower Midrange | 200-500 Hz |
+| Midrange | 500-2000 Hz |
+| Upper Midrange | 2000-6000 Hz |
+| Treble | 6000-20000 Hz |
 
-def compare_frequency_bands(ref: Measurement, comp: Measurement) -> list:
-    """Compare measurements across frequency bands."""
-    results = []
-    
-    for name, low, high in FREQUENCY_BANDS:
-        ref_data = extract_band(ref, low, high)
-        comp_data = extract_band(comp, low, high)
-        
-        if not ref_data or not comp_data:
-            continue
-        
-        ref_avg = mean(ref_data.spl)
-        ref_var = std(ref_data.spl)
-        comp_avg = mean(comp_data.spl)
-        comp_var = std(comp_data.spl)
-        
-        level_delta = comp_avg - ref_avg
-        var_delta = comp_var - ref_var
-        
-        # Assess change
-        if var_delta < -1.5:
-            assessment = 'improved'
-            reason = 'Significantly smoother response'
-        elif var_delta < -0.5:
-            assessment = 'slightly_improved'
-            reason = 'Somewhat smoother response'
-        elif var_delta > 1.5:
-            assessment = 'regressed'
-            reason = 'Response became less smooth'
-        elif var_delta > 0.5:
-            assessment = 'slightly_regressed'
-            reason = 'Response slightly less smooth'
-        else:
-            assessment = 'unchanged'
-            reason = 'No significant change'
-        
-        results.append({
-            'band_name': name,
-            'frequency_range_hz': [low, high],
-            'reference_avg_db': round(ref_avg, 1),
-            'reference_range_db': round(ref_var, 1),
-            'comparison_avg_db': round(comp_avg, 1),
-            'comparison_range_db': round(comp_var, 1),
-            'level_delta_db': round(level_delta, 1),
-            'range_delta_db': round(var_delta, 1),
-            'assessment': assessment,
-            'assessment_reason': reason
-        })
-    
-    return results
-```
+Bands outside `frequency_range_hz`, or without data in both measurements, are
+skipped.
 
-### Peak Tracking
+### Band Assessment
 
-```python
-def track_peaks(ref: Measurement, comp: Measurement, 
-                ref_peaks: list) -> dict:
-    """Track what happened to peaks from reference in comparison."""
-    
-    addressed = []
-    unchanged = []
-    
-    for peak in ref_peaks:
-        freq = peak['frequency_hz']
-        ref_dev = peak['deviation_db']
-        
-        # Find corresponding point in comparison
-        comp_dev = get_deviation_at_frequency(comp, freq)
-        
-        change = comp_dev - ref_dev
-        
-        if change < -3.0:
-            status = 'significantly_reduced'
-        elif change < -1.0:
-            status = 'reduced'
-        elif change > 3.0:
-            status = 'worsened'
-        elif change > 1.0:
-            status = 'slightly_worsened'
-        else:
-            status = 'unchanged'
-        
-        result = {
-            'frequency_hz': freq,
-            'reference_deviation_db': round(ref_dev, 1),
-            'comparison_deviation_db': round(comp_dev, 1),
-            'reduction_db': round(-change, 1),
-            'status': status
-        }
-        
-        if 'reduced' in status:
-            addressed.append(result)
-        else:
-            unchanged.append(result)
-    
-    # Detect new peaks in comparison
-    comp_peaks = detect_peaks(comp)
-    new_peaks = []
-    for peak in comp_peaks:
-        if not peak_exists_near(ref_peaks, peak['frequency_hz'], tolerance_pct=5):
-            new_peaks.append(peak)
-    
-    return {
-        'addressed': addressed,
-        'unchanged': unchanged,
-        'new_peaks': new_peaks
-    }
-```
+`range_delta_db` is comparison range minus reference range (range = max − min
+SPL in the band).
 
-### Overall Assessment Scoring
+| `range_delta_db` | `assessment` |
+|------------------|--------------|
+| < -3 dB | improved |
+| -3 to -1.5 dB | slightly_improved |
+| -1.5 to 1.5 dB | unchanged |
+| 1.5 to 3 dB | slightly_regressed |
+| > 3 dB | regressed |
 
-```python
-def calculate_overall_assessment(band_results: list, 
-                                  peak_results: dict,
-                                  null_results: dict) -> dict:
-    """Calculate overall comparison assessment."""
-    
-    # Score components (0-1 scale, higher is better)
-    scores = []
-    
-    # Band range improvement
-    for band in band_results:
-        if band['range_delta_db'] < -2:
-            scores.append(1.0)
-        elif band['range_delta_db'] < -1:
-            scores.append(0.75)
-        elif band['range_delta_db'] < 0:
-            scores.append(0.6)
-        elif band['range_delta_db'] < 1:
-            scores.append(0.4)
-        else:
-            scores.append(0.2)
-    
-    # Peak reduction bonus
-    peaks_addressed = len(peak_results['addressed'])
-    peaks_unchanged = len(peak_results['unchanged'])
-    peaks_new = len(peak_results['new_peaks'])
-    
-    if peaks_addressed > 0:
-        peak_score = peaks_addressed / (peaks_addressed + peaks_unchanged + peaks_new)
-        scores.append(peak_score)
-    
-    # Calculate final score
-    improvement_score = sum(scores) / len(scores) if scores else 0.5
-    
-    # Determine verdict
-    if improvement_score >= 0.7:
-        verdict = 'improved'
-    elif improvement_score >= 0.55:
-        verdict = 'slightly_improved'
-    elif improvement_score >= 0.45:
-        verdict = 'mixed'
-    elif improvement_score >= 0.3:
-        verdict = 'slightly_regressed'
-    else:
-        verdict = 'regressed'
-    
-    return {
-        'verdict': verdict,
-        'confidence': 'high' if len(scores) >= 4 else 'medium',
-        'improvement_score': round(improvement_score, 2)
-    }
-```
+For `lr_symmetry`: `regressed` when the level difference exceeds 3 dB or the
+range difference 6 dB; `slightly_regressed` when they exceed 2 dB or 4 dB;
+otherwise `unchanged`.
 
-## L/R Symmetry Analysis
+### Overall Assessment
 
-For `comparison_type: "lr_symmetry"`:
+With `improved` and `regressed` counting the bands assessed as (slightly)
+improved and (slightly) regressed:
 
-```json
-{
-  "comparison_type": "lr_symmetry",
-  "measurements_compared": [
-    { "id": "meas_L", "role": "left" },
-    { "id": "meas_R", "role": "right" }
-  ],
-  
-  "symmetry_analysis": {
-    "overall_match_score": 0.85,
-    "frequency_bands": [
-      {
-        "band_name": "bass",
-        "frequency_range_hz": [60, 250],
-        "left_avg_db": 76.2,
-        "right_avg_db": 75.8,
-        "difference_db": 0.4,
-        "assessment": "well_matched"
-      }
-    ],
-    "significant_differences": [
-      {
-        "frequency_hz": 125,
-        "left_spl_db": 78.5,
-        "right_spl_db": 72.1,
-        "difference_db": 6.4,
-        "likely_cause": "Room asymmetry or speaker placement difference",
-        "severity": "significant"
-      }
-    ],
-    "imaging_impact": {
-      "assessment": "minor_concern",
-      "note": "6 dB difference at 125 Hz may affect bass imaging"
-    }
-  }
-}
-```
+- `improved` when improved > 2 × regressed; `slightly_improved` when
+  improved > regressed;
+- `regressed` when regressed > 2 × improved; `slightly_regressed` when
+  regressed > improved;
+- `mixed` when both are non-zero and equal; otherwise `unchanged`.
+
+`improvement_score` is `((improved − regressed) / bands + 1) / 2`, clamped to
+0-1 (0.5 = no net change).
 
 ## Usage Examples
 
@@ -539,6 +278,5 @@ For `comparison_type: "lr_symmetry"`:
 
 | Error | Cause | Resolution |
 |-------|-------|------------|
-| `measurement_not_found` | ID doesn't exist | Check measurement IDs |
-| `incompatible_measurements` | Different frequency ranges | Use measurements with overlapping ranges |
-| `insufficient_measurements` | Less than 2 IDs provided | Provide at least 2 measurement IDs |
+| `measurement_not_found` | An ID is not loaded | The message lists the loaded IDs; load REW measurements with `rew_api_get_measurement` (`rew_api_list_measurements` lists the UUIDs in REW) or text exports with `rew_ingest_measurement` |
+| `validation_error` | Fewer than 2 or more than 10 IDs, unknown `comparison_type`, or `reference_measurement_id` not in `measurement_ids` | Fix the input |

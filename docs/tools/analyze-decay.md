@@ -1,6 +1,6 @@
 # Tool: rew_analyze_decay
 
-Analyzes waterfall/spectrogram data to identify frequencies with problematic decay times.
+Analyzes the impulse response of a stored measurement to identify frequencies with problematic decay times.
 
 ## MCP Tool Definition
 
@@ -10,15 +10,15 @@ Analyzes waterfall/spectrogram data to identify frequencies with problematic dec
 ```json
 {
   "name": "rew_analyze_decay",
-  "title": "Analyze Decay",
-  "description": "Analyze decay characteristics from waterfall or spectrogram data to identify frequencies with excessive ringing or resonance.",
+  "title": "Analyze Decay Times",
+  "description": "Analyze decay characteristics from impulse response data to identify frequencies with excessive ringing or resonance. Each frequency reports ISO 3382 T30 (or T20 when less decay lies above the noise floor) from a Schroeder curve truncated at the measured noise floor, with confidence from the usable dynamic range.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "measurement_id": {
         "type": "string",
         "minLength": 1,
-        "description": "ID of measurement with waterfall/spectrogram data"
+        "description": "ID of a stored measurement with impulse response data (measurement_id, or the REW UUID of a measurement fetched with rew_api_get_measurement)"
       },
       "frequency_range_hz": {
         "type": "array",
@@ -53,10 +53,8 @@ Analyzes waterfall/spectrogram data to identify frequencies with problematic dec
       "decay_data": {
         "type": "object",
         "properties": {
-          "source": { "type": "string", "enum": ["waterfall", "spectrogram", "computed"] },
-          "mode": { "type": "string" },
-          "time_range_ms": { "type": "number" },
-          "frequency_resolution_ppo": { "type": "number" }
+          "source": { "type": "string", "enum": ["impulse_response", "waterfall", "computed"], "description": "Always impulse_response today" },
+          "mode": { "type": "string", "description": "schroeder_integration_truncated_at_noise_floor" }
         }
       },
       "noise_floor": {
@@ -122,19 +120,7 @@ Analyzes waterfall/spectrogram data to identify frequencies with problematic dec
               }
             },
             "likely_cause": { "type": "string" },
-            "glm_impact": { "type": "string" },
-            "suggested_mitigation": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "type": { "type": "string" },
-                  "action": { "type": "string" },
-                  "expected_improvement": { "type": "string" },
-                  "confidence": { "type": "string", "enum": ["high", "medium", "low"] }
-                }
-              }
-            }
+            "glm_impact": { "type": "string" }
           },
           "required": ["frequency_hz", "t60_seconds", "severity"]
         }
@@ -201,17 +187,7 @@ Analyzes waterfall/spectrogram data to identify frequencies with problematic dec
             "note": { "type": "string" }
           }
         }
-      },
-      "glm_note": {
-        "type": "object",
-        "properties": {
-          "message": { "type": "string" },
-          "implication": { "type": "string" },
-          "affected_frequencies": { "type": "array", "items": { "type": "number" } }
-        }
-      },
-      "error": { "type": "string" },
-      "message": { "type": "string" }
+      }
     },
     "required": ["measurement_id", "analysis_type", "analysis_confidence"]
   }
@@ -280,38 +256,10 @@ substituted. This happens when:
 When no analysed frequency is measurable, `overall_assessment.quality` is
 `not_measurable` and `average_bass_t60_seconds` is `null`.
 
-## REW Waterfall Generation
+## Waterfall Data
 
-> **Reference**: REW can generate waterfall data via API or GUI
-> See: https://www.roomeqwizard.com/help/help_en-GB/html/api.html
-
-### Waterfall Modes (from REW documentation)
-
-1. **Fourier mode**: Uses windowed FFT analysis
-   - Parameters: window type, window width (ms), time range (ms), rise time (ms)
-   
-2. **Burst decay mode**: Analyzes energy decay in frequency bands
-   - Parameters: bandwidth (e.g., "1/3" octave), periods
-
-### REW API Waterfall Generation Example
-
-```json
-{
-  "command": "Generate waterfall",
-  "parameters": {
-    "mode": "Fourier",
-    "slices": "101",
-    "left window type": "Hann",
-    "right window type": "Tukey 0.25",
-    "window width ms": "300",
-    "time range ms": "500",
-    "rise time ms": "150",
-    "use csd mode": "false",
-    "ppo": "48",
-    "smoothing": "1/48"
-  }
-}
-```
+The tool does not read waterfall or spectrogram data; every decay time comes
+from the impulse response. `decay_data.source` is always `impulse_response`.
 
 ## Output Specification
 
@@ -323,10 +271,8 @@ When no analysed frequency is measurable, `overall_assessment.quality` is
   "frequency_range_analyzed_hz": [20, 500],
   
   "decay_data": {
-    "source": "waterfall",
-    "mode": "fourier",
-    "time_range_ms": 500,
-    "frequency_resolution_ppo": 48
+    "source": "impulse_response",
+    "mode": "schroeder_integration_truncated_at_noise_floor"
   },
 
   "noise_floor": { "status": "measured", "level_db": -72.4, "truncation_time_ms": 512.0 },
@@ -339,7 +285,7 @@ When no analysed frequency is measurable, `overall_assessment.quality` is
       "method": "t30",
       "usable_decay_db": 47.3,
       "confidence": "high",
-      "severity": "significant",
+      "severity": "moderate",
       "threshold_seconds": 0.4,
       "excess_seconds": 0.32,
       "decay_character": "modal_ringing",
@@ -348,16 +294,8 @@ When no analysed frequency is measurable, `overall_assessment.quality` is
         "deviation_db": 7.8,
         "correlation_confidence": "high"
       },
-      "likely_cause": "Strong room mode with insufficient damping",
-      "glm_impact": "GLM reduces peak level but cannot affect decay time",
-      "suggested_mitigation": [
-        {
-          "type": "treatment",
-          "action": "Bass trapping in room corners",
-          "expected_improvement": "Reduce T60 by 0.2-0.4 seconds",
-          "confidence": "medium"
-        }
-      ]
+      "likely_cause": "Room mode resonance",
+      "glm_impact": "GLM cannot address decay time - requires physical room treatment"
     },
     {
       "frequency_hz": 125,
@@ -365,7 +303,7 @@ When no analysed frequency is measurable, `overall_assessment.quality` is
       "method": "t20",
       "usable_decay_db": 31.0,
       "confidence": "low",
-      "severity": "moderate",
+      "severity": "minor",
       "threshold_seconds": 0.4,
       "excess_seconds": 0.12,
       "decay_character": "modal_ringing",
@@ -373,7 +311,9 @@ When no analysed frequency is measurable, `overall_assessment.quality` is
         "frequency_hz": 118.0,
         "deviation_db": 4.2,
         "correlation_confidence": "medium"
-      }
+      },
+      "likely_cause": "Room mode resonance",
+      "glm_impact": "GLM cannot address decay time - requires physical room treatment"
     }
   ],
   
@@ -381,48 +321,56 @@ When no analysed frequency is measurable, `overall_assessment.quality` is
     {
       "frequency_hz": 40,
       "t60_seconds": 0.38,
-      "assessment": "within_target"
-    },
-    {
-      "frequency_hz": 80,
-      "t60_seconds": 0.35,
-      "assessment": "good_control"
+      "assessment": "Acceptable",
+      "method": "t30",
+      "usable_decay_db": 41.2,
+      "confidence": "medium"
     },
     {
       "frequency_hz": 200,
       "t60_seconds": 0.28,
-      "assessment": "well_controlled"
+      "assessment": "Well controlled",
+      "method": "t30",
+      "usable_decay_db": 52.6,
+      "confidence": "high"
+    }
+  ],
+
+  "not_measurable_frequencies": [
+    {
+      "frequency_hz": 20,
+      "reason": "Only 18.4 dB of decay above the noise floor at 20 Hz; T20 needs 25 dB and T30 35 dB"
     }
   ],
   
   "frequency_band_summary": [
     {
-      "band": "sub_bass",
+      "band": "Deep Bass",
       "range_hz": [20, 60],
       "avg_t60_seconds": 0.55,
-      "assessment": "elevated",
-      "target_t60_seconds": 0.4
+      "assessment": "Needs improvement",
+      "target_t60_seconds": 0.35
     },
     {
-      "band": "bass",
-      "range_hz": [60, 250],
+      "band": "Bass",
+      "range_hz": [60, 200],
       "avg_t60_seconds": 0.42,
-      "assessment": "slightly_elevated",
-      "target_t60_seconds": 0.35
+      "assessment": "Needs improvement",
+      "target_t60_seconds": 0.3
     },
     {
-      "band": "low_mid",
-      "range_hz": [250, 500],
-      "avg_t60_seconds": 0.32,
-      "assessment": "acceptable",
-      "target_t60_seconds": 0.35
+      "band": "Low-Mid",
+      "range_hz": [200, 500],
+      "avg_t60_seconds": 0.27,
+      "assessment": "Acceptable",
+      "target_t60_seconds": 0.25
     }
   ],
   
   "overall_assessment": {
-    "quality": "needs_improvement",
+    "quality": "acceptable",
     "primary_issue_hz": 63,
-    "dominant_problem": "Low frequency modal ringing",
+    "dominant_problem": "Room mode resonance",
     "average_bass_t60_seconds": 0.48
   },
   
@@ -430,27 +378,22 @@ When no analysed frequency is measurable, `overall_assessment.quality` is
     {
       "priority": 1,
       "target_frequency_hz": 63,
-      "action": "Add bass trapping targeting 63 Hz",
-      "type": "treatment",
-      "expected_improvement": "Reduce decay time and perceived 'boominess'",
+      "action": "Add bass trapping or repositioning",
+      "type": "acoustic_treatment",
+      "expected_improvement": "Reduce T60 from 0.72s to ~0.40s",
       "confidence": "high",
-      "note": "Porous absorbers need significant depth for 63 Hz; consider membrane or Helmholtz resonator traps"
+      "note": "Room mode resonance"
     },
     {
       "priority": 2,
       "target_frequency_hz": 125,
-      "action": "Additional corner treatment",
-      "type": "treatment",
-      "expected_improvement": "Moderate decay reduction",
-      "confidence": "low"
+      "action": "Add bass trapping or repositioning",
+      "type": "acoustic_treatment",
+      "expected_improvement": "Reduce T60 from 0.52s to ~0.40s",
+      "confidence": "low",
+      "note": "Room mode resonance"
     }
-  ],
-  
-  "glm_note": {
-    "message": "GLM calibration reduces peak levels but does not affect decay times",
-    "implication": "Room treatment is recommended for decay issues regardless of GLM use",
-    "affected_frequencies": [63, 125]
-  }
+  ]
 }
 ```
 
@@ -522,97 +465,34 @@ def estimate_t60_at_frequency(waterfall: WaterfallData,
     }
 ```
 
-### Decay Classification
+### Severity
 
-```python
-def classify_decay(t60_seconds: float, frequency_hz: float) -> dict:
-    """
-    Classify decay time quality based on frequency and typical targets.
-    
-    Targets based on control room standards:
-    - Bass (< 200 Hz): T60 ≈ 0.3-0.4s ideal
-    - Midrange (200-2000 Hz): T60 ≈ 0.2-0.3s ideal
-    """
-    
-    # Frequency-dependent targets
-    if frequency_hz < 80:
-        target_t60 = 0.4
-        tolerance = 0.15
-    elif frequency_hz < 200:
-        target_t60 = 0.35
-        tolerance = 0.1
-    elif frequency_hz < 500:
-        target_t60 = 0.3
-        tolerance = 0.1
-    else:
-        target_t60 = 0.25
-        tolerance = 0.08
-    
-    excess = t60_seconds - target_t60
-    
-    if excess > tolerance * 2:
-        severity = 'significant'
-        assessment = 'excessive_ringing'
-    elif excess > tolerance:
-        severity = 'moderate'
-        assessment = 'elevated'
-    elif excess > 0:
-        severity = 'minor'
-        assessment = 'slightly_elevated'
-    else:
-        severity = 'none'
-        assessment = 'acceptable'
-    
-    return {
-        'severity': severity,
-        'assessment': assessment,
-        'target_t60_seconds': target_t60,
-        'excess_seconds': round(max(0, excess), 2)
-    }
+Severity comes from the excess over `decay_threshold_seconds`: `significant`
+from 0.4 s over, `moderate` from 0.2 s, `minor` from 0.1 s. A frequency less
+than 0.1 s over the threshold (or under it) is listed in
+`acceptable_frequencies` (`Well controlled` below 80 % of the threshold,
+otherwise `Acceptable`).
+
+`overall_assessment.quality` is `good` with no problematic frequency,
+`acceptable` with none `significant`, `needs_improvement` with one or two
+`significant`, `poor` with more, and `not_measurable` when nothing was
+measurable.
+
+### Decay Character
+
+```
+modal_ringing     T60 > 0.5 s, below 200 Hz, and a correlated frequency-response peak
+severe_resonance  T60 > 0.8 s
+extended_decay    T60 > 0.4 s
+normal_decay      otherwise
 ```
 
-### Decay Character Classification
+### Correlated Peak
 
-```python
-def classify_decay_character(t60: float, q_factor: float, 
-                              has_peak_correlation: bool) -> str:
-    """
-    Classify the character of the decay.
-    """
-    if has_peak_correlation and q_factor and q_factor > 5:
-        return 'modal_ringing'  # Classic room mode resonance
-    
-    if t60 > 0.6 and has_peak_correlation:
-        return 'severe_resonance'
-    
-    if t60 > 0.5:
-        return 'extended_decay'
-    
-    return 'normal_decay'
-```
-
-### Correlate with Frequency Response Peaks
-
-```python
-def correlate_decay_with_peaks(problematic_freq_hz: float,
-                                peaks: list,
-                                tolerance_percent: float = 10) -> dict:
-    """
-    Check if a problematic decay frequency corresponds to a FR peak.
-    """
-    for peak in peaks:
-        peak_freq = peak['frequency_hz']
-        error = abs(problematic_freq_hz - peak_freq) / peak_freq * 100
-        
-        if error <= tolerance_percent:
-            return {
-                'found': True,
-                'peak_deviation_db': peak['deviation_db'],
-                'correlation_confidence': 'high' if error < 5 else 'medium'
-            }
-    
-    return {'found': False}
-```
+`correlated_peak` is the largest peak from the shared peak detection within
+half an octave of the analysed frequency (the analysed octave band).
+`correlation_confidence` is `high` within a sixth of an octave, otherwise
+`medium`.
 
 ## Target Decay Times
 
@@ -625,15 +505,18 @@ def correlate_decay_with_peaks(problematic_freq_hz: float,
 | 200-500 Hz | 0.25-0.35 s | 0.2-0.4 s |
 | 500-2000 Hz | 0.20-0.30 s | 0.15-0.35 s |
 
-### Decay Quality Assessment
+### Band Summary Targets
 
-| T60 vs Target | Assessment |
-|---------------|------------|
-| Within target | Good control |
-| +0.1s over | Slightly elevated |
-| +0.2s over | Elevated - consider treatment |
-| +0.3s over | Excessive - treatment recommended |
-| +0.4s+ over | Severe - treatment essential |
+`frequency_band_summary` uses these targets, and reports a band as
+`Needs improvement` when its mean T60 exceeds the target by more than 30 %:
+
+| Band | Range | Target T60 |
+|------|-------|------------|
+| Deep Bass | 20-60 Hz | 0.35 s |
+| Bass | 60-200 Hz | 0.30 s |
+| Low-Mid | 200-500 Hz | 0.25 s |
+
+The table above is general guidance; the tool does not read it.
 
 ## Treatment Recommendations
 

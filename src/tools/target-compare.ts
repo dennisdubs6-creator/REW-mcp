@@ -6,7 +6,7 @@
  */
 
 import { z } from 'zod';
-import { measurementStore } from '../store/measurement.js';
+import { measurementStore, measurementNotFound } from '../store/measurement.js';
 import {
   getBuiltInCurve,
   createCustomCurve,
@@ -143,12 +143,7 @@ export async function executeTargetCompare(input: TargetCompareInput): Promise<T
     // Get measurement
     const measurement = measurementStore.get(validated.measurement_id);
     if (!measurement) {
-      return {
-        status: 'error',
-        error_type: 'measurement_not_found',
-        message: `Measurement not found: ${validated.measurement_id}`,
-        suggestion: 'Use rew_ingest_measurement to load the measurement first'
-      };
+      return measurementNotFound(validated.measurement_id);
     }
 
     // Check for frequency response data

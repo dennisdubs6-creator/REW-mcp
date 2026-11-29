@@ -7,7 +7,7 @@
  */
 
 import { z } from 'zod';
-import { measurementStore } from '../store/measurement.js';
+import { measurementStore, measurementNotFound } from '../store/measurement.js';
 import { averageMeasurements, AveragingMethod } from '../analysis/averaging.js';
 import { calculateQuickStats } from '../analysis/peaks-nulls.js';
 import type { StoredMeasurement, ToolResponse, FrequencyResponseData } from '../types/index.js';
@@ -80,12 +80,7 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
     }
 
     if (missingIds.length > 0) {
-      return {
-        status: 'error',
-        error_type: 'measurement_not_found',
-        message: `Measurements not found: ${missingIds.join(', ')}`,
-        suggestion: 'Use rew_ingest_measurement to load measurements first'
-      };
+      return measurementNotFound(missingIds.join(', '), 'Measurements');
     }
 
     if (measurements.length < 2) {

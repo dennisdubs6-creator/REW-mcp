@@ -14,7 +14,9 @@ import { executeOptimizeRoom } from './optimize-room.js';
 import type { StoredMeasurement, FrequencyResponseData } from '../types/index.js';
 
 // Mock measurementStore
-vi.mock('../store/measurement.js', () => ({
+// (the real measurementNotFound is kept; it reads the real, empty store)
+vi.mock('../store/measurement.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../store/measurement.js')>()),
   measurementStore: {
     get: vi.fn()
   }
@@ -119,7 +121,7 @@ describe('executeOptimizeRoom - get_recommendation', () => {
     expect(result.status).toBe('error');
     expect(result.error_type).toBe('measurement_not_found');
     expect(result.message).toContain('not found');
-    expect(result.message).toContain('get_status');
+    expect(result.suggestion).toContain('rew_api_list_measurements');
   });
 
   it('should return no issues message when response is optimal', async () => {
@@ -538,6 +540,6 @@ describe('executeOptimizeRoom - error handling', () => {
 
     expect(result.status).toBe('error');
     expect(result.error_type).toBe('measurement_not_found');
-    expect(result.message).toContain('get_status');
+    expect(result.suggestion).toContain('rew_api_get_measurement');
   });
 });

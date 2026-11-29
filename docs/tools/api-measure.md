@@ -22,7 +22,7 @@ Execute and configure REW measurements remotely. Supports sweep measurements, SP
   "properties": {
     "action": {
       "type": "string",
-      "enum": ["status", "sweep", "spl", "cancel", "configure"],
+      "enum": ["status", "sweep", "spl", "cancel", "configure", "protection", "playback_mode", "measurement_mode"],
       "description": "Measurement action to perform"
     },
     "config": {
@@ -36,10 +36,14 @@ Execute and configure REW measurements remotely. Supports sweep measurements, SP
         },
         "start_freq_hz": {
           "type": "number",
+          "minimum": 1,
+          "maximum": 20000,
           "description": "Sweep start frequency in Hz"
         },
         "end_freq_hz": {
-          "type": "number", 
+          "type": "number",
+          "minimum": 100,
+          "maximum": 48000,
           "description": "Sweep end frequency in Hz"
         },
         "sweep_length": {
@@ -49,8 +53,19 @@ Execute and configure REW measurements remotely. Supports sweep measurements, SP
         "notes": {
           "type": "string",
           "description": "Notes to attach to measurement"
+        },
+        "name_prefix": {
+          "type": "string",
+          "description": "Prefix for measurement name"
         }
       }
+    },
+    "mode": {
+      "type": "string",
+      "description": "Mode value (for playback_mode or measurement_mode); omit to read the current mode"
+    },
+    "protection_options": {
+      "description": "Protection options to set (for protection); omit to read the current options"
     }
   },
   "required": ["action"]
@@ -73,6 +88,18 @@ Trigger an SPL measurement.
 
 ### cancel
 Cancel an in-progress measurement.
+
+### protection
+Without `protection_options`, return REW's measurement protection options as
+`protection_options`; with it, set them.
+
+### playback_mode / measurement_mode
+Without `mode`, return the current mode as `playback_mode` /
+`measurement_mode`; with it, set the mode.
+
+Every action returns `action`, `success` and `message`. A sweep refused for
+lack of a Pro license sets `pro_license_required: true`. A swept measurement
+exists only in REW until fetched with `rew_api_get_measurement`.
 
 ## Examples
 

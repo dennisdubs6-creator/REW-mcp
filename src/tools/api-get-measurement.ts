@@ -148,7 +148,8 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
         parsed_file_metadata: {
           source_description: `REW API: ${measurementData.name}`,
           measurement_name: measurementData.name
-        }
+        },
+        rew_uuid: validated.measurement_uuid
       };
 
       measurementStore.store(storedMeasurement);

@@ -27,8 +27,8 @@ rew_api_audio({ action: "list_devices" })
 Inspect the returned device list. Identify the measurement microphone input and the monitor output. Then set them:
 
 ```
-rew_api_audio({ action: "set_input", device_name: "<mic device>" })
-rew_api_audio({ action: "set_output", device_name: "<output device>" })
+rew_api_audio({ action: "set_input", device: "<mic device>" })
+rew_api_audio({ action: "set_output", device: "<output device>" })
 ```
 
 If the expected device is missing from the list, check system audio settings. CoreAudio on macOS requires the device to be recognized at the OS level before REW can see it.
@@ -114,7 +114,7 @@ rew_api_measurement_session({
 })
 ```
 
-Returns `session_id` (UUID). Store this for all subsequent calls. The response includes `sequence_step: "ready"` and guidance for the first measurement.
+Returns `session_id` (UUID). Store this for all subsequent calls. The response includes `sequence_step: "idle"` and guidance for the first measurement.
 
 ### Measure Left
 
@@ -128,7 +128,7 @@ rew_api_measurement_session({
 })
 ```
 
-Returns `sequence_step: "left"`, `next_step: "right"`, and the measurement UUID in `measurements` array.
+Returns `sequence_step: "measuring_left"`, `next_step: "measuring_right"`, and the new measurement in the `measurements` array (`uuid`, `name`, `channel`, `timestamp`). The `uuid` is REW's measurement UUID; the data stays in REW until it is fetched (see Analysis Chain).
 
 On 403 error: REW Pro license required. Cannot proceed with automated measurements. Inform user and suggest manual measurement in REW.
 
@@ -144,7 +144,7 @@ rew_api_measurement_session({
 })
 ```
 
-Returns `sequence_step: "right"`, `next_step: "sub"`.
+Returns `sequence_step: "measuring_right"`, `next_step: "measuring_sub"`.
 
 ### Measure Sub
 
@@ -169,7 +169,7 @@ rew_api_measurement_session({
 })
 ```
 
-Returns full session state including all measurements with UUIDs, current step, and guidance. Use this to recover context after interruption.
+Returns full session state (`session.measurements[]` with each `uuid` and `channel`), current step, and guidance. Use this to recover context after interruption.
 
 Without `session_id`, lists all active sessions.
 
@@ -179,9 +179,24 @@ If calling `measure` with a channel out of order (e.g., "right" before "left"), 
 
 ## Analysis Chain
 
+### Load Session Measurements (required first)
+
+The session tool only records REW's UUIDs; the analysis and optimisation tools work on measurements stored on the server. Fetch each one from REW once:
+
+```
+rew_api_get_measurement({
+  measurement_uuid: "<left_uuid>",
+  metadata: { speaker_id: "L", condition: "baseline" }
+})
+```
+
+Repeat for right (`speaker_id: "R"`) and sub (`speaker_id: "Sub"`). Each call returns `measurement_id` (e.g. `l_baseline`) and `stored: true`. After that, every tool that takes a measurement ID accepts either the returned `measurement_id` or the REW UUID itself, so the UUIDs from `get_status` can be passed straight through. Do not call `rew_ingest_measurement` for these: it only parses text-export file contents.
+
+A measurement that has not been fetched returns `error_type: "measurement_not_found"`; its message lists the IDs currently loaded and its suggestion names `rew_api_get_measurement` (to fetch it) and `rew_api_list_measurements` (to list the UUIDs in REW).
+
 ### Unified Analysis (primary path)
 
-After completing a measurement session, extract measurement IDs from the session state and run unified analysis:
+With the session measurements loaded, run unified analysis:
 
 ```
 rew_analyze_room({
@@ -308,10 +323,12 @@ rew_optimize_room({
 ```
 
 Returns a single `recommendation` with:
-- `element` -- what to move (speaker, sub, listening_position)
-- `action` -- specific instruction (e.g., "Move left speaker 6 inches from rear wall")
-- `reason` -- why this helps
+- `element` -- what to move (`monitors`, `subwoofer`, `listening_position`)
+- `action` -- directional instruction (e.g. "Move monitors away from wall"); no target distance is given
+- `reason` -- why this may help
 - `confidence` -- high / medium / low
+- `expected_improvement` -- what to expect
+- `issue_category` -- e.g. `peak`, `null`, `sbir`, `sub_integration`, `lr_symmetry`
 - `issue_frequency_hz` -- the specific frequency being addressed; absent when the finding has none (e.g. an L/R imbalance)
 - `issue_severity` -- the finding's own severity
 - `finding` -- for a peak or null, the detected issue itself (`kind`, `frequency_hz`, `magnitude_db`, `q_factor`, `severity`), the same entry as in `detected_issues`
@@ -381,6 +398,9 @@ When `should_stop` is true, every measured criterion is in the "good" zone. Furt
 [api_measurement_session: measure] -> capture new data
   |
   v
+[api_get_measurement: measurement_uuid] -> load it into the server
+  |
+  v
 [optimize_room: validate_adjustment] -> assess result
   |
   +-- improved -> [optimize_room: check_progress]
@@ -423,11 +443,17 @@ When working with measurements already in REW:
 rew_api_list_measurements({})
 ```
 
-Returns array of measurement summaries with UUIDs. Then fetch specific ones:
+Returns `measurements[]` with `uuid`, `name`, `index`, `type`, `has_ir`, `has_fr`. Then fetch and store specific ones:
 
 ```
-rew_api_get_measurement({ uuid: "<measurement_uuid>" })
+rew_api_get_measurement({
+  measurement_uuid: "<measurement_uuid>",
+  include_ir: true,
+  metadata: { speaker_id: "L", condition: "baseline" }
+})
 ```
+
+`include_ir: true` also fetches the impulse response, which `rew_analyze_decay` and `rew_analyze_impulse` need. The returned `measurement_id`, or the UUID, is then accepted by the analysis tools.
 
 ### Import Into REW
 
@@ -436,8 +462,7 @@ To import data into REW (rather than into the MCP server's store):
 ```
 rew_api_import({
   action: "frequency_response_data",
-  data: "<frequency response data>",
-  name: "Imported measurement"
+  data: { frequencies: [20, 21, ...], magnitudes: [72.1, 72.4, ...] }
 })
 ```
 
@@ -529,13 +554,9 @@ Read resource: session://<session_id>
 
 Returns the current sequence step, all measurement UUIDs, and metadata. Use this to resume a workflow after interruption rather than calling `get_status`.
 
-### Tracking Recommendations
+### Recommendations (not implemented)
 
-```
-Read resource: recommendations://<session_id>
-```
-
-Returns active recommendations from the most recent analysis. Use this to recall what was recommended without re-running `analyze_room`.
+`recommendations://<session_id>` exists but recommendations are not stored per session: it always returns `current_recommendation: null`, an empty `tried_recommendations` and `validation_status: null`. To recall the current advice, call `rew_optimize_room({ action: "get_recommendation" })` on the current measurement.
 
 ### Accessing Measurement Data
 
@@ -543,4 +564,4 @@ Returns active recommendations from the most recent analysis. Use this to recall
 Read resource: measurement://<measurement_id>
 ```
 
-Returns full frequency response arrays. Use this when a tool needs measurement data that was previously ingested or fetched, avoiding duplicate `api_get_measurement` calls.
+Returns full frequency response arrays for a measurement already ingested or fetched (by `measurement_id`, or by REW UUID once fetched). It does not fetch from REW.

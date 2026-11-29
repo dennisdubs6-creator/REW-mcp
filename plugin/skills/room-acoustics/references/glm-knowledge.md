@@ -54,7 +54,7 @@ After AutoCal, manual adjustments may be necessary:
 After GLM calibration, verify the result with REW:
 
 1. Run `rew_api_measure` to capture a fresh measurement at the listening position.
-2. Use `rew_ingest_measurement` followed by `rew_analyze_room` with `glm_in_use: true` to get a full analysis of the post-GLM state (without that flag or a pre-GLM measurement the analysis makes no GLM statements).
+2. Load it into the server with `rew_api_get_measurement` (its `measurement_uuid`, from `rew_api_list_measurements`), or with `rew_ingest_measurement` if you exported it from REW as text, then run `rew_analyze_room` with `glm_in_use: true` to get a full analysis of the post-GLM state (without that flag or a pre-GLM measurement the analysis makes no GLM statements).
 3. If pre-GLM measurements exist, use `rew_analyze_room` with both `measurement_id` (post) and `pre_measurement_id` (pre) for full comparison analysis. The tool classifies each issue as "GLM success," "partial improvement," or "beyond GLM scope."
 4. Use `rew_compare_to_target` with `rew_room_curve` target type to evaluate how well the calibrated system matches the expected in-room response.
 

@@ -21,7 +21,7 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
       },
       "measurement_id": {
         "type": "string",
-        "description": "Post-GLM measurement to interpret (alternative to comparison_id)"
+        "description": "Post-GLM measurement to interpret (alternative to comparison_id): measurement_id, or the REW UUID of a measurement fetched with rew_api_get_measurement"
       },
       "pre_measurement_id": {
         "type": "string",
@@ -96,7 +96,7 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
           "properties": {
             "issue": { "type": "string" },
             "severity": { "type": "string" },
-            "measured_depth_db": { "type": "number" },
+            "measured_depth_db": { "type": "number", "description": "Null depth below the local baseline, dB (positive)" },
             "why_glm_cannot_fix": {
               "type": "object",
               "properties": {
@@ -105,14 +105,6 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
                 "reference": { "type": "string", "description": "Only set when the source is listed in docs/references.md" }
               },
               "required": ["reason", "explanation"]
-            },
-            "physical_cause_assessment": {
-              "type": "object",
-              "properties": {
-                "likely_cause": { "type": "string" },
-                "estimated_path_difference_m": { "type": "number" },
-                "confidence": { "type": "string", "enum": ["high", "medium", "low"] }
-              }
             },
             "recommended_solutions": {
               "type": "array",
@@ -126,7 +118,7 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
                   "reversible": { "type": "boolean" },
                   "cost": { "type": "string" }
                 },
-                "required": ["type", "action"]
+                "required": ["type", "action", "confidence"]
               }
             }
           },
@@ -158,22 +150,28 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
           "required": ["observation", "explanation", "is_expected"]
         }
       },
-      "decay_interpretation": {
+      "detected_issues": {
         "type": "object",
+        "description": "The shared issue list of the post-GLM measurement in the GLM range (20-500 Hz), the same entries rew_analyze_room reports",
         "properties": {
-          "applicable": { "type": "boolean" },
-          "note": { "type": "string" },
-          "implication": { "type": "string" },
-          "recommendation": { "type": "string" }
-        }
-      },
-      "reflection_interpretation": {
-        "type": "object",
-        "properties": {
-          "applicable": { "type": "boolean" },
-          "note": { "type": "string" },
-          "explanation": { "type": "string" },
-          "recommendation": { "type": "string" }
+          "frequency_range_hz": { "type": "array", "items": { "type": "number" } },
+          "thresholds": { "type": "object", "properties": { "peak_db": { "type": "number" }, "null_db": { "type": "number" } } },
+          "points_per_octave": { "type": "number" },
+          "peaks_may_be_missed": { "type": "boolean" },
+          "resolution_warning": { "type": "string" },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": { "type": "string", "enum": ["peak", "null"] },
+                "frequency_hz": { "type": "number" },
+                "magnitude_db": { "type": "number" },
+                "q_factor": { "type": ["number", "string"], "description": "A number, or 'undetermined' when the half-depth points are not inside the data" },
+                "severity": { "type": "string" }
+              }
+            }
+          }
         }
       },
       "overall_verdict": {
@@ -186,16 +184,7 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
           "acceptance_note": { "type": "string" }
         },
         "required": ["glm_calibration_quality", "system_readiness"]
-      },
-      "comparison_with_expectations": {
-        "type": "object",
-        "properties": {
-          "assessment": { "type": "string", "enum": ["exceeds_expectations", "meets_expectations", "below_expectations"] },
-          "explanation": { "type": "string" }
-        }
-      },
-      "error": { "type": "string" },
-      "message": { "type": "string" }
+      }
     },
     "required": ["interpretation_type", "analysis_confidence"]
   }
@@ -256,29 +245,16 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
     {
       "issue": "Deep null at 80 Hz",
       "severity": "significant",
-      "measured_depth_db": -12.4,
+      "measured_depth_db": 12.4,
       "why_glm_cannot_fix": {
         "reason": "deep_null_not_boosted",
         "explanation": "GLM corrects mainly with cuts and does not boost deep nulls: filling one would need excessive boost. Move the speaker or listening position, or treat the room."
       },
-      "physical_cause_assessment": {
-        "likely_cause": "Speaker-boundary interference (SBIR)",
-        "estimated_path_difference_m": 2.1,
-        "confidence": "medium"
-      },
       "recommended_solutions": [
         {
-          "type": "placement_adjustment",
-          "action": "Move speaker 20-40cm away from or toward rear wall",
-          "expected_improvement": "Shift null frequency, potentially reducing depth",
-          "confidence": "medium",
-          "reversible": true,
-          "cost": "free"
-        },
-        {
-          "type": "listening_position_adjustment",
-          "action": "Move listening position 30-50cm forward or back",
-          "expected_improvement": "May move out of null zone",
+          "type": "placement",
+          "action": "Reposition speaker or listening position to avoid room mode null",
+          "expected_improvement": "May reduce null by 3-6 dB",
           "confidence": "medium",
           "reversible": true,
           "cost": "free"
@@ -310,20 +286,6 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
     }
   ],
   
-  "decay_interpretation": {
-    "applicable": true,
-    "note": "GLM reduces peak levels but does NOT affect decay times",
-    "implication": "If modal ringing was present pre-GLM, it will still be present post-GLM, though potentially less audible due to reduced peak level",
-    "recommendation": "For decay issues, acoustic treatment (bass trapping) is required regardless of GLM calibration"
-  },
-  
-  "reflection_interpretation": {
-    "applicable": true,
-    "note": "GLM cannot address reflection-induced comb filtering",
-    "explanation": "Reflections cause time-domain interference that requires physical treatment, not EQ",
-    "recommendation": "Address reflections with absorption panels or speaker/listener repositioning"
-  },
-  
   "overall_verdict": {
     "glm_calibration_quality": "good",
     "remaining_issues_summary": [
@@ -333,11 +295,6 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
     "system_readiness": "ready_with_caveats",
     "primary_recommendation": "Consider speaker or listening position adjustment to address 80 Hz null",
     "acceptance_note": "Current state is acceptable for most work. The 80 Hz null may affect bass accuracy in that specific frequency region."
-  },
-  
-  "comparison_with_expectations": {
-    "assessment": "meets_expectations",
-    "explanation": "GLM performed as expected - addressing correctable issues while leaving physics-limited problems unchanged. This is correct behavior, not a failure."
   }
 }
 ```
@@ -376,6 +333,9 @@ Post-only mode (`measurement_id` alone) lists no corrections and reports `analys
 | Flutter echo | Time-domain | Diffusion/absorption |
 
 ### GLM Decision Logic
+
+> Illustrative sketch, not the tool's code. The tool classifies peaks and nulls
+> as described in "How the pre/post comparison is scored".
 
 ```python
 def interpret_glm_action(issue: dict) -> dict:
@@ -423,6 +383,9 @@ def interpret_glm_action(issue: dict) -> dict:
 ```
 
 ## Interpretation Categories
+
+> These categories describe how to read the tool's output. The tool does not
+> return objects with these fields; see the Output Specification above.
 
 ### Category 1: GLM Success
 

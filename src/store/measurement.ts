@@ -4,7 +4,7 @@
  * Stores parsed REW measurements for analysis operations.
  */
 
-import type { StoredMeasurement, MeasurementMetadata } from '../types/index.js';
+import type { StoredMeasurement, MeasurementMetadata, ToolResponse } from '../types/index.js';
 
 class MeasurementStore {
   private measurements: Map<string, StoredMeasurement> = new Map();
@@ -35,17 +35,35 @@ class MeasurementStore {
   }
 
   /**
-   * Get a measurement by ID
+   * Get a measurement by its store ID or, for a measurement fetched through
+   * the REW API, by its REW UUID (the identifier the session tools and
+   * `rew_api_list_measurements` report). If the same UUID was fetched more
+   * than once, the most recent fetch wins.
    */
   get(id: string): StoredMeasurement | undefined {
-    return this.measurements.get(id);
+    const byId = this.measurements.get(id);
+    if (byId) return byId;
+    let byUuid: StoredMeasurement | undefined;
+    for (const m of this.measurements.values()) {
+      if (m.rew_uuid === id) byUuid = m;
+    }
+    return byUuid;
   }
 
   /**
-   * Check if a measurement exists
+   * Check if a measurement exists (by store ID or REW UUID)
    */
   has(id: string): boolean {
-    return this.measurements.has(id);
+    return this.get(id) !== undefined;
+  }
+
+  /**
+   * Every identifier `get` accepts right now: store IDs, then REW UUIDs.
+   */
+  validIdentifiers(): string[] {
+    const all = this.getAll();
+    const uuids = all.map(m => m.rew_uuid).filter((u): u is string => !!u);
+    return [...all.map(m => m.id), ...Array.from(new Set(uuids))];
   }
 
   /**
@@ -129,3 +147,31 @@ class MeasurementStore {
 
 // Export singleton instance
 export const measurementStore = new MeasurementStore();
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The `measurement_not_found` error every analysis tool returns for an
+ * identifier the store does not hold. It lists the identifiers that are valid
+ * now and names the tools that list (`rew_api_list_measurements`) and load
+ * (`rew_api_get_measurement`, `rew_ingest_measurement`) measurements, so the
+ * caller can recover.
+ *
+ * @param id - The identifier that was not found
+ * @param role - What the identifier was for, e.g. "Sub measurement"
+ */
+export function measurementNotFound(id: string, role = 'Measurement'): ToolResponse<never> {
+  const valid = measurementStore.validIdentifiers();
+  const loaded = valid.length > 0
+    ? `Loaded measurement IDs: ${valid.join(', ')}.`
+    : 'No measurements are loaded yet.';
+  const suggestion = UUID_PATTERN.test(id)
+    ? `This looks like a REW measurement UUID. Fetch it first with rew_api_get_measurement { measurement_uuid: '${id}' }; afterwards the UUID or the returned measurement_id is accepted. rew_api_list_measurements lists the UUIDs in REW.`
+    : 'Use a loaded ID, fetch a REW measurement with rew_api_get_measurement (rew_api_list_measurements lists the UUIDs in REW), or load a text export with rew_ingest_measurement.';
+  return {
+    status: 'error',
+    error_type: 'measurement_not_found',
+    message: `${role} '${id}' not found: not loaded on this server. ${loaded}`,
+    suggestion
+  };
+}

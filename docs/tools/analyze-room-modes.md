@@ -18,7 +18,7 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
       "measurement_id": {
         "type": "string",
         "minLength": 1,
-        "description": "ID of the measurement to analyze"
+        "description": "Measurement ID from rew_ingest_measurement / rew_api_get_measurement, or the REW UUID of a measurement fetched with rew_api_get_measurement"
       },
       "room_dimensions_m": {
         "type": "object",
@@ -37,14 +37,14 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
             "default": 3.0,
             "minimum": 1.0,
             "maximum": 20.0,
-            "description": "Minimum dB above local average to flag as peak (default: the shared detection threshold, see analysis-rules.md)"
+            "description": "Minimum dB above the feature's baseline to flag as peak (default: the shared detection threshold, see analysis-rules.md)"
           },
           "null_threshold_db": {
             "type": "number",
             "default": -3.0,
             "minimum": -30.0,
             "maximum": -1.0,
-            "description": "Minimum dB below local average to flag as null (default: the shared detection threshold, see analysis-rules.md)"
+            "description": "Minimum dB below the feature's baseline to flag as null (default: the shared detection threshold, see analysis-rules.md)"
           },
           "frequency_range_hz": {
             "type": "array",
@@ -82,7 +82,7 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
                 "kind": { "type": "string", "enum": ["peak", "null"] },
                 "frequency_hz": { "type": "number" },
                 "magnitude_db": { "type": "number", "description": "Peak height or null depth, positive" },
-                "q_factor": { "type": "number" },
+                "q_factor": { "oneOf": [{ "type": "number" }, { "const": "undetermined" }], "description": "Parametric-EQ Q from the half-depth points; 'undetermined' when they are not inside the data" },
                 "severity": { "type": "string", "enum": ["significant", "moderate", "minor", "negligible"] }
               }
             }
@@ -97,7 +97,7 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
             "frequency_hz": { "type": "number" },
             "level_db": { "type": "number" },
             "deviation_db": { "type": "number" },
-            "q_factor": { "type": "number" },
+            "q_factor": { "oneOf": [{ "type": "number" }, { "const": "undetermined" }], "description": "Parametric-EQ Q from the half-depth points; 'undetermined' when they are not inside the data" },
             "classification": {
               "type": "object",
               "properties": {
@@ -145,12 +145,11 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
           "properties": {
             "frequency_hz": { "type": "number" },
             "level_db": { "type": "number" },
-            "depth_db": { "type": "number" },
-            "q_factor": { "type": "number" },
-            "classification": { "type": "object" },
+            "depth_db": { "type": "number", "description": "Depth below the baseline, positive" },
+            "q_factor": { "oneOf": [{ "type": "number" }, { "const": "undetermined" }], "description": "Parametric-EQ Q from the half-depth points; 'undetermined' when they are not inside the data" },
             "severity": { "type": "string", "enum": ["significant", "moderate", "minor", "negligible"] },
             "glm_addressable": { "type": "boolean" },
-            "suggested_resolution": { "type": "string" }
+            "suggested_resolution": { "type": "string", "description": "Free-text next step" }
           },
           "required": ["frequency_hz", "depth_db", "severity"]
         }
@@ -213,8 +212,6 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
         },
         "required": ["total_peaks_detected", "total_nulls_detected"]
       },
-      "error": { "type": "string" },
-      "message": { "type": "string" }
     },
     "required": ["measurement_id", "analysis_type", "analysis_confidence"]
   }
@@ -254,7 +251,18 @@ Axial modes are typically strongest and most problematic.
   "measurement_id": "meas_L_pre_glm",
   "analysis_type": "room_mode_analysis",
   "analysis_confidence": "high",
-  
+
+  "detected_issues": {
+    "frequency_range_hz": [20, 300],
+    "thresholds": { "peak_db": 3, "null_db": -3 },
+    "issues": [
+      { "kind": "peak", "frequency_hz": 33.2, "magnitude_db": 10.5, "q_factor": 9.4, "severity": "significant" },
+      { "kind": "peak", "frequency_hz": 66, "magnitude_db": 8.7, "q_factor": 7.2, "severity": "moderate" },
+      { "kind": "null", "frequency_hz": 82, "magnitude_db": 12.4, "q_factor": 9.1, "severity": "significant" },
+      { "kind": "null", "frequency_hz": 21, "magnitude_db": 4.2, "q_factor": "undetermined", "severity": "minor" }
+    ]
+  },
+
   "detected_peaks": [
     {
       "frequency_hz": 66,
@@ -310,17 +318,20 @@ Axial modes are typically strongest and most problematic.
     {
       "frequency_hz": 82,
       "level_db": 61.2,
-      "depth_db": -12.4,
+      "depth_db": 12.4,
       "q_factor": 9.1,
-      "classification": {
-        "type": "sbir",
-        "confidence": "medium",
-        "reasoning": "Deep narrow null consistent with speaker-boundary interference",
-        "estimated_boundary_distance_m": 2.1
-      },
       "severity": "significant",
       "glm_addressable": false,
-      "suggested_resolution": "placement_adjustment"
+      "suggested_resolution": "<free-text next step>"
+    },
+    {
+      "frequency_hz": 21,
+      "level_db": 70.3,
+      "depth_db": 4.2,
+      "q_factor": "undetermined",
+      "severity": "minor",
+      "glm_addressable": false,
+      "suggested_resolution": "<free-text next step>"
     }
   ],
   
@@ -353,8 +364,7 @@ Axial modes are typically strongest and most problematic.
       "dimension": "height",
       "order": 1,
       "detected_in_measurement": true,
-      "matched_peak_hz": 66,
-      "note": "Overlaps with length mode - problematic clustering"
+      "matched_peak_hz": 66
     }
   ],
   
@@ -372,27 +382,27 @@ Axial modes are typically strongest and most problematic.
   
   "summary": {
     "total_peaks_detected": 2,
-    "total_nulls_detected": 1,
+    "total_nulls_detected": 2,
     "modes_correlated": 1,
     "correlations_not_informative": 1,
     "primary_issues": [
-      "Strong modal buildup at 66 Hz (length + height mode overlap)",
-      "Deep SBIR null at 82 Hz"
+      "1 significant peak(s) detected",
+      "1 significant null(s) detected"
     ],
     "glm_addressable_issues": 2,
     "placement_sensitive_issues": 1,
     "recommended_priority": [
       {
         "priority": 1,
-        "issue": "82 Hz null",
-        "action": "Consider speaker or listener repositioning",
-        "reasoning": "Cannot be addressed by EQ"
+        "issue": "Peak at 33.2 Hz (10.5 dB)",
+        "action": "...",
+        "reasoning": "..."
       },
       {
         "priority": 2,
-        "issue": "66 Hz mode cluster",
-        "action": "GLM will reduce peak; consider bass trapping for decay",
-        "reasoning": "Peak addressable, but decay may persist"
+        "issue": "Null at 82.0 Hz (12.4 dB deep)",
+        "action": "...",
+        "reasoning": "Deep nulls cannot be corrected by EQ - require physical changes"
       }
     ]
   }
@@ -401,96 +411,30 @@ Axial modes are typically strongest and most problematic.
 
 ## Analysis Algorithms
 
-### Peak Detection
+### Peak and Null Detection
 
-```python
-def detect_peaks(frequencies: list, spl: list,
-                 threshold_db: float = 3.0,
-                 window_octaves: float = 0.5) -> list:
-    """
-    Detect peaks in frequency response.
-    
-    A peak is a local maximum exceeding threshold above local average.
-    """
-    peaks = []
-    
-    for i in range(1, len(frequencies) - 1):
-        freq = frequencies[i]
-        level = spl[i]
-        
-        # Check if local maximum
-        if spl[i-1] >= level or spl[i+1] >= level:
-            continue
-        
-        # Calculate local average (within window)
-        local_avg = calculate_local_average(
-            frequencies, spl, freq, window_octaves
-        )
-        
-        deviation = level - local_avg
-        
-        if deviation >= threshold_db:
-            q = estimate_q_factor(frequencies, spl, i)
-            peaks.append({
-                'frequency_hz': freq,
-                'level_db': round(level, 1),
-                'deviation_db': round(deviation, 1),
-                'q_factor': round(q, 1) if q else None
-            })
-    
-    return peaks
+Detection is shared: `rew_analyze_room`, `rew_optimize_room` and this tool
+report the same `detected_issues` for the same measurement and range. The
+authoritative description, with pseudo-code, is
+[analysis-rules.md, section 1](../analysis-rules.md#1-peak-and-null-detection).
+In short:
 
-
-def calculate_local_average(freq: list, spl: list, 
-                            center_freq: float, 
-                            window_octaves: float) -> float:
-    """Calculate average SPL within octave window around center frequency."""
-    low_freq = center_freq / (2 ** (window_octaves / 2))
-    high_freq = center_freq * (2 ** (window_octaves / 2))
-    
-    values = [s for f, s in zip(freq, spl) if low_freq <= f <= high_freq]
-    return sum(values) / len(values) if values else 0
-```
-
-### Null Detection
-
-```python
-def detect_nulls(frequencies: list, spl: list,
-                 threshold_db: float = -3.0,
-                 window_octaves: float = 0.5) -> list:
-    """
-    Detect nulls (dips) in frequency response.
-    
-    A null is a local minimum falling below threshold from local average.
-    """
-    nulls = []
-    
-    for i in range(1, len(frequencies) - 1):
-        freq = frequencies[i]
-        level = spl[i]
-        
-        # Check if local minimum
-        if spl[i-1] <= level or spl[i+1] <= level:
-            continue
-        
-        # Calculate local average
-        local_avg = calculate_local_average(
-            frequencies, spl, freq, window_octaves
-        )
-        
-        deviation = level - local_avg  # Will be negative for nulls
-        
-        if deviation <= threshold_db:
-            q = estimate_q_factor_null(frequencies, spl, i)
-            nulls.append({
-                'frequency_hz': freq,
-                'level_db': round(level, 1),
-                'depth_db': round(deviation, 1),
-                'q_factor': round(q, 1) if q else None
-            })
-    
-    return nulls
-```
+1. **Candidates** are local extrema of the response smoothed by 1/12 octave;
+   the reported level is the most extreme unsmoothed point near the extremum.
+2. **Flank baseline.** The deviation is measured against a baseline that
+   excludes the feature itself: the straight line (in log frequency) through
+   the median levels of two 1/2-octave flanks that start an *exclusion window*
+   below and above the candidate. The window starts at ±1/4 octave and is
+   widened to 4 × the feature's half-depth half-width (up to 2 octaves), so a
+   broad feature is measured at its true depth rather than against its own
+   skirts.
+3. **Acceptance.** The deviation must reach the threshold (default ≥ +3 dB for
+   a peak, ≤ −3 dB for a null; overridable with `analysis_options`), and the
+   candidate must stand out from each flank by at least half the threshold. A
+   smooth roll-off, a tilt or a flat response produces no peaks or nulls.
+4. **Q** is the parametric-EQ Q from the half-depth points. When a half-depth
+   point is not resolved inside the data, `q_factor` is `"undetermined"` and
+   the depth is a lower bound; no bandwidth is assumed.
 
 ### Theoretical Mode Calculation
 
@@ -538,69 +482,11 @@ probability. In a typical room only the lowest two or three axial modes can
 produce a reported match. See [analysis-rules.md](../analysis-rules.md#mode-correlation)
 for the chance estimate and the mode-distribution rating.
 
-### SBIR (Speaker-Boundary Interference Response) Detection
+## Cause Classification
 
-```python
-def classify_null_as_sbir(null: dict, 
-                          speaker_distances: dict = None) -> dict:
-    """
-    Classify if a null is likely SBIR (speaker-boundary interference).
-    
-    SBIR occurs at: f = c / (4 × d)
-    where d is distance from speaker to boundary.
-    """
-    SPEED_OF_SOUND = 343.0
-    freq = null['frequency_hz']
-    
-    # Calculate what boundary distance would cause this null
-    estimated_distance = SPEED_OF_SOUND / (4 * freq)
-    
-    # SBIR characteristics:
-    # - Deep, narrow nulls (high Q)
-    # - Typically 50-150 Hz for typical room setups
-    # - Quarter-wave cancellation pattern
-    
-    is_likely_sbir = (
-        null['q_factor'] and null['q_factor'] > 5 and
-        null['depth_db'] < -8 and
-        50 <= freq <= 200 and
-        0.4 <= estimated_distance <= 3.0  # Reasonable room distances
-    )
-    
-    if is_likely_sbir:
-        return {
-            'type': 'sbir',
-            'confidence': 'medium',
-            'reasoning': 'Deep narrow null consistent with speaker-boundary interference',
-            'estimated_boundary_distance_m': round(estimated_distance, 2)
-        }
-    
-    return {
-        'type': 'cancellation',
-        'confidence': 'low',
-        'reasoning': 'Null may be caused by various interference patterns'
-    }
-```
-
-## Classification Guidelines
-
-### Peak Classifications
-
-| Q Factor | Depth | Classification | Confidence |
-|----------|-------|----------------|------------|
-| Q > 8 | > +6 dB | Room mode | High |
-| 5 < Q ≤ 8 | > +5 dB | Room mode or boundary | Medium |
-| 3 < Q ≤ 5 | > +4 dB | Broad modal region | Medium |
-| Q ≤ 3 | Any | Room gain / speaker response | Low |
-
-### Null Classifications
-
-| Q Factor | Depth | Classification | Typical Cause |
-|----------|-------|----------------|---------------|
-| Q > 8 | < -10 dB | SBIR | Speaker too close to boundary |
-| Q > 8 | -6 to -10 dB | Comb filtering | Reflection interference |
-| Q ≤ 8 | < -10 dB | Modal null zone | Listener at mode null |
-| Any | < -15 dB | Severe cancellation | Multiple sources |
+How a peak or null is attributed to a cause (room mode, speaker-boundary
+interference or others) is defined in [analysis-rules.md](../analysis-rules.md)
+(sections 1 and 2) and is not restated here.
 
 ## Schroeder Frequency
 

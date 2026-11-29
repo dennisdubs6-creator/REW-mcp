@@ -9,7 +9,7 @@
 [![Node.js](https://img.shields.io/badge/node-%3E%3D20-brightgreen?style=flat-square&logo=node.js)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
 [![CI](https://img.shields.io/github/actions/workflow/status/koltyj/rew-mcp/ci.yml?style=flat-square&label=CI)](https://github.com/koltyj/rew-mcp/actions)
-[![Tests](https://img.shields.io/badge/tests-884_passing-brightgreen?style=flat-square)](https://github.com/koltyj/rew-mcp/actions)
+[![Tests](https://img.shields.io/badge/tests-vitest-brightgreen?style=flat-square)](https://github.com/koltyj/rew-mcp/actions)
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server that connects Claude to [Room EQ Wizard](https://www.roomeqwizard.com), turning raw measurements into actionable acoustics guidance.
 
@@ -25,15 +25,17 @@ REW MCP Server lets an LLM control Room EQ Wizard, analyze your measurements, an
 
 **Instead of staring at graphs, you get answers:**
 
-> *"You have a 12 dB null at 83 Hz caused by speaker boundary interference. Your monitors are 0.97 m from the rear wall — move them to 1.4 m or 0.6 m to shift the cancellation frequency out of the critical listening range. GLM cannot fix this; it's a physics problem."*
+> *"There is an 11.6 dB null at 88 Hz. Its cause is not determined from this measurement alone: it could be a room mode, or speaker-boundary interference (a boundary about 0.97 m from the speaker would produce a null here). Don't boost it with EQ. Try changing the speaker's distance from nearby walls, or moving the listening position, then re-measure to see whether the null moves or gets shallower."*
+
+<sub>Paraphrased from what `rew_analyze_room` reports for a measurement with a null near 88 Hz. The server does not know where your speakers are, so it names possible causes and what to try; it does not give a target distance.</sub>
 
 ### Key capabilities
 
 - **Guided calibration** — Mic gain staging, SPL calibration to 85 dB reference, L/R/Sub measurement sessions
-- **Plain language analysis** — Room modes, SBIR, reflections, symmetry issues explained with causes and fixes
-- **GLM transparency** — What Genelec's DSP corrected vs what it physically cannot
-- **Placement optimization** — One change at a time, measure after each, validate the improvement
-- **27 MCP tools** — Full programmatic control of REW's API: measurements, signal generator, SPL meter, RTA, EQ, and more
+- **Plain language analysis** — Peaks, nulls, room modes, decay, reflections and L/R symmetry; peaks and nulls come with the possible causes the data supports and what to try, and values that cannot be computed are reported as not measured
+- **GLM context** — For Genelec GLM users (when you say GLM is in use, or give a pre/post pair): what GLM corrected and what it cannot
+- **Placement optimization** — One change at a time, measure after each, and a verdict per feature: improved, unchanged (under 1 dB), worsened, or moved
+- **27 MCP tools** — Offline analysis plus control of REW's API: measurements, signal generator, SPL meter, RTA, EQ, and more
 
 ---
 
@@ -113,13 +115,17 @@ You:    "Help me calibrate my studio monitors"
 Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
         → measures Left, Right, Sub → analyzes the room → finds issues:
 
-        1. 14 dB mode at 62 Hz (axial mode, fixable with bass trapping)
-        2. 8 dB SBIR null at 120 Hz (move speakers 15 cm from rear wall)
-        3. 3 dB L/R asymmetry above 2 kHz (side wall reflection)
+        1. 13.6 dB null at 87 Hz: possibly a room mode or speaker-boundary
+           interference; don't boost it with EQ, try a different speaker
+           distance or listening position and re-measure
+        2. 11.4 dB peak at 46 Hz: an EQ cut no deeper than the peak, or a
+           position change, then re-measure
+        3. L/R symmetry: excellent (0.2 dB in the worst band)
 
-        → guides you through fixes one at a time
+        → suggests one change at a time
         → re-measures after each change
-        → validates improvement: "62 Hz peak reduced from 14 dB to 4 dB ✓"
+        → reports what happened to that feature: improved, unchanged,
+          worsened, or moved to another frequency
 ```
 
 ---
@@ -132,12 +138,12 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 |------|-------------|
 | `rew_analyze_room` | Full-room analysis with prioritized, fixability-ranked recommendations |
 | `rew_analyze_room_modes` | Detect peaks, nulls, and correlate with theoretical room modes |
-| `rew_analyze_decay` | RT60, EDT, and ringing analysis (ISO 3382) |
+| `rew_analyze_decay` | Decay time (T60 from a T30 or T20 fit, 20–500 Hz) from the impulse response, cut off at the measured noise floor; "not measurable" where the dynamic range is too short. Long decays are checked against response peaks when the measurement has a frequency response |
 | `rew_analyze_impulse` | Early reflection detection and path estimation |
-| `rew_compare_measurements` | Before/after, L/R symmetry, multi-position comparison |
-| `rew_compare_to_target` | Score response against flat, Harman, REW room, or custom curves |
-| `rew_interpret_with_glm_context` | What GLM can fix vs what requires physical changes |
-| `rew_average_measurements` | Spatial averaging (RMS, vector, hybrid methods) |
+| `rew_compare_measurements` | Before/after, placement, L/R symmetry, and with/without sub comparison |
+| `rew_compare_to_target` | Grade response against flat, REW room curve, Harman, B&K house, or custom curves |
+| `rew_interpret_with_glm_context` | For GLM users: what GLM can fix vs what requires physical changes |
+| `rew_average_measurements` | Spatial averaging (RMS, dB, vector, RMS + phase, dB + phase) |
 | `rew_optimize_room` | One-at-a-time placement optimization with validation |
 | `rew_ingest_measurement` | Parse REW text exports for offline analysis |
 
@@ -156,7 +162,7 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 | `rew_api_spl_meter` | Live SPL metering (A/C/Z weighting, Slow/Fast/Impulse) |
 | `rew_api_rta` | Real-time analyzer control and capture |
 | `rew_api_list_measurements` | List loaded measurements |
-| `rew_api_get_measurement` | Fetch measurement data by UUID |
+| `rew_api_get_measurement` | Fetch a measurement by UUID and store it for the analysis tools (which then accept that UUID) |
 | `rew_api_import` | Import measurement files into REW |
 | `rew_api_measurement_commands` | Execute per-measurement REW commands |
 | `rew_api_measurement_eq` | Manage per-measurement EQ, filters, and targets |
@@ -184,7 +190,7 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 |--------------|-------------|
 | `session://{session_id}` | Session state, step, and captured measurements |
 | `measurement://{measurement_id}` | Stored frequency response data and metadata |
-| `recommendations://{session_id}` | Active optimization recommendations |
+| `recommendations://{session_id}` | Not implemented: returns empty placeholders |
 | `history://{session_id}` | Measurement history and summaries |
 
 </details>
@@ -244,7 +250,7 @@ See [`plugin/README.md`](plugin/README.md) for full details.
 ```bash
 npm install          # Install dependencies
 npm run build        # Build TypeScript
-npm test             # Run tests (884 passing)
+npm test             # Run tests
 npm run test:coverage # With coverage report
 npm run lint         # ESLint
 npm run dev          # Watch mode

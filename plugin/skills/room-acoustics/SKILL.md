@@ -29,7 +29,7 @@ Look for these signatures in REW frequency response data:
 
 ### When to Worry
 
-Focus on modes below 200 Hz. Above the Schroeder frequency, modal density is high enough that the room behaves statistically and individual modes are not a concern. Prioritize peaks exceeding 5 dB deviation and nulls exceeding -6 dB, which are the default thresholds in `rew_analyze_room_modes`.
+Focus on modes below 200 Hz. Above the Schroeder frequency, modal density is high enough that the room behaves statistically and individual modes are not a concern. Prioritize peaks and nulls of 6 dB or more (moderate) and 10 dB or more (significant), the shared severity bands every analysis tool uses; detection itself starts at 3 dB (see docs/analysis-rules.md).
 
 Modes with high Q (>10) are more audible and create longer ringing. Cross-reference with `rew_analyze_decay` results -- if a peak at 63 Hz also shows elevated T60, that mode is actively ringing and producing audible coloration.
 
@@ -95,7 +95,7 @@ The Schroeder frequency marks the boundary between the modal region (where indiv
 f_schroeder = 2000 * sqrt(RT60 / V)
 ```
 
-where `RT60` is the reverberation time in seconds and `V` is the room volume in cubic meters. The `rew_analyze_room_modes` tool computes this automatically when room dimensions are provided.
+where `RT60` is the reverberation time in seconds and `V` is the room volume in cubic meters. No tool reports this value; compute it by hand from the room volume and a measured RT60.
 
 For a typical small studio room (40 m^3, RT60 = 0.3 s):
 - Schroeder frequency: ~173 Hz

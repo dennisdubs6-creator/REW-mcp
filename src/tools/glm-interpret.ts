@@ -5,7 +5,7 @@
  */
 
 import { z } from 'zod';
-import { measurementStore } from '../store/measurement.js';
+import { measurementStore, measurementNotFound } from '../store/measurement.js';
 import { getStoredComparison } from './compare.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
 import {
@@ -121,21 +121,13 @@ export async function executeGLMInterpret(input: GLMInterpretInput): Promise<Too
     if (validated.measurement_id) {
       const measurement = measurementStore.get(validated.measurement_id);
       if (!measurement) {
-        return {
-          status: 'error',
-          error_type: 'measurement_not_found',
-          message: `Measurement with ID '${validated.measurement_id}' not found`
-        };
+        return measurementNotFound(validated.measurement_id);
       }
 
       if (validated.pre_measurement_id) {
         const preMeasurement = measurementStore.get(validated.pre_measurement_id);
         if (!preMeasurement) {
-          return {
-            status: 'error',
-            error_type: 'measurement_not_found',
-            message: `Pre-GLM measurement with ID '${validated.pre_measurement_id}' not found`
-          };
+          return measurementNotFound(validated.pre_measurement_id, 'Pre-GLM measurement');
         }
 
         const glmComparison = compareGLMCalibration(preMeasurement, measurement);

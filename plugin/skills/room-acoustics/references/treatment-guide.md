@@ -168,7 +168,7 @@ RT60 (reverberation time -- time for sound to decay by 60 dB) varies with freque
 
 Key principles:
 - **Overall target: 0.2--0.4 seconds** for small mixing rooms. Use `rew_analyze_decay` with `decay_threshold_seconds: 0.4` to identify frequencies exceeding this target.
-- **Flat decay curve** -- RT60 should be roughly uniform across frequency bands. A room with 0.2 s RT60 at 2 kHz but 0.8 s at 80 Hz has a severe bass trapping deficiency. The `rew_analyze_decay` tool reports per-band decay and flags uneven decay profiles.
+- **Flat decay curve** -- RT60 should be roughly uniform across frequency bands. A room with 0.2 s RT60 at 2 kHz but 0.8 s at 80 Hz has a severe bass trapping deficiency. The `rew_analyze_decay` tool reports the mean decay per band (`frequency_band_summary`) so an uneven profile shows up band against band.
 - **Not too dry** -- RT60 below 0.15 s at mid/high frequencies makes the room sound dead and fatiguing. If side wall treatment brings mid-frequency RT60 below 0.2 s, reduce absorptive coverage or replace some absorption with diffusion.
 - **Bass-to-mid ratio** -- Ideally, bass RT60 should be no more than 1.5x the mid-frequency RT60. A ratio above 2x indicates insufficient bass trapping.
 

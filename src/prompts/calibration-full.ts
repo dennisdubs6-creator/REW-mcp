@@ -85,7 +85,8 @@ Between checkpoints, work autonomously:
 - Use the measurement session tool to track workflow state
 - Create session at start, update after each measurement
 - Access session state via session:// resources for context
-- Access recommendations via recommendations:// for tracking
+- Session measurements are REW UUIDs: load each into the server with rew_api_get_measurement (measurement_uuid) before analysis; the analysis tools then accept that UUID or the returned measurement_id
+- Keep track of recommendations from the optimization tool results (the recommendations:// resource is not implemented and returns empty placeholders)
 
 ### Scientific Method
 - Make ONE recommendation at a time

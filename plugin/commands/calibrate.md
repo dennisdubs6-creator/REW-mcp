@@ -58,7 +58,9 @@ If the user does not have a subwoofer, skip the sub measurement. Ask before assu
 
 ## Step 6: Analyze Room
 
-Call `rew_analyze_room` with the measurement IDs from the session. Provide:
+The session's `measurements` list REW UUIDs; the analysis tools only read measurements loaded into the server. Load each one with `rew_api_get_measurement` (`measurement_uuid`, plus `metadata: { speaker_id: "L" | "R" | "Sub", condition: "baseline" }`), then pass either the UUID or the returned `measurement_id`.
+
+Call `rew_analyze_room` with those measurement IDs. Provide:
 - `measurement_id`: the primary (combined or left) measurement
 - `left_measurement_id` and `right_measurement_id` for L/R symmetry analysis
 - `sub_measurement_id` if a sub was measured
@@ -82,7 +84,7 @@ Present the recommendation clearly:
 - What to change
 - Why it matters
 - Expected improvement
-- Fixability category (placement, settings, treatment)
+- Confidence
 
 Tell the user they can run `/rew:optimize` to start the iterative optimization cycle based on these findings.
 

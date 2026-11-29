@@ -51,14 +51,9 @@ Parses and stores REW measurement data for subsequent analysis.
   "outputSchema": {
     "type": "object",
     "properties": {
-      "status": {
-        "type": "string",
-        "enum": ["success", "error"],
-        "description": "Operation result status"
-      },
       "measurement_id": {
         "type": "string",
-        "description": "Unique identifier for the stored measurement"
+        "description": "Identifier for the stored measurement: '<speaker_id>_<condition>' lower-cased, with _1, _2, ... appended when that ID is already taken. Pass it as measurement_id to the analysis tools"
       },
       "summary": {
         "type": "object",
@@ -116,6 +111,7 @@ Parses and stores REW measurement data for subsequent analysis.
       },
       "quick_stats": {
         "type": "object",
+        "description": "Band averages; the variance_* keys hold the band range (max - min SPL), not a statistical variance",
         "properties": {
           "bass_avg_db": { "type": "number" },
           "midrange_avg_db": { "type": "number" },
@@ -139,7 +135,8 @@ Parses and stores REW measurement data for subsequent analysis.
               "type": "object",
               "properties": {
                 "type": { "type": "string" },
-                "message": { "type": "string" }
+                "message": { "type": "string" },
+                "severity": { "type": "string", "enum": ["info", "warning", "error"] }
               }
             },
             "description": "Data quality warnings"
@@ -155,17 +152,9 @@ Parses and stores REW measurement data for subsequent analysis.
           "export_date": { "type": "string", "format": "date-time" },
           "source_description": { "type": "string" }
         }
-      },
-      "error_type": {
-        "type": "string",
-        "description": "Error type (only present if status is 'error')"
-      },
-      "message": {
-        "type": "string",
-        "description": "Error message (only present if status is 'error')"
       }
     },
-    "required": ["status"]
+    "required": ["measurement_id", "summary", "quick_stats", "data_quality"]
   }
 }
 ```
@@ -194,12 +183,15 @@ User-provided context for the measurement:
 
 ## Output Specification
 
+On success the tool returns the result object below. On failure it returns
+`{ "status": "error", "error_type", "message", "suggestion" }` with
+`isError: true`.
+
 ### Success Response
 
 ```json
 {
-  "status": "success",
-  "measurement_id": "meas_20240120_abc123",
+  "measurement_id": "l_pre_glm",
   "summary": {
     "data_type": "frequency_response",
     "frequency_range_hz": [20.0, 20000.0],
@@ -243,126 +235,48 @@ User-provided context for the measurement:
 
 ## Processing Logic
 
-### Step 1: Format Detection
+### Step 1: Format Detection and Parsing
 
-```python
-def detect_format(content: str) -> str:
-    """Detect REW export format from file content."""
-    first_lines = content[:2000]
-    
-    if 'Impulse Response data saved by REW' in first_lines:
-        return 'impulse_response_text'
-    
-    if 'Freq(Hz)' in first_lines or '* Freq' in first_lines:
-        return 'frequency_response_text'
-    
-    # Check for numeric data pattern (freq SPL phase)
-    lines = first_lines.split('\n')
-    for line in lines:
-        if line.startswith('*'):
-            continue
-        parts = line.split()
-        if len(parts) >= 2:
-            try:
-                float(parts[0])
-                float(parts[1])
-                return 'frequency_response_text'
-            except ValueError:
-                continue
-    
-    return 'unknown'
-```
+The export is recognised as an impulse response (REW's impulse-response
+header) or a frequency response. See [file-formats.md](../file-formats.md)
+for the formats. An export that matches neither is parsed as a frequency
+response with an `unknown_format` warning and `low` confidence.
 
-### Step 2: Parse Content
+### Step 2: Reject Unusable Data
 
-See [file-formats.md](../file-formats.md) for parsing implementations.
+The tool returns `parse_error` when the export holds no usable data: no
+frequency-response points, no impulse-response samples, or an impulse
+response whose samples are all zero.
 
-### Step 3: Validate Data
+### Step 3: Data Quality Warnings
 
-```python
-def validate_measurement(data: ParsedMeasurement) -> ValidationResult:
-    """Validate parsed measurement data."""
-    warnings = []
-    errors = []
-    
-    # Check frequency range
-    if data.frequencies_hz[0] > 30:
-        warnings.append({
-            "type": "limited_low_frequency",
-            "message": f"Data starts at {data.frequencies_hz[0]} Hz, bass analysis may be limited"
-        })
-    
-    # Check data point density (lowest count in any one-octave span)
-    ppo = calculate_points_per_octave(data.frequencies_hz)
-    if ppo < 24:  # docs/guardrails.md: peak detection needs >= 24
-        warnings.append({
-            "type": "peaks_may_be_missed",
-            "message": f"Peaks may be missed: the measurement has {ppo} points per octave, "
-                       "below the 24 needed to resolve narrow peaks and nulls; ...",
-            "severity": "warning"
-        })
-    
-    # Check for data gaps
-    if has_frequency_gaps(data.frequencies_hz):
-        errors.append({
-            "type": "data_gaps",
-            "message": "Non-monotonic or missing frequency data detected"
-        })
-    
-    # Check SPL range
-    if max(data.spl_db) - min(data.spl_db) > 60:
-        warnings.append({
-            "type": "extreme_range",
-            "message": "SPL range exceeds 60 dB, check for measurement artifacts"
-        })
-    
-    return ValidationResult(
-        valid=len(errors) == 0,
-        confidence='high' if len(warnings) == 0 else 'medium' if len(warnings) < 3 else 'low',
-        warnings=warnings,
-        errors=errors
-    )
-```
+Frequency-response exports can carry these `data_quality.warnings`:
+
+| `type` | When | `severity` | Confidence |
+|--------|------|------------|------------|
+| `insufficient_data` | Fewer than 10 points | error | low |
+| `low_resolution` | Fewer than 100 points | warning | medium |
+| `limited_bass_range` | Data starts above 50 Hz | warning | |
+| `limited_treble_range` | Data ends below 10 kHz | info | |
+| `non_monotonic` | Frequencies not strictly increasing | error | low |
+| `missing_phase` | A phase column that is all zero | info | |
+| `peaks_may_be_missed` | Fewer than 24 points per octave | warning | |
+
+Impulse-response exports can carry `assumed_sample_rate`,
+`response_length_mismatch`, `invalid_peak_index` and `short_ir`.
 
 ### Step 4: Calculate Quick Stats
 
-```python
-def calculate_quick_stats(freq: list, spl: list) -> dict:
-    """Calculate summary statistics for the measurement."""
-    
-    # Define frequency bands
-    bands = {
-        'bass': (20, 200),
-        'midrange': (200, 2000),
-        'treble': (2000, 20000)
-    }
-    
-    stats = {}
-    for name, (low, high) in bands.items():
-        band_data = [(f, s) for f, s in zip(freq, spl) if low <= f <= high]
-        if band_data:
-            levels = [s for _, s in band_data]
-            stats[f'{name}_avg_db'] = sum(levels) / len(levels)
-    
-    # Calculate variance in key regions
-    for low, high in [(20, 200), (200, 2000), (2000, 20000)]:
-        band_data = [s for f, s in zip(freq, spl) if low <= f <= high]
-        if len(band_data) >= 2:
-            avg = sum(band_data) / len(band_data)
-            variance = sum((x - avg) ** 2 for x in band_data) / len(band_data)
-            stats[f'variance_{low}_{high}hz_db'] = variance ** 0.5
-    
-    return stats
-```
+`bass_avg_db`, `midrange_avg_db` and `treble_avg_db` are the average SPL over
+20-200 Hz, 200-2000 Hz and 2-20 kHz. Despite their names, the
+`variance_20_200hz_db`, `variance_200_2000hz_db` and
+`variance_2000_20000hz_db` keys hold the band range (max − min SPL) of the
+same bands. An impulse-response-only export has all quick stats at 0.
 
 ### Step 5: Store Measurement
 
-Generate unique ID and store in measurement store with:
-- Parsed frequency/SPL/phase data
-- User-provided metadata
-- Parsed file metadata
-- Timestamp
-- Validation results
+The measurement is stored under `measurement_id` with the parsed data, the
+metadata, the parsed file metadata, a timestamp and the data-quality result.
 
 ## Usage Examples
 
@@ -384,8 +298,7 @@ Generate unique ID and store in measurement store with:
 **Output**:
 ```json
 {
-  "status": "success",
-  "measurement_id": "meas_L_pre_glm_20240120",
+  "measurement_id": "l_pre_glm",
   "summary": {
     "data_type": "frequency_response",
     "frequency_range_hz": [20.0, 20000.0],
@@ -406,31 +319,32 @@ Generate unique ID and store in measurement store with:
 **Output**:
 ```json
 {
-  "status": "success",
-  "measurement_id": "meas_R_test_20240120",
+  "measurement_id": "r_test",
   "summary": {
     "data_type": "frequency_response",
-    "frequency_range_hz": [50.0, 15000.0],
+    "frequency_range_hz": [60.0, 15000.0],
     "data_points": 64,
     "points_per_octave": 6,
     "has_phase_data": false,
     "overall_level_db": 72.1
   },
   "data_quality": {
-    "confidence": "low",
+    "confidence": "medium",
     "warnings": [
       {
-        "type": "limited_low_frequency",
-        "message": "Data starts at 50 Hz, bass analysis may be limited"
+        "type": "low_resolution",
+        "message": "Only 64 data points - consider higher resolution export",
+        "severity": "warning"
+      },
+      {
+        "type": "limited_bass_range",
+        "message": "Data starts at 60.0 Hz - bass analysis may be limited",
+        "severity": "warning"
       },
       {
         "type": "peaks_may_be_missed",
         "message": "Peaks may be missed: the measurement has 6 points per octave, below the 24 needed to resolve narrow peaks and nulls; some may be absent or shallower than they are. Re-export from REW at a higher resolution (e.g. 1/48 octave).",
         "severity": "warning"
-      },
-      {
-        "type": "no_phase_data",
-        "message": "Phase data not available, some analyses will be limited"
       }
     ]
   }
@@ -458,7 +372,9 @@ When the export gives no sample rate (a one-column file without its `Sample inte
 
 | Error Type | Cause | User Action |
 |------------|-------|-------------|
-| `parse_error` | File format not recognized, or no usable data: zero frequency-response points, zero impulse-response samples, or an all-zero impulse response | Re-export from REW as text |
-| `validation_error` | Invalid metadata values | Check speaker_id and condition values |
-| `insufficient_data` | Too few data points (<10) | Re-export with higher resolution |
-| `corrupt_data` | Non-numeric values in data | Check file integrity |
+| `parse_error` | No usable data: zero frequency-response points, zero impulse-response samples, or an all-zero impulse response | Re-export from REW as text |
+| `validation_error` | Empty `file_contents` or invalid metadata values | Check speaker_id and condition values |
+
+Too few points (fewer than 10) or non-increasing frequencies are not errors:
+the measurement is stored with an `error`-severity warning and `low`
+confidence.

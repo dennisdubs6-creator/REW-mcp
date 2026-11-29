@@ -120,10 +120,12 @@ Between checkpoints:
 - Move to next step in sequence automatically
 
 ### Measurement Naming
-Measurements are auto-named based on session ID and channel:
-- Left: "{session_id_prefix} L"
-- Right: "{session_id_prefix} R"
-- Sub: "{session_id_prefix} Sub"
+Measurements are auto-named from the first 8 characters of the session ID and the channel:
+- Left: "{session_id_prefix}_left"
+- Right: "{session_id_prefix}_right"
+- Sub: "{session_id_prefix}_sub"
+
+The session tool's get_status action lists each measurement's REW uuid. Before analysis, load each one into the server with rew_api_get_measurement (measurement_uuid).
 
 ## ERROR HANDLING
 

@@ -25,7 +25,7 @@ Supports built-in curves and custom house curves.
   "properties": {
     "measurement_id": {
       "type": "string",
-      "description": "ID of measurement to compare"
+      "description": "ID of measurement to compare (measurement_id, or the REW UUID of a measurement fetched with rew_api_get_measurement)"
     },
     "target_type": {
       "type": "string",
@@ -37,8 +37,8 @@ Supports built-in curves and custom house curves.
       "items": {
         "type": "object",
         "properties": {
-          "frequency_hz": { "type": "number" },
-          "level_db": { "type": "number" }
+          "frequency_hz": { "type": "number", "minimum": 1, "maximum": 30000 },
+          "level_db": { "type": "number", "minimum": -50, "maximum": 50 }
         }
       },
       "description": "Required for custom target type"
@@ -70,9 +70,11 @@ measurement is used.
 ## Output
 
 Returns deviation analysis:
-- `deviation_statistics` - Average, max, RMS deviations
-- `by_band` - Per-band analysis (bass, mid, treble)
-- `worst_deviations` - Up to 5 distinct features (one entry per contiguous run deviating at least 1 dB in the same direction, at its most extreme point), largest first
+- `measurement_id`, `analysis_type: "target_comparison"`, `target_used`
+- `alignment_offset_db` - Level shift applied to align the measurement to the target
+- `deviation_statistics` - `average_deviation_db`, `max_positive_deviation_db`, `max_negative_deviation_db`, `rms_deviation_db`
+- `by_band` - Per-band `band_name`, `range_hz`, `average_deviation_db`, `assessment`
+- `worst_deviations` - `frequency_hz`, `deviation_db`, `type` (`peak`/`null`); up to 5 distinct features (one entry per contiguous run deviating at least 1 dB in the same direction, at its most extreme point), largest first
 - `overall_grade` - excellent/good/acceptable/needs_work/poor
 - `recommendations` - Suggested improvements
 

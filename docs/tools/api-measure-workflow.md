@@ -191,6 +191,16 @@ await rew_api_measure_workflow({
 }
 ```
 
+Other fields: `setup` returns `devices` (`input_devices`, `output_devices`,
+`recommended_input`, `recommended_output`); `check_levels` and
+`calibrate_level` return `levels` (`input_level_db`, `output_level_dbfs`,
+`estimated_spl_db`, `clipping`, `too_low`, `recommendation`); a failed
+measurement entry carries `error`; any action may return `warnings`.
+
+A new measurement exists only in REW. Fetch it with
+`rew_api_get_measurement { measurement_uuid }` before passing it to an analysis
+tool; afterwards either its UUID or the returned `measurement_id` is accepted.
+
 ## Warnings and Diagnostics
 
 The tool provides warnings for common issues:

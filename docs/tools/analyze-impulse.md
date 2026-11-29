@@ -1,6 +1,6 @@
 # Tool: rew_analyze_impulse
 
-Analyzes impulse response and Energy Time Curve (ETC) data to detect early reflections.
+Analyzes the impulse response of a stored measurement to detect early reflections.
 
 ## MCP Tool Definition
 
@@ -18,7 +18,7 @@ Analyzes impulse response and Energy Time Curve (ETC) data to detect early refle
       "measurement_id": {
         "type": "string",
         "minLength": 1,
-        "description": "ID of measurement with impulse response data"
+        "description": "ID of a stored measurement with impulse response data (measurement_id, or the REW UUID of a measurement fetched with rew_api_get_measurement)"
       },
       "analysis_options": {
         "type": "object",
@@ -35,7 +35,7 @@ Analyzes impulse response and Energy Time Curve (ETC) data to detect early refle
             "default": -15,
             "minimum": -40,
             "maximum": -3,
-            "description": "Minimum level relative to direct sound to flag as significant reflection"
+            "description": "Minimum level relative to the direct sound for a peak to be reported as a reflection"
           }
         }
       }
@@ -124,8 +124,7 @@ Analyzes impulse response and Energy Time Curve (ETC) data to detect early refle
           "total_early_reflections": { "type": "integer" },
           "significant_reflections": { "type": "integer" },
           "average_level_db": { "type": "number" },
-          "reflection_density": { "type": "string", "enum": ["sparse", "moderate", "dense"] },
-          "symmetry_assessment": { "type": ["string", "null"] }
+          "reflection_density": { "type": "string", "enum": ["sparse", "moderate", "dense"] }
         }
       },
       "comb_filtering_risk": {
@@ -134,6 +133,7 @@ Analyzes impulse response and Energy Time Curve (ETC) data to detect early refle
           "level": { "type": "string", "enum": ["severe", "moderate", "low", "minimal"] },
           "primary_concern": {
             "type": "object",
+            "description": "Present only when level is severe: the strongest severe reflection",
             "properties": {
               "source": { "type": "string" },
               "first_null_frequency_hz": { "type": "number" },
@@ -172,9 +172,7 @@ Analyzes impulse response and Energy Time Curve (ETC) data to detect early refle
           }
         },
         "required": ["reflection_quality"]
-      },
-      "error": { "type": "string" },
-      "message": { "type": "string" }
+      }
     },
     "required": ["measurement_id", "analysis_type", "analysis_confidence"]
   }
@@ -213,7 +211,7 @@ IR is normalised
 
 ```json
 {
-  "measurement_id": "meas_L_with_ir",
+  "measurement_id": "l_with_ir",
   "analysis_type": "impulse_response_analysis",
   "analysis_confidence": "high",
   
@@ -230,104 +228,111 @@ IR is normalised
       "level_absolute_db": -8.2,
       "estimated_path_length_m": 0.72,
       "likely_source": {
-        "surface": "desk_or_console",
+        "surface": "Desktop or nearby object",
         "confidence": "medium",
-        "reasoning": "Delay corresponds to ~72cm path, consistent with desk reflection"
+        "reasoning": "Very short path (0.72m) suggests reflection from nearby surface"
       },
       "severity": "significant",
       "comb_filter_analysis": {
-        "affected_frequencies_hz": [238, 476, 714, 952],
+        "affected_frequencies_hz": [238, 714, 1190, 1667, 2143],
         "first_null_hz": 238,
-        "pattern": "Harmonic series of dips at multiples of 238 Hz"
+        "pattern": "Nulls at 238 Hz and odd multiples; peaks at 476 Hz multiples"
       },
       "suggested_treatment": {
-        "action": "Add absorption on desk surface",
-        "expected_reduction_db": "6-10 dB",
-        "confidence": "high"
+        "action": "Add absorption/diffusion on Desktop or nearby object",
+        "expected_reduction_db": "3-6 dB",
+        "confidence": "medium"
       }
     },
     {
       "delay_ms": 4.8,
       "level_relative_db": -12.5,
-      "estimated_path_length_m": 1.64,
+      "level_absolute_db": -12.5,
+      "estimated_path_length_m": 1.65,
       "likely_source": {
-        "surface": "floor_or_ceiling",
+        "surface": "Side wall or desk boundary",
         "confidence": "medium",
-        "reasoning": "Delay corresponds to ~1.6m path, typical for floor bounce"
+        "reasoning": "Path length (1.65m) consistent with close wall/boundary"
       },
-      "severity": "moderate"
-    },
-    {
-      "delay_ms": 7.2,
-      "level_relative_db": -14.8,
-      "estimated_path_length_m": 2.47,
-      "likely_source": {
-        "surface": "side_wall",
-        "confidence": "low",
-        "reasoning": "Path length consistent with first side wall reflection"
+      "severity": "minor",
+      "comb_filter_analysis": {
+        "affected_frequencies_hz": [104, 313, 521, 729, 938],
+        "first_null_hz": 104,
+        "pattern": "Nulls at 104 Hz and odd multiples; peaks at 208 Hz multiples"
       },
-      "severity": "minor"
+      "suggested_treatment": {
+        "action": "Monitor - may not require treatment",
+        "expected_reduction_db": "3-6 dB",
+        "confidence": "medium"
+      }
     }
   ],
+
+  "reflection_search": {
+    "method": "samples",
+    "band_limited": false,
+    "upper_band_edge_hz": 18500,
+    "blanking_ms": 0.5
+  },
   
   "initial_time_delay_gap": {
     "itd_ms": 2.1,
-    "assessment": "short",
-    "note": "Reflection arrives only 2.1ms after direct sound",
-    "ideal_minimum_ms": 5.0,
-    "impact": "Reduced clarity; direct sound not clearly separated from reflections"
+    "assessment": "poor",
+    "note": "First reflection too close - may cause imaging issues",
+    "ideal_minimum_ms": 20,
+    "impact": "May cause imaging issues and coloration"
   },
   
   "reflection_pattern_analysis": {
-    "total_early_reflections": 3,
+    "total_early_reflections": 2,
     "significant_reflections": 1,
-    "average_level_db": -11.8,
-    "reflection_density": "moderate",
-    "symmetry_assessment": null
+    "average_level_db": -10.35,
+    "reflection_density": "sparse"
   },
   
   "comb_filtering_risk": {
     "level": "moderate",
-    "primary_concern": {
-      "source": "Desk reflection at 2.1ms",
-      "first_null_frequency_hz": 238,
-      "affected_range": "Low-mid frequencies"
-    },
-    "expected_audible_effect": "Coloration in vocal/midrange frequencies"
+    "expected_audible_effect": "Mild coloration possible"
   },
   
   "clarity_metrics": {
     "c50_db": 12.5,
     "c80_db": 18.2,
     "d50_percent": 94.7,
-    "assessment": "Good clarity for music reproduction"
+    "assessment": "Excellent clarity - well suited for critical listening"
   },
   
   "summary": {
     "primary_issues": [
-      "Strong desk reflection at 2.1ms causing comb filtering",
-      "Short initial time delay gap (2.1ms)"
+      "Short ITD gap (2.1 ms)"
     ],
-    "reflection_quality": "needs_improvement",
+    "reflection_quality": "acceptable",
     "recommended_priority": [
       {
         "priority": 1,
-        "issue": "Desk reflection",
-        "action": "Add absorption pad on desk between speakers and listening position",
-        "impact": "High - will reduce primary comb filtering"
-      },
-      {
-        "priority": 2,
-        "issue": "Floor bounce",
-        "action": "Consider absorption under listening position if desk treatment insufficient",
-        "impact": "Medium"
+        "issue": "Early reflection at 2.1 ms (-8.2 dB)",
+        "action": "Add absorption/diffusion on Desktop or nearby object",
+        "impact": "Reduce comb filtering and improve clarity"
       }
     ]
   }
 }
 ```
 
+`suggested_treatment.action` is `Add absorption/diffusion on <surface>` for a
+severe or significant reflection, otherwise `Monitor - may not require
+treatment`; `expected_reduction_db` is `6-10 dB` for a severe reflection,
+otherwise `3-6 dB`. `recommended_priority` lists up to three severe or
+significant reflections, strongest first. `reflection_quality` is `excellent`
+with no significant reflection and an excellent ITD gap, `good` with no severe
+reflection and an ITD gap better than poor, then `acceptable` (one severe),
+`needs_improvement` (two) and `poor` (more).
+
 ## Analysis Algorithms
+
+> The sketches below are simplified. For a full-range measurement the tool
+> searches peaks of |sample| (not the ETC); for a band-limited one, the Hilbert
+> envelope. See [Band-limited measurements](#band-limited-measurements-eg-a-sub).
 
 ### Energy Time Curve (ETC) Generation
 
@@ -403,7 +408,7 @@ def detect_reflections(etc_db: list, time_ms: list,
         time = time_ms[i]
         delay = time - direct_time
         
-        if delay < 1.0:  # Skip direct sound region
+        if delay < 0.5:  # blanking_ms of a full-range measurement
             continue
         if delay > max_time_ms:
             break
@@ -443,100 +448,22 @@ def estimate_path_length(delay_ms: float) -> float:
 
 ### Surface Estimation
 
-```python
-def estimate_reflecting_surface(delay_ms: float,
-                                 path_length_m: float) -> dict:
-    """
-    Estimate likely reflecting surface based on delay time
-    and typical room/setup dimensions.
-    
-    These are heuristics based on common studio setups.
-    """
-    
-    # Very short delays: nearby surfaces
-    if delay_ms < 3.0:
-        if path_length_m < 0.8:
-            return {
-                'surface': 'desk_or_console',
-                'confidence': 'medium',
-                'reasoning': f'Short delay ({delay_ms}ms) with {path_length_m:.1f}m path suggests desk/console reflection'
-            }
-    
-    # Short delays: floor, ceiling, nearby walls
-    if delay_ms < 6.0:
-        if path_length_m < 2.0:
-            return {
-                'surface': 'floor_or_ceiling',
-                'confidence': 'medium',
-                'reasoning': f'Delay of {delay_ms}ms with {path_length_m:.1f}m path consistent with floor/ceiling bounce'
-            }
-    
-    # Medium delays: side walls
-    if delay_ms < 10.0:
-        return {
-            'surface': 'side_wall',
-            'confidence': 'low',
-            'reasoning': f'Path length of {path_length_m:.1f}m suggests side wall reflection'
-        }
-    
-    # Longer delays: front/rear walls
-    if delay_ms < 20.0:
-        return {
-            'surface': 'front_or_rear_wall',
-            'confidence': 'low',
-            'reasoning': f'Longer path ({path_length_m:.1f}m) suggests front or rear wall'
-        }
-    
-    return {
-        'surface': 'far_boundary',
-        'confidence': 'low',
-        'reasoning': 'Long delay suggests distant boundary'
-    }
-```
+The surface is a heuristic from half the extra path length (the distance to a
+single reflecting boundary):
+
+| Half path | `surface` | `confidence` |
+|-----------|-----------|--------------|
+| < 0.5 m | Desktop or nearby object | medium |
+| 0.5-1.5 m | Side wall or desk boundary | medium |
+| 1.5-3 m | Side or rear wall | medium |
+| 3-5 m | Rear wall or ceiling | low |
+| ≥ 5 m | Unknown distant surface | low |
 
 ### Comb Filter Analysis
 
-```python
-def analyze_comb_filtering(delay_ms: float, 
-                            level_db: float) -> dict:
-    """
-    Analyze comb filtering caused by a reflection.
-    
-    Comb filter null frequencies: f_null = (2n+1) / (2 * delay)
-    Comb filter peak frequencies: f_peak = n / delay
-    
-    where n = 0, 1, 2, ...
-    """
-    delay_seconds = delay_ms / 1000
-    
-    # First null frequency
-    first_null_hz = 1 / (2 * delay_seconds)
-    
-    # Calculate first several nulls and peaks
-    nulls = []
-    for n in range(10):
-        null_freq = (2*n + 1) / (2 * delay_seconds)
-        if null_freq > 10000:
-            break
-        nulls.append(round(null_freq, 0))
-    
-    # Severity depends on reflection level
-    if level_db > -6:
-        severity = 'severe'
-    elif level_db > -10:
-        severity = 'significant'
-    elif level_db > -15:
-        severity = 'moderate'
-    else:
-        severity = 'minor'
-    
-    return {
-        'first_null_hz': round(first_null_hz, 0),
-        'affected_frequencies_hz': nulls[:5],  # First 5 nulls
-        'pattern': f'Harmonic series of dips starting at {round(first_null_hz)}Hz',
-        'severity': severity
-    }
-```
+For a reflection delayed by `t` seconds, `first_null_hz` is `1 / (2t)` and
+`affected_frequencies_hz` lists the first five nulls (odd multiples of
+`first_null_hz`) below 20 kHz.
 
 ### Clarity Metrics
 
@@ -607,22 +534,28 @@ spectrum's maximum, from a 200 ms window starting 5 ms before the peak):
 
 ## Reflection Severity Classification
 
-| Level (rel. to direct) | Classification | Impact |
-|------------------------|----------------|--------|
-| > -6 dB | Severe | Strong comb filtering, compromised imaging |
-| -6 to -10 dB | Significant | Noticeable coloration |
-| -10 to -15 dB | Moderate | Subtle coloration |
-| -15 to -20 dB | Minor | Minimal audible impact |
-| < -20 dB | Negligible | Below perception threshold |
+Severity depends on level relative to the direct sound and on delay:
+
+| Level (rel. to direct) | Delay | Classification |
+|------------------------|-------|----------------|
+| > -6 dB | < 10 ms | Severe |
+| > -10 dB | < 15 ms | Significant |
+| > -12 dB | < 20 ms | Moderate |
+| > -15 dB | any | Minor |
+| otherwise | | Negligible |
 
 ## Initial Time Delay Gap (ITD Gap)
 
-| ITD Gap | Assessment | Note |
-|---------|------------|------|
-| > 15 ms | Excellent | Clear separation of direct sound |
-| 10-15 ms | Good | Adequate for critical listening |
-| 5-10 ms | Acceptable | Some compromise |
-| < 5 ms | Poor | Direct sound not clearly distinguished |
+| ITD Gap | Assessment |
+|---------|------------|
+| ≥ 30 ms | Excellent |
+| 20-30 ms | Good |
+| 10-20 ms | Acceptable |
+| 5-10 ms | Short |
+| < 5 ms | Poor |
+
+With no reflection above the threshold in the window, `itd_ms` is
+`max_reflection_time_ms` and the assessment is `excellent`.
 
 ## External References
 

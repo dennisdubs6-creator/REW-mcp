@@ -64,6 +64,7 @@ Returns connection status:
 - `rew_version` - REW version string
 - `measurements_available` - Number of measurements in REW
 - `api_capabilities` - Pro features, blocking mode availability
+- `error_message` - Why the connection failed (on `status: "error"`)
 - `diagnostics` - Connection diagnostics (see below)
 
 ### Diagnostics Object

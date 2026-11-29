@@ -5,7 +5,7 @@
  */
 
 import { z } from 'zod';
-import { measurementStore } from '../store/measurement.js';
+import { measurementStore, measurementNotFound } from '../store/measurement.js';
 import type { ToolResponse, FrequencyBandAnalysis, ComparisonType, AssessmentVerdict, ConfidenceLevel } from '../types/index.js';
 import { tuiEventBus } from '../events/index.js';
 import { bandStats } from '../analysis/band-stats.js';
@@ -150,12 +150,7 @@ export async function executeCompare(input: CompareInput): Promise<ToolResponse<
     // Check all exist
     const missingIds = validated.measurement_ids.filter((_id, i) => !measurements[i]);
     if (missingIds.length > 0) {
-      return {
-        status: 'error',
-        error_type: 'measurement_not_found',
-        message: `Measurements not found: ${missingIds.join(', ')}`,
-        suggestion: 'Ensure all measurements have been ingested first'
-      };
+      return measurementNotFound(missingIds.join(', '), 'Measurements');
     }
     
     // Determine reference measurement

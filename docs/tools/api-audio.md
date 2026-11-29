@@ -18,7 +18,7 @@ Configure input and output audio devices, sample rates, and view current audio s
   "properties": {
     "action": {
       "type": "string",
-      "enum": ["status", "list_devices", "set_input", "set_output", "set_sample_rate"],
+      "enum": ["status", "list_devices", "set_input", "set_output", "set_sample_rate", "get_channels", "set_input_channel", "set_output_mapping", "get_output_cal"],
       "description": "Audio configuration action"
     },
     "device": {
@@ -28,6 +28,13 @@ Configure input and output audio devices, sample rates, and view current audio s
     "sample_rate": {
       "type": "number",
       "description": "Sample rate in Hz (for set_sample_rate)"
+    },
+    "channel": {
+      "type": "number",
+      "description": "Channel number (for set_input_channel)"
+    },
+    "mapping": {
+      "description": "Output channel mapping (for set_output_mapping), passed to REW as given"
     }
   },
   "required": ["action"]
@@ -50,6 +57,23 @@ Set the output device (playback for sweeps/test signals).
 
 ### set_sample_rate
 Set the audio sample rate.
+
+### get_channels
+Get the Java driver channel configuration: `channels.input_channel`,
+`ref_input_channel`, `last_input_channel`, `output_channel_mapping`,
+`stereo_only`.
+
+### set_input_channel
+Set the Java driver input channel (`channel` required).
+
+### set_output_mapping
+Set the Java driver output channel mapping (`mapping` required).
+
+### get_output_cal
+Get REW's output calibration as `output_calibration`.
+
+Every action returns `action`, `success` and `message`. Set actions return
+`success: false` when REW rejected the change.
 
 ## Examples
 
@@ -90,6 +114,7 @@ Set the audio sample rate.
 {
   "action": "status",
   "success": true,
+  "message": "Audio status retrieved",
   "audio_status": {
     "enabled": true,
     "ready": true,
@@ -107,6 +132,7 @@ Set the audio sample rate.
 {
   "action": "list_devices",
   "success": true,
+  "message": "Found 3 input devices, 3 output devices",
   "available_devices": {
     "input_devices": ["Default Device", "UMIK-1", "Built-in Microphone"],
     "output_devices": ["Default Device", "Built-in Output", "External DAC"],

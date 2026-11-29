@@ -5,7 +5,7 @@
  */
 
 import { z } from 'zod';
-import { measurementStore } from '../store/measurement.js';
+import { measurementStore, measurementNotFound } from '../store/measurement.js';
 import {
   analyzeDecayCurve,
   estimateDecayAtFrequency,
@@ -121,11 +121,7 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
     // Get measurement
     const measurement = measurementStore.get(validated.measurement_id);
     if (!measurement) {
-      return {
-        status: 'error',
-        error_type: 'measurement_not_found',
-        message: `Measurement with ID '${validated.measurement_id}' not found`
-      };
+      return measurementNotFound(validated.measurement_id);
     }
     
     // Check for impulse response data
