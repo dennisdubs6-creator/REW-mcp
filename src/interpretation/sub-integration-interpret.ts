@@ -15,6 +15,7 @@ import type {
 } from '../analysis/sub-integration.js';
 import type { ConfidenceLevel, Severity } from '../types/index.js';
 import type { CannotAssess } from '../types/availability.js';
+import type { Recommendation } from './types.js';
 
 export interface PhaseInversionDetection {
   status: 'assessed';
@@ -23,14 +24,6 @@ export interface PhaseInversionDetection {
   confidence: ConfidenceLevel;
   explanation: string;
   expected_improvement_db?: number;
-}
-
-export interface Recommendation {
-  action: string;
-  expected_impact: string;
-  priority: number;
-  fixability: 'placement' | 'settings' | 'treatment' | 'unfixable';
-  category: string;
 }
 
 export interface InterpretedResult<T> {
@@ -160,12 +153,16 @@ function generateRecommendations(
   phaseInversion: PhaseInversionDetection
 ): Recommendation[] {
   const recommendations: Recommendation[] = [];
+  const crossoverHz = analysis.crossover_analysis.detected_crossover_hz.toFixed(0);
+  const alignment = analysis.crossover_analysis.phase_alignment_quality;
 
   // Priority 1: Phase inversion (settings fix)
   if (phaseInversion.is_inverted && analysis.polarity_recommendation.invert_recommended) {
     recommendations.push({
+      finding: `Sub polarity inverted at the ${crossoverHz} Hz crossover (${phaseInversion.phase_difference_deg.toFixed(0)}° phase difference)`,
       action: `Invert subwoofer polarity (flip phase switch from ${analysis.polarity_recommendation.current_polarity} to ${analysis.polarity_recommendation.recommended_polarity})`,
       expected_impact: `Expected improvement: ${phaseInversion.expected_improvement_db?.toFixed(1)} dB at crossover`,
+      severity: 'significant',
       priority: 1,
       fixability: 'settings',
       category: 'sub_integration'
@@ -183,8 +180,10 @@ function generateRecommendations(
       : '';
 
     recommendations.push({
+      finding: `Sub timing off by ${amount} ms at the ${crossoverHz} Hz crossover (${alignment} phase alignment)`,
       action: `${direction === 'add' ? 'Add' : 'Reduce'} subwoofer delay by ${amount} ms (from ${timing.current_delay_ms.toFixed(1)} ms to ${timing.optimal_delay_ms.toFixed(1)} ms${mainsNote})`,
-      expected_impact: `Improved phase alignment at ${analysis.crossover_analysis.detected_crossover_hz.toFixed(0)} Hz crossover`,
+      expected_impact: `Improved phase alignment at ${crossoverHz} Hz crossover`,
+      severity: timingSeverity(alignment, adjustment),
       priority: phaseInversion.is_inverted ? 2 : 1,
       fixability: 'settings',
       category: 'sub_integration'
@@ -192,10 +191,12 @@ function generateRecommendations(
   }
 
   // Priority 3: Poor phase alignment (placement fix)
-  if (analysis.crossover_analysis.phase_alignment_quality === 'poor' && !phaseInversion.is_inverted) {
+  if (alignment === 'poor' && !phaseInversion.is_inverted) {
     recommendations.push({
+      finding: `Poor phase alignment at the ${crossoverHz} Hz crossover`,
       action: 'Consider repositioning subwoofer - phase alignment cannot be fully corrected with timing alone',
       expected_impact: 'May improve summation by 3-6 dB at crossover region',
+      severity: 'moderate',
       priority: 3,
       fixability: 'placement',
       category: 'sub_integration'
@@ -205,8 +206,10 @@ function generateRecommendations(
   // Priority 4: Significant dip warning (informational)
   if (analysis.summation_prediction.current_dip_at_crossover_db > 6) {
     recommendations.push({
-      action: `Significant crossover dip detected (${analysis.summation_prediction.current_dip_at_crossover_db.toFixed(1)} dB) - apply timing and polarity adjustments before considering placement changes`,
+      finding: `Crossover dip of ${analysis.summation_prediction.current_dip_at_crossover_db.toFixed(1)} dB at ${crossoverHz} Hz`,
+      action: `Apply the timing and polarity adjustments before considering placement changes - significant crossover dip (${analysis.summation_prediction.current_dip_at_crossover_db.toFixed(1)} dB)`,
       expected_impact: `Predicted improvement: ${(analysis.summation_prediction.improvement_db ?? 0).toFixed(1)} dB reduction in dip`,
+      severity: 'significant',
       priority: 4,
       fixability: 'settings',
       category: 'sub_integration'
@@ -214,6 +217,13 @@ function generateRecommendations(
   }
 
   return recommendations;
+}
+
+/** Severity of a sub timing offset: from the phase alignment it leaves, or its size when alignment is good. */
+function timingSeverity(alignment: CrossoverAnalysis['phase_alignment_quality'], adjustmentMs: number): Severity {
+  if (alignment === 'poor') return 'moderate';
+  if (alignment === 'fair' || Math.abs(adjustmentMs) > 5) return 'minor';
+  return 'negligible';
 }
 
 /**
@@ -340,8 +350,10 @@ function interpretAmbiguousTiming(
   else if (crossover.phase_alignment_quality === 'fair') severity = 'minor';
 
   const recommendations: Recommendation[] = severity === 'negligible' ? [] : [{
+    finding: `Sub delay ambiguous by whole cycles at the ${crossoverHz} Hz crossover`,
     action: `Sub delay is ambiguous by whole cycles at ${crossoverHz} Hz: try ${options}, re-measure mains and sub together after each, and keep the setting with the smoothest response through the crossover`,
     expected_impact: `Each alternative aligns phase at ${crossoverHz} Hz; only a combined measurement shows which one also aligns the rest of the crossover region`,
+    severity,
     priority: 1,
     fixability: 'settings',
     category: 'sub_integration'

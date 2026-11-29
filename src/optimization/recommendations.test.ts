@@ -15,26 +15,49 @@ import {
   generateListeningPositionRecommendation,
   determineElement
 } from './recommendations.js';
-import type { PrioritizedIssue } from '../interpretation/types.js';
-import type { RoomDimensions } from '../types/index.js';
+import { generateRecommendation } from '../interpretation/prioritization.js';
+import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
+import type { QFactor, RoomDimensions, Severity } from '../types/index.js';
 
 // ============================================================================
 // Test Helpers
 // ============================================================================
 
+interface MockData {
+  /** A detected peak or null at this frequency. */
+  feature?: { kind: 'peak' | 'null'; frequency_hz: number; magnitude_db?: number; q_factor?: QFactor };
+  /** A finding frequency without a peak/null (e.g. a crossover). */
+  frequency_hz?: number;
+}
+
+/** A prioritized issue whose label is deliberately unparseable: generators must use the data. */
 function createMockIssue(
   category: string,
-  issue: string,
-  severity: 'significant' | 'moderate' | 'minor' | 'negligible' = 'moderate'
+  data: MockData = {},
+  severity: Severity = 'moderate'
 ): PrioritizedIssue {
-  return {
-    issue,
+  const input: IssueInput = {
+    issue: 'label that carries no numbers',
     severity,
     fixability: 'placement',
     category,
-    priority_score: 80
+    ...(data.feature && {
+      feature: {
+        kind: data.feature.kind,
+        frequency_hz: data.feature.frequency_hz,
+        magnitude_db: data.feature.magnitude_db ?? 8,
+        q_factor: data.feature.q_factor ?? 8,
+        severity
+      }
+    }),
+    ...(data.frequency_hz !== undefined && { frequency_hz: data.frequency_hz })
   };
+  return { ...input, priority_score: 80, recommendation: generateRecommendation(input) };
 }
+
+const nullAt = (frequency_hz: number, q_factor: QFactor = 8): MockData => ({ feature: { kind: 'null', frequency_hz, q_factor } });
+const peakAt = (frequency_hz: number): MockData => ({ feature: { kind: 'peak', frequency_hz } });
+const at = (frequency_hz: number): MockData => ({ frequency_hz });
 
 // ============================================================================
 // generatePlacementRecommendation Tests
@@ -42,7 +65,7 @@ function createMockIssue(
 
 describe('generatePlacementRecommendation', () => {
   it('should return high confidence for SBIR with Q>10', () => {
-    const issue = createMockIssue('sbir', 'SBIR null at 125 Hz (Q: 12)', 'significant');
+    const issue = createMockIssue('sbir', nullAt(125, 12), 'significant');
     const result = generatePlacementRecommendation(issue);
 
     expect(result.confidence).toBe('high');
@@ -50,14 +73,14 @@ describe('generatePlacementRecommendation', () => {
   });
 
   it('should return medium confidence for SBIR with Q=6', () => {
-    const issue = createMockIssue('sbir', 'SBIR null at 125 Hz (Q: 6)', 'moderate');
+    const issue = createMockIssue('sbir', nullAt(125, 6), 'moderate');
     const result = generatePlacementRecommendation(issue);
 
     expect(result.confidence).toBe('medium');
   });
 
   it('should calculate quarter-wavelength distance for SBIR', () => {
-    const issue = createMockIssue('sbir', 'SBIR null at 125 Hz (Q: 8)', 'significant');
+    const issue = createMockIssue('sbir', nullAt(125, 8), 'significant');
     const result = generatePlacementRecommendation(issue);
 
     // 1125 / (4 * 125) = 2.25 ft (rounds to 2.3)
@@ -67,7 +90,7 @@ describe('generatePlacementRecommendation', () => {
   });
 
   it('should include physics context in reason field for SBIR', () => {
-    const issue = createMockIssue('sbir', 'SBIR null at 100 Hz (Q: 10)', 'significant');
+    const issue = createMockIssue('sbir', nullAt(100, 10), 'significant');
     const result = generatePlacementRecommendation(issue);
 
     expect(result.reason).toContain('quarter-wavelength');
@@ -76,7 +99,7 @@ describe('generatePlacementRecommendation', () => {
   });
 
   it('should include expected improvement estimate for SBIR', () => {
-    const issue = createMockIssue('sbir', 'SBIR null at 125 Hz (Q: 10)', 'significant');
+    const issue = createMockIssue('sbir', nullAt(125, 10), 'significant');
     const result = generatePlacementRecommendation(issue);
 
     expect(result.expected_improvement).toContain('3-10 dB');
@@ -85,7 +108,7 @@ describe('generatePlacementRecommendation', () => {
   });
 
   it('should recommend subwoofer for room mode <80Hz', () => {
-    const issue = createMockIssue('room_modes', 'Room mode at 63 Hz', 'moderate');
+    const issue = createMockIssue('room_modes', at(63), 'moderate');
     const result = generatePlacementRecommendation(issue);
 
     expect(result.element).toBe('subwoofer');
@@ -94,7 +117,7 @@ describe('generatePlacementRecommendation', () => {
   });
 
   it('should recommend listening position for room mode >80Hz', () => {
-    const issue = createMockIssue('room_modes', 'Room mode at 125 Hz', 'moderate');
+    const issue = createMockIssue('room_modes', at(125), 'moderate');
     const result = generatePlacementRecommendation(issue);
 
     expect(result.element).toBe('listening_position');
@@ -103,7 +126,7 @@ describe('generatePlacementRecommendation', () => {
   });
 
   it('should recommend repositioning for null (not EQ)', () => {
-    const issue = createMockIssue('null', 'Null at 100 Hz (-8 dB)', 'significant');
+    const issue = createMockIssue('null', nullAt(100), 'significant');
     const result = generatePlacementRecommendation(issue);
 
     expect(result.action.toLowerCase()).toContain('reposition');
@@ -112,7 +135,7 @@ describe('generatePlacementRecommendation', () => {
   });
 
   it('should provide boundary distance guidance for peak', () => {
-    const issue = createMockIssue('peak', 'Peak at 80 Hz (+6 dB)', 'moderate');
+    const issue = createMockIssue('peak', peakAt(80), 'moderate');
     const result = generatePlacementRecommendation(issue);
 
     expect(result.action).toContain('boundary');
@@ -120,20 +143,38 @@ describe('generatePlacementRecommendation', () => {
     expect(result.expected_improvement).toContain('3-6 dB');
   });
 
-  it('should extract frequency from issue text', () => {
-    const issue = createMockIssue('sbir', 'SBIR null at 250 Hz (Q: 8)', 'moderate');
+  it('should take the frequency and finding from the structured issue', () => {
+    const issue = createMockIssue('sbir', nullAt(250.4), 'moderate');
     const result = generatePlacementRecommendation(issue);
 
-    expect(result.issue_frequency_hz).toBe(250);
+    expect(result.issue_frequency_hz).toBe(250.4);
+    expect(result.finding).toEqual(issue.feature);
     expect(result.action).toContain('250 Hz');
   });
 
-  it('should handle issue without frequency', () => {
-    const issue = createMockIssue('generic', 'Generic acoustic issue', 'moderate');
+  it('should report no frequency for an issue without one, not a default', () => {
+    const issue = createMockIssue('generic', {}, 'moderate');
     const result = generatePlacementRecommendation(issue);
 
-    expect(result.issue_frequency_hz).toBe(0);
+    expect(result).not.toHaveProperty('issue_frequency_hz');
+    expect(result).not.toHaveProperty('finding');
     expect(result.action).toBeTruthy();
+  });
+
+  it('should not invent a frequency for a room mode without one', () => {
+    const issue = createMockIssue('room_modes', {}, 'moderate');
+    const result = generatePlacementRecommendation(issue);
+
+    expect(result.element).toBe('listening_position');
+    expect(result.reason).not.toMatch(/\d+ Hz/);
+  });
+
+  it('should treat an SBIR null with undetermined Q at medium confidence', () => {
+    const issue = createMockIssue('sbir', nullAt(125, 'undetermined'), 'significant');
+    const result = generatePlacementRecommendation(issue);
+
+    expect(result.confidence).toBe('medium');
+    expect(result.action).toContain('125 Hz');
   });
 });
 
@@ -143,7 +184,7 @@ describe('generatePlacementRecommendation', () => {
 
 describe('generateSubRecommendation', () => {
   it('should include phase suggestion when phase inversion detected', () => {
-    const issue = createMockIssue('sub_integration', 'Phase inversion (180° difference)', 'significant');
+    const issue = createMockIssue('sub_integration', at(80), 'significant');
     const phaseInfo = {
       is_inverted: true,
       phase_difference_deg: 175,
@@ -159,7 +200,7 @@ describe('generateSubRecommendation', () => {
   });
 
   it('should include boundary loading context', () => {
-    const issue = createMockIssue('sub_integration', 'Sub integration issue', 'moderate');
+    const issue = createMockIssue('sub_integration', {}, 'moderate');
     const result = generateSubRecommendation(issue);
 
     expect(result.boundary_loading).toBeTruthy();
@@ -169,7 +210,7 @@ describe('generateSubRecommendation', () => {
   });
 
   it('should include crossover context for issue near 80Hz', () => {
-    const issue = createMockIssue('sub_integration', 'Crossover dip at 80 Hz', 'moderate');
+    const issue = createMockIssue('sub_integration', at(80), 'moderate');
     const result = generateSubRecommendation(issue);
 
     expect(result.crossover_context).toBeTruthy();
@@ -178,7 +219,7 @@ describe('generateSubRecommendation', () => {
   });
 
   it('should include crossover context for issue at 70Hz', () => {
-    const issue = createMockIssue('sub_integration', 'Issue at 70 Hz', 'moderate');
+    const issue = createMockIssue('sub_integration', at(70), 'moderate');
     const result = generateSubRecommendation(issue);
 
     expect(result.crossover_context).toBeTruthy();
@@ -186,21 +227,21 @@ describe('generateSubRecommendation', () => {
   });
 
   it('should omit crossover context for issue at 50Hz', () => {
-    const issue = createMockIssue('sub_integration', 'Issue at 50 Hz', 'moderate');
+    const issue = createMockIssue('sub_integration', at(50), 'moderate');
     const result = generateSubRecommendation(issue);
 
     expect(result.crossover_context).toBeUndefined();
   });
 
   it('should omit crossover context for issue at 110Hz', () => {
-    const issue = createMockIssue('sub_integration', 'Issue at 110 Hz', 'moderate');
+    const issue = createMockIssue('sub_integration', at(110), 'moderate');
     const result = generateSubRecommendation(issue);
 
     expect(result.crossover_context).toBeUndefined();
   });
 
   it('should be more detailed than generic placement recommendation', () => {
-    const issue = createMockIssue('sub_integration', 'Sub issue at 80 Hz', 'moderate');
+    const issue = createMockIssue('sub_integration', at(80), 'moderate');
     const phaseInfo = {
       is_inverted: true,
       phase_difference_deg: 180,
@@ -220,7 +261,7 @@ describe('generateSubRecommendation', () => {
   });
 
   it('should always set element to subwoofer', () => {
-    const issue = createMockIssue('sub_integration', 'Sub issue', 'moderate');
+    const issue = createMockIssue('sub_integration', {}, 'moderate');
     const result = generateSubRecommendation(issue);
 
     expect(result.element).toBe('subwoofer');
@@ -239,7 +280,7 @@ describe('generateListeningPositionRecommendation', () => {
   };
 
   it('should use 38% rule when dimensions provided', () => {
-    const issue = createMockIssue('room_modes', 'Room mode at 50 Hz', 'moderate');
+    const issue = createMockIssue('room_modes', at(50), 'moderate');
     const result = generateListeningPositionRecommendation(issue, roomDimensions);
 
     // 20 * 0.38 = 7.6 ft
@@ -248,7 +289,7 @@ describe('generateListeningPositionRecommendation', () => {
   });
 
   it('should explain 38% rule in reason when dimensions provided', () => {
-    const issue = createMockIssue('room_modes', 'Room mode at 50 Hz', 'moderate');
+    const issue = createMockIssue('room_modes', at(50), 'moderate');
     const result = generateListeningPositionRecommendation(issue, roomDimensions);
 
     expect(result.reason).toContain('38% rule');
@@ -257,7 +298,7 @@ describe('generateListeningPositionRecommendation', () => {
   });
 
   it('should provide generic guidance without dimensions', () => {
-    const issue = createMockIssue('room_modes', 'Room mode issue', 'moderate');
+    const issue = createMockIssue('room_modes', {}, 'moderate');
     const result = generateListeningPositionRecommendation(issue);
 
     expect(result.action).toContain('position');
@@ -265,7 +306,7 @@ describe('generateListeningPositionRecommendation', () => {
   });
 
   it('should suggest avoiding null zone for null issue without dimensions', () => {
-    const issue = createMockIssue('null', 'Null at 50 Hz', 'significant');
+    const issue = createMockIssue('null', nullAt(50), 'significant');
     const result = generateListeningPositionRecommendation(issue);
 
     expect(result.action).toContain('forward or backward');
@@ -274,7 +315,7 @@ describe('generateListeningPositionRecommendation', () => {
   });
 
   it('should always set element to listening_position', () => {
-    const issue = createMockIssue('room_modes', 'Room mode issue', 'moderate');
+    const issue = createMockIssue('room_modes', {}, 'moderate');
     const result = generateListeningPositionRecommendation(issue, roomDimensions);
 
     expect(result.element).toBe('listening_position');
@@ -287,49 +328,49 @@ describe('generateListeningPositionRecommendation', () => {
 
 describe('determineElement', () => {
   it('should return monitors for SBIR category', () => {
-    const issue = createMockIssue('sbir', 'SBIR null at 125 Hz', 'significant');
+    const issue = createMockIssue('sbir', nullAt(125), 'significant');
     const element = determineElement(issue);
 
     expect(element).toBe('monitors');
   });
 
   it('should return subwoofer for sub_integration category', () => {
-    const issue = createMockIssue('sub_integration', 'Sub issue', 'moderate');
+    const issue = createMockIssue('sub_integration', {}, 'moderate');
     const element = determineElement(issue);
 
     expect(element).toBe('subwoofer');
   });
 
   it('should return monitors for lr_symmetry category', () => {
-    const issue = createMockIssue('lr_symmetry', 'L/R imbalance', 'moderate');
+    const issue = createMockIssue('lr_symmetry', {}, 'moderate');
     const element = determineElement(issue);
 
     expect(element).toBe('monitors');
   });
 
   it('should return subwoofer for room_modes <80Hz', () => {
-    const issue = createMockIssue('room_modes', 'Room mode at 50 Hz', 'moderate');
+    const issue = createMockIssue('room_modes', at(50), 'moderate');
     const element = determineElement(issue);
 
     expect(element).toBe('subwoofer');
   });
 
   it('should return listening_position for room_modes 80-200Hz', () => {
-    const issue = createMockIssue('room_modes', 'Room mode at 125 Hz', 'moderate');
+    const issue = createMockIssue('room_modes', at(125), 'moderate');
     const element = determineElement(issue);
 
     expect(element).toBe('listening_position');
   });
 
   it('should return listening_position for room_modes >200Hz', () => {
-    const issue = createMockIssue('room_modes', 'Room mode at 250 Hz', 'moderate');
+    const issue = createMockIssue('room_modes', at(250), 'moderate');
     const element = determineElement(issue);
 
     expect(element).toBe('listening_position');
   });
 
   it('should return listening_position for unknown category', () => {
-    const issue = createMockIssue('unknown', 'Unknown issue', 'moderate');
+    const issue = createMockIssue('unknown', {}, 'moderate');
     const element = determineElement(issue);
 
     expect(element).toBe('listening_position');

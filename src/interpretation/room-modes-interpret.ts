@@ -197,8 +197,10 @@ function generateRecommendations(data: RoomModesData): Recommendation[] {
 
   if (!data.dimensions_provided) {
     return [{
+      finding: 'Room dimensions not provided',
       action: 'Measure room dimensions (length, width, height) for theoretical mode calculation',
       expected_impact: 'Enables correlation of detected peaks with theoretical modes',
+      severity: 'minor',
       priority: 1,
       fixability: 'placement' as Fixability,
       category: 'room_modes'
@@ -214,12 +216,15 @@ function generateRecommendations(data: RoomModesData): Recommendation[] {
     );
 
     if (significantClusters.length > 0) {
-      const frequencies = significantClusters[0].frequencies_hz;
+      const cluster = significantClusters[0];
+      const frequencies = cluster.frequencies_hz;
       const avgFreq = Math.round(frequencies.reduce((a, b) => a + b, 0) / frequencies.length);
 
       recommendations.push({
+        finding: `Cluster of ${frequencies.length} coincident axial modes around ${avgFreq} Hz`,
         action: `Consider bass traps for mode cluster around ${avgFreq} Hz (${frequencies.length} modes)`,
         expected_impact: 'Bass traps can reduce modal ringing by 3-6 dB',
+        severity: cluster.severity,
         priority: recommendations.length + 1,
         fixability: 'treatment' as Fixability,
         category: 'room_modes'
@@ -234,8 +239,10 @@ function generateRecommendations(data: RoomModesData): Recommendation[] {
 
   if (significantModalPeaks.length > 0) {
     recommendations.push({
+      finding: `Significant peaks matching room modes at ${significantModalPeaks.slice(0, 3).map(p => `${p.frequency_hz.toFixed(0)} Hz`).join(', ')}`,
       action: 'Adjust speaker or listening position to minimize modal peak impact',
       expected_impact: 'Position changes can reduce modal peaks by 3-10 dB at specific frequencies',
+      severity: 'significant',
       priority: recommendations.length + 1,
       fixability: 'placement' as Fixability,
       category: 'room_modes'
@@ -247,9 +254,12 @@ function generateRecommendations(data: RoomModesData): Recommendation[] {
     const significantGaps = mode_gaps.filter(g => g.severity === 'significant');
     if (significantGaps.length > 0) {
       const gap = significantGaps[0];
+      const range = `${Math.round(gap.range_hz[0])}-${Math.round(gap.range_hz[1])} Hz`;
       recommendations.push({
-        action: `Note: Large mode gap between ${Math.round(gap.range_hz[0])}-${Math.round(gap.range_hz[1])} Hz`,
+        finding: `Large mode gap between ${range}`,
+        action: `Check for uneven bass between ${range} when listening; the gap comes from the room's dimensions and no placement or EQ change removes it`,
         expected_impact: 'This gap may result in uneven bass response - informational only',
+        severity: gap.severity,
         priority: recommendations.length + 1,
         fixability: 'unfixable' as Fixability,
         category: 'room_modes'

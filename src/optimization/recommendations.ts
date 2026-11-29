@@ -2,7 +2,8 @@
  * Recommendation Generation Functions
  *
  * Generates element-specific placement recommendations with physics-based reasoning
- * from detected acoustic issues.
+ * from detected acoustic issues. Every number comes from the issue's structured
+ * data (`feature`, `frequency_hz`); the issue's text label is never parsed.
  */
 
 import type { PrioritizedIssue } from '../interpretation/types.js';
@@ -21,78 +22,44 @@ interface PhaseInfo {
   expected_improvement_db?: number;
 }
 
+/** Frequency of the finding in Hz: the detected feature's own, else the finding's; undefined when it has none. */
+function issueFrequency(issue: PrioritizedIssue): number | undefined {
+  return issue.feature?.frequency_hz ?? issue.frequency_hz;
+}
+
+/** "84 Hz" */
+function hz(frequency: number): string {
+  return `${frequency.toFixed(0)} Hz`;
+}
+
 /**
  * Determine which element should be adjusted based on issue category and frequency.
  */
 export function determineElement(issue: PrioritizedIssue): OptimizationElement {
-  const category = issue.category.toLowerCase();
-  const freq = extractFrequency(issue.issue);
-
-  // SBIR issues: always monitors
-  if (category === 'sbir') {
-    return 'monitors';
-  }
-
-  // Sub integration: always subwoofer
-  if (category === 'sub_integration') {
-    return 'subwoofer';
-  }
-
-  // L/R symmetry: always monitors
-  if (category === 'lr_symmetry') {
-    return 'monitors';
-  }
-
-  // Room modes: depends on frequency
-  if (category === 'room_modes') {
-    if (freq && freq < 80) {
+  switch (issue.category.toLowerCase()) {
+    case 'sbir':
+    case 'lr_symmetry':
+      return 'monitors';
+    case 'sub_integration':
       return 'subwoofer';
-    } else if (freq && freq >= 80 && freq <= 200) {
+    case 'room_modes': {
+      const frequency = issueFrequency(issue);
+      return frequency !== undefined && frequency < 80 ? 'subwoofer' : 'listening_position';
+    }
+    default:
       return 'listening_position';
-    }
-    return 'listening_position';
   }
-
-  // Default to listening position for unknown categories
-  return 'listening_position';
 }
 
 /**
- * Extract frequency from issue description (e.g., "125 Hz" or "125Hz")
+ * Determine recommendation confidence: an SBIR null's from its measured Q,
+ * medium otherwise.
  */
-function extractFrequency(issueText: string): number | null {
-  const match = issueText.match(/(\d+)\s*Hz/i);
-  return match ? parseInt(match[1], 10) : null;
-}
-
-/**
- * Determine recommendation confidence based on issue category and details.
- */
-function determineConfidence(issue: PrioritizedIssue, issueFreq: number | null): RecommendationConfidence {
-  const category = issue.category.toLowerCase();
-
-  // SBIR with high Q: high confidence
-  if (category === 'sbir') {
-    const qMatch = issue.issue.match(/Q[:\s]*(\d+\.?\d*)/i);
-    if (qMatch) {
-      const q = parseFloat(qMatch[1]);
-      if (q > 10) return 'high';
-      if (q > 5) return 'medium';
-    }
-    return 'medium';
+function determineConfidence(issue: PrioritizedIssue): RecommendationConfidence {
+  const q = issue.feature?.q_factor;
+  if (issue.category.toLowerCase() === 'sbir' && typeof q === 'number') {
+    if (q > 10) return 'high';
   }
-
-  // Room modes with specific frequency: medium confidence
-  if (category === 'room_modes' && issueFreq) {
-    return 'medium';
-  }
-
-  // Sub integration: medium confidence
-  if (category === 'sub_integration') {
-    return 'medium';
-  }
-
-  // Default: medium confidence
   return 'medium';
 }
 
@@ -107,8 +74,9 @@ function determineConfidence(issue: PrioritizedIssue, issueFreq: number | null):
  */
 export function generatePlacementRecommendation(issue: PrioritizedIssue): PlacementRecommendation {
   const element = determineElement(issue);
-  const frequency = extractFrequency(issue.issue);
-  const confidence = determineConfidence(issue, frequency);
+  const frequency = issueFrequency(issue);
+  const feature = issue.feature;
+  const confidence = determineConfidence(issue);
 
   let action: string;
   let reason: string;
@@ -116,37 +84,34 @@ export function generatePlacementRecommendation(issue: PrioritizedIssue): Placem
 
   const category = issue.category.toLowerCase();
 
-  if (category === 'sbir') {
+  if (category === 'sbir' && feature) {
     // SBIR: Use quarter-wavelength physics
-    const freq = frequency || 125; // Default if not extracted
-    const distance = SPEED_OF_SOUND_FT_S / (4 * freq);
+    const distance = SPEED_OF_SOUND_FT_S / (4 * feature.frequency_hz);
 
-    action = `Move monitors away from boundary (estimated ${distance.toFixed(1)} ft distance causing ${freq} Hz null)`;
-    reason = `SBIR null at ${freq} Hz from quarter-wavelength cancellation - reflected wave interferes with direct sound`;
+    action = `Move monitors away from boundary (estimated ${distance.toFixed(1)} ft distance causing ${hz(feature.frequency_hz)} null)`;
+    reason = `SBIR null at ${hz(feature.frequency_hz)} from quarter-wavelength cancellation - reflected wave interferes with direct sound`;
     expectedImprovement = 'May reduce null by 3-10 dB (nulls cannot be boosted, only avoided through repositioning)';
   } else if (category === 'room_modes') {
     // Room modes: Position adjustment
-    const freq = frequency || 50;
-    if (freq < 80) {
+    const at = frequency !== undefined ? ` at ${hz(frequency)}` : '';
+    if (element === 'subwoofer') {
       action = 'Reposition subwoofer to minimize room mode excitation';
-      reason = `Low frequency room mode at ${freq} Hz - positioning affects modal coupling`;
+      reason = `Low frequency room mode${at} - positioning affects modal coupling`;
       expectedImprovement = 'May reduce modal peak by 3-6 dB through position optimization';
     } else {
       action = 'Adjust listening position to avoid room mode null zones';
-      reason = `Room mode at ${freq} Hz creates standing wave pattern - nulls occur at modal nodes`;
+      reason = `Room mode${at} creates standing wave pattern - nulls occur at modal nodes`;
       expectedImprovement = 'May reduce modal null by 3-6 dB by moving away from null zones';
     }
-  } else if (issue.issue.toLowerCase().includes('peak')) {
+  } else if (feature?.kind === 'peak') {
     // Peak: Boundary distance changes
-    const freq = frequency || 100;
     action = 'Adjust speaker distance from boundaries to reduce boundary reinforcement';
-    reason = `Peak at ${freq} Hz likely from boundary gain - proximity to walls increases bass output`;
+    reason = `Peak at ${hz(feature.frequency_hz)} likely from boundary gain - proximity to walls increases bass output`;
     expectedImprovement = 'May reduce peak by 3-6 dB through boundary distance adjustment';
-  } else if (issue.issue.toLowerCase().includes('null')) {
+  } else if (feature?.kind === 'null') {
     // Null: Repositioning
-    const freq = frequency || 100;
     action = 'Reposition speakers or listening position to minimize null depth';
-    reason = `Null at ${freq} Hz from cancellation - cannot be boosted with EQ`;
+    reason = `Null at ${hz(feature.frequency_hz)} from cancellation - cannot be boosted with EQ`;
     expectedImprovement = 'May reduce null depth by 3-6 dB through position changes';
   } else {
     // Generic recommendation
@@ -161,9 +126,10 @@ export function generatePlacementRecommendation(issue: PrioritizedIssue): Placem
     reason,
     confidence,
     expected_improvement: expectedImprovement,
-    issue_frequency_hz: frequency || 0,
+    ...(frequency !== undefined && { issue_frequency_hz: frequency }),
     issue_severity: issue.severity,
-    issue_category: category
+    issue_category: category,
+    ...(feature && { finding: feature })
   };
 }
 
@@ -180,7 +146,7 @@ export function generateSubRecommendation(
   phaseInfo?: PhaseInfo
 ): SubRecommendationDetail {
   const baseRec = generatePlacementRecommendation(issue);
-  const frequency = extractFrequency(issue.issue);
+  const frequency = issueFrequency(issue);
 
   const subRec: SubRecommendationDetail = {
     ...baseRec,
@@ -196,8 +162,8 @@ export function generateSubRecommendation(
   subRec.boundary_loading = 'Corner placement adds +3 dB per boundary (corner = +9 dB total from 3 boundaries). Moving away from boundaries reduces low frequency output.';
 
   // Add crossover context if issue is near typical crossover range
-  if (frequency && frequency >= 60 && frequency <= 100) {
-    subRec.crossover_context = `Issue at ${frequency} Hz is near typical crossover range (60-100 Hz). Consider adjusting crossover frequency or sub level to improve integration with mains.`;
+  if (frequency !== undefined && frequency >= 60 && frequency <= 100) {
+    subRec.crossover_context = `Issue at ${hz(frequency)} is near typical crossover range (60-100 Hz). Consider adjusting crossover frequency or sub level to improve integration with mains.`;
   }
 
   return subRec;
@@ -217,19 +183,19 @@ export function generateListeningPositionRecommendation(
   roomDimensions?: RoomDimensions
 ): PlacementRecommendation {
   const baseRec = generatePlacementRecommendation(issue);
-  const frequency = extractFrequency(issue.issue);
+  const frequency = issueFrequency(issue);
 
   if (roomDimensions) {
     // Use 38% rule for optimal position
     const optimalDistance = roomDimensions.length * 0.38;
 
     baseRec.action = `Move listening position to ~38% of room length (approximately ${optimalDistance.toFixed(1)} ft from front wall)`;
-    baseRec.reason = `38% rule minimizes modal excitation - avoids common null zones at 1/4, 1/2, and 3/4 room length. ${frequency ? `Current issue at ${frequency} Hz` : 'Room mode issue'} suggests suboptimal positioning.`;
+    baseRec.reason = `38% rule minimizes modal excitation - avoids common null zones at 1/4, 1/2, and 3/4 room length. ${frequency !== undefined ? `Current issue at ${hz(frequency)}` : 'Room mode issue'} suggests suboptimal positioning.`;
     baseRec.expected_improvement = 'May reduce modal issues by 3-6 dB through optimal positioning';
     baseRec.confidence = 'medium';
   } else {
     // Generic guidance without dimensions
-    if (issue.issue.toLowerCase().includes('null')) {
+    if (issue.feature?.kind === 'null') {
       baseRec.action = 'Try moving listening position forward or backward to avoid modal null zone';
       baseRec.reason = `Modal nulls occur at specific positions in the room - repositioning can significantly reduce null depth`;
     } else {

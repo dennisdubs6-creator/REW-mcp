@@ -5,6 +5,7 @@
  */
 
 import type { Severity } from '../types/index.js';
+import type { DetectedIssue } from '../types/issues.js';
 
 /**
  * Element that can be optimized through placement adjustments.
@@ -33,12 +34,14 @@ export interface PlacementRecommendation {
   confidence: RecommendationConfidence;
   /** What to expect ("May reduce null by 3-6 dB") */
   expected_improvement: string;
-  /** Frequency being addressed */
-  issue_frequency_hz: number;
-  /** Severity of the issue being addressed */
+  /** Frequency being addressed, Hz; absent when the finding has no single frequency (e.g. L/R imbalance) */
+  issue_frequency_hz?: number;
+  /** Severity of the issue being addressed (the finding's own) */
   issue_severity: Severity;
   /** Category (sbir, room_modes, sub_integration, lr_symmetry) */
   issue_category: string;
+  /** The detected peak or null being addressed, as detected (kind, frequency, depth, Q, severity) */
+  finding?: DetectedIssue;
 }
 
 /**

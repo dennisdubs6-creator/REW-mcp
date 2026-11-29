@@ -7,7 +7,8 @@
 
 import type { FrequencyResponseData, ConfidenceLevel, Severity } from '../types/index.js';
 import { bandStats, channelDeviation } from '../analysis/band-stats.js';
-import { LR_DEVIATION_DB, LR_RANGE_DIFFERENCE_DB } from '../analysis/rules.js';
+import { LR_DEVIATION_DB, LR_RANGE_DIFFERENCE_DB, worstSeverity } from '../analysis/rules.js';
+import type { InterpretedResult, Recommendation } from './types.js';
 
 export type SymmetryRating = 'excellent' | 'good' | 'fair' | 'poor';
 export type ImagingImpact = 'none' | 'minor' | 'moderate' | 'significant';
@@ -28,21 +29,6 @@ export interface BandSymmetry {
   imaging_impact: ImagingImpact;
 }
 
-export interface Recommendation {
-  action: string;
-  expected_impact: string;
-  priority: number;
-  fixability: 'placement' | 'settings' | 'treatment' | 'unfixable';
-  category: string;
-}
-
-export interface InterpretedResult<T> {
-  data: T;
-  summary: string;
-  recommendations: Recommendation[];
-  severity: Severity;
-  confidence: ConfidenceLevel;
-}
 
 export interface LRSymmetryData {
   overall_rating: SymmetryRating;
@@ -138,6 +124,22 @@ function generateSummary(data: LRSymmetryData): string {
   return summary;
 }
 
+/** Severity of a band's symmetry rating. */
+const RATING_SEVERITY: Record<SymmetryRating, Severity> = {
+  excellent: 'negligible',
+  good: 'minor',
+  fair: 'moderate',
+  poor: 'significant'
+};
+
+/** Severity of a band's imaging impact. */
+const IMPACT_SEVERITY: Record<ImagingImpact, Severity> = {
+  none: 'negligible',
+  minor: 'minor',
+  moderate: 'moderate',
+  significant: 'significant'
+};
+
 /**
  * Generate recommendations based on symmetry analysis
  */
@@ -147,8 +149,10 @@ function generateRecommendations(data: LRSymmetryData): Recommendation[] {
   // Priority 1: Significant asymmetry requiring placement fix
   if (data.overall_rating === 'poor' || data.overall_imaging_impact === 'significant') {
     recommendations.push({
+      finding: `Significant L/R asymmetry (${data.overall_rating} symmetry, ${data.overall_imaging_impact} imaging impact)`,
       action: 'Check speaker positioning and room boundaries - significant L/R asymmetry detected',
       expected_impact: 'Symmetric placement can reduce deviation to <2 dB, improving stereo imaging',
+      severity: 'significant',
       priority: 1,
       fixability: 'placement',
       category: 'lr_symmetry'
@@ -159,8 +163,10 @@ function generateRecommendations(data: LRSymmetryData): Recommendation[] {
   if (data.worst_band && data.worst_band.level_deviation_db > LR_DEVIATION_DB.good) {
     const band = data.worst_band;
     recommendations.push({
-      action: `Address ${band.band_name} asymmetry (${band.level_deviation_db.toFixed(1)} dB) - check for boundary reflections or speaker toe-in differences`,
+      finding: `${band.band_name} L/R level deviation of ${band.level_deviation_db.toFixed(1)} dB`,
+      action: `Check the ${band.band_name} asymmetry (${band.level_deviation_db.toFixed(1)} dB) for boundary reflections or speaker toe-in differences`,
       expected_impact: `Improving ${band.band_name} symmetry will center stereo image`,
+      severity: RATING_SEVERITY[band.rating],
       priority: 2,
       fixability: 'placement',
       category: 'lr_symmetry'
@@ -170,8 +176,10 @@ function generateRecommendations(data: LRSymmetryData): Recommendation[] {
   // Priority 3: Fair symmetry suggesting fine-tuning
   if (data.overall_rating === 'fair' && data.overall_imaging_impact === 'moderate') {
     recommendations.push({
+      finding: 'Moderate L/R asymmetry',
       action: 'Fine-tune speaker positioning - asymmetry is moderate but correctable',
       expected_impact: 'Symmetric placement can improve imaging clarity',
+      severity: 'moderate',
       priority: 3,
       fixability: 'placement',
       category: 'lr_symmetry'
@@ -184,9 +192,12 @@ function generateRecommendations(data: LRSymmetryData): Recommendation[] {
   );
 
   if (highRangeBands.length > 0) {
+    const bandNames = highRangeBands.map(b => b.band_name).join(', ');
     recommendations.push({
-      action: `Band-range asymmetry in ${highRangeBands.map(b => b.band_name).join(', ')} - consider room treatment to reduce reflections`,
+      finding: `L/R band-range asymmetry in ${bandNames}`,
+      action: `Consider room treatment to reduce reflections - band-range asymmetry in ${bandNames}`,
       expected_impact: 'Symmetric room treatment can reduce the left/right range difference by 3-6 dB',
+      severity: worstSeverity(highRangeBands.map(b => IMPACT_SEVERITY[b.imaging_impact])),
       priority: 4,
       fixability: 'treatment',
       category: 'lr_symmetry'

@@ -187,26 +187,30 @@ async function getRecommendation(
 
   // 1. Detect peaks and nulls (shared issue list; each keeps its own severity)
   const detected = detectIssues(measurement.frequency_response);
-  const { peaks, nulls } = detected;
+  const { nulls } = detected;
 
-  // Convert peaks to issues (peaks are boundary/modal reinforcement, not SBIR cancellation nulls)
-  peaks.forEach(peak => {
+  // Each detected peak and null reaches the recommendation generator as data
+  // (kind, frequency, depth, Q). Peaks are boundary/modal reinforcement; nulls
+  // use the physics-based SBIR classification (60-300 Hz, Q >= 5, 1-4 ft).
+  // Peaks first, then nulls, so equal priority scores keep that order.
+  const features = [
+    ...detected.list.issues.filter(f => f.kind === 'peak'),
+    ...detected.list.issues.filter(f => f.kind === 'null')
+  ];
+  features.forEach(feature => {
+    const detectedNull = feature.kind === 'null'
+      ? nulls.find(n => n.frequency_hz === feature.frequency_hz)
+      : undefined;
+    const isSbir = detectedNull !== undefined && classifySBIR(detectedNull).is_sbir;
+    const q = typeof feature.q_factor === 'number' ? feature.q_factor.toFixed(1) : feature.q_factor;
+    const label = feature.kind === 'peak' ? 'Peak' : isSbir ? 'SBIR null' : 'Null';
     allIssues.push({
-      issue: `Peak at ${peak.frequency_hz.toFixed(0)} Hz (${peak.deviation_db.toFixed(1)} dB)`,
-      severity: peak.severity,
+      issue: `${label} at ${feature.frequency_hz.toFixed(0)} Hz (${feature.magnitude_db.toFixed(1)} dB, Q: ${q})`,
+      severity: feature.severity,
       fixability: 'placement',
-      category: 'peak'
-    });
-  });
-
-  // Convert nulls to issues (use physics-based SBIR classification: 60-300 Hz, Q >= 5, 1-4 ft)
-  nulls.forEach(n => {
-    const sbir = classifySBIR(n);
-    allIssues.push({
-      issue: `${sbir.is_sbir ? 'SBIR null' : 'Null'} at ${n.frequency_hz.toFixed(0)} Hz (${n.depth_db.toFixed(1)} dB, Q: ${typeof n.q_factor === 'number' ? n.q_factor.toFixed(1) : n.q_factor})`,
-      severity: n.severity,
-      fixability: 'placement',
-      category: sbir.is_sbir ? 'sbir' : 'null'
+      category: feature.kind === 'peak' ? 'peak' : isSbir ? 'sbir' : 'null',
+      feature,
+      frequency_hz: feature.frequency_hz
     });
   });
 
@@ -265,22 +269,25 @@ async function getRecommendation(
     if (polarity.status === 'cannot_assess') subNotAssessed = polarity;
 
     // Check phase/polarity issues (only with phase data)
+    const crossoverHz = subAnalysisResult.crossover_analysis.detected_crossover_hz;
     if (polarity.status === 'assessed' && polarity.invert_recommended && phaseDifferenceDeg !== null) {
       allIssues.push({
-        issue: `Phase inversion detected at ${subAnalysisResult.crossover_analysis.detected_crossover_hz.toFixed(0)} Hz (${phaseDifferenceDeg.toFixed(0)}° difference)`,
+        issue: `Phase inversion detected at ${crossoverHz.toFixed(0)} Hz (${phaseDifferenceDeg.toFixed(0)}° difference)`,
         severity: 'significant',
         fixability: 'settings',
-        category: 'sub_integration'
+        category: 'sub_integration',
+        frequency_hz: crossoverHz
       });
     }
 
     // Check crossover summation (positive current_dip_at_crossover_db indicates a dip)
     if (summation.status === 'assessed' && summation.current_dip_at_crossover_db > 3) {
       allIssues.push({
-        issue: `Crossover dip at ${subAnalysisResult.crossover_analysis.detected_crossover_hz.toFixed(0)} Hz (${summation.current_dip_at_crossover_db.toFixed(1)} dB)`,
+        issue: `Crossover dip at ${crossoverHz.toFixed(0)} Hz (${summation.current_dip_at_crossover_db.toFixed(1)} dB)`,
         severity: summation.current_dip_at_crossover_db > 6 ? 'significant' : 'moderate',
         fixability: 'settings',
-        category: 'sub_integration'
+        category: 'sub_integration',
+        frequency_hz: crossoverHz
       });
     }
   }
@@ -297,7 +304,6 @@ async function getRecommendation(
             (subNotAssessed ? '. Sub integration was not assessed: ' + subNotAssessed.reason : ''),
           confidence: 'high',
           expected_improvement: 'Response is already optimal',
-          issue_frequency_hz: 0,
           issue_severity: 'negligible',
           issue_category: 'none'
         },
@@ -334,7 +340,7 @@ async function getRecommendation(
       : undefined;
 
     recommendation = generateSubRecommendation(topIssue, phaseInfo);
-  } else if (topIssue.category === 'room_modes' || topIssue.issue.toLowerCase().includes('position')) {
+  } else if (topIssue.category === 'room_modes') {
     // Generate listening position recommendation
     recommendation = generateListeningPositionRecommendation(
       topIssue,

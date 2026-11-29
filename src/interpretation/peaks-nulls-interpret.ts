@@ -149,14 +149,14 @@ function generateSummary(data: PeaksNullsData): string {
     const glmAddressablePeaks = significantPeaks.filter(p => p.glm_addressable);
     summary += `${significantPeaks.length} significant peaks found`;
     if (glmAddressablePeaks.length > 0) {
-      summary += ` (${glmAddressablePeaks.length} addressable with GLM cut filters)`;
+      summary += ` (${glmAddressablePeaks.length} addressable with EQ cuts)`;
     }
     summary += `. `;
   }
 
   if (significantNulls.length > 0) {
     summary += `${significantNulls.length} significant nulls found - `;
-    summary += `these CANNOT be boosted with GLM (cut-only correction). `;
+    summary += `these CANNOT be fixed by EQ boost - only placement or treatment helps. `;
   }
 
   if (sbir_nulls.length > 0) {
@@ -186,8 +186,10 @@ function generateRecommendations(data: PeaksNullsData): Recommendation[] {
     const distance = primarySBIR.sbir_classification.estimated_boundary_distance_ft!;
 
     recommendations.push({
+      finding: `SBIR null at ${primarySBIR.frequency_hz.toFixed(0)} Hz (${primarySBIR.depth_db.toFixed(1)} dB)`,
       action: `Move speaker away from boundary at ~${distance.toFixed(1)} ft distance (currently causing ${primarySBIR.frequency_hz.toFixed(0)} Hz null)`,
       expected_impact: `Can reduce SBIR null by 3-10 dB - nulls cannot be boosted, only avoided through repositioning`,
+      severity: primarySBIR.severity,
       priority: recommendations.length + 1,
       fixability: 'placement' as Fixability,
       category: 'sbir'
@@ -206,8 +208,10 @@ function generateRecommendations(data: PeaksNullsData): Recommendation[] {
       .join(', ');
 
     recommendations.push({
+      finding: `Significant peaks at ${peakFrequencies}`,
       action: `Apply GLM cut filters to address peaks at ${peakFrequencies}`,
       expected_impact: 'Can reduce peaks by 3-10 dB using parametric EQ cuts',
+      severity: 'significant',
       priority: recommendations.length + 1,
       fixability: 'settings' as Fixability,
       category: 'peak'
@@ -224,16 +228,20 @@ function generateRecommendations(data: PeaksNullsData): Recommendation[] {
 
     if (lowFreqNulls.length > 0) {
       recommendations.push({
+        finding: `Significant nulls at ${describeFrequencies(lowFreqNulls)}`,
         action: `Reposition speakers or listening position to minimize room mode nulls`,
         expected_impact: 'Position changes may reduce modal nulls by 3-6 dB - nulls cannot be boosted',
+        severity: 'significant',
         priority: recommendations.length + 1,
         fixability: 'placement' as Fixability,
         category: 'null'
       });
     } else {
       recommendations.push({
-        action: `Note: ${nonSBIRNulls.length} nulls detected that cannot be boosted with GLM`,
+        finding: `Significant nulls at ${describeFrequencies(nonSBIRNulls)}`,
+        action: `Do not try to boost the nulls at ${describeFrequencies(nonSBIRNulls)} with GLM or EQ; consider repositioning or acoustic treatment`,
         expected_impact: 'Consider repositioning or acoustic treatment - informational only',
+        severity: 'significant',
         priority: recommendations.length + 1,
         fixability: 'unfixable' as Fixability,
         category: 'null'
@@ -242,6 +250,11 @@ function generateRecommendations(data: PeaksNullsData): Recommendation[] {
   }
 
   return recommendations;
+}
+
+/** "84 Hz, 160 Hz" for up to three features. */
+function describeFrequencies(features: Array<{ frequency_hz: number }>): string {
+  return features.slice(0, 3).map(f => `${f.frequency_hz.toFixed(0)} Hz`).join(', ');
 }
 
 /**

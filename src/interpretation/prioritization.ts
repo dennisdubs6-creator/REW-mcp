@@ -53,7 +53,7 @@ const SEVERITY_WEIGHTS: Record<Severity, number> = {
  * // SBIR issue ranks higher (placement=100 vs treatment=50)
  */
 export function prioritizeIssues(issues: IssueInput[]): PrioritizedIssue[] {
-  const prioritized = issues.map((issue) => {
+  const prioritized = issues.map((issue): PrioritizedIssue => {
     // Combined score: fixability (60%) + severity (40%)
     const score =
       FIXABILITY_WEIGHTS[issue.fixability] * 0.6 + SEVERITY_WEIGHTS[issue.severity] * 0.4;
@@ -70,55 +70,63 @@ export function prioritizeIssues(issues: IssueInput[]): PrioritizedIssue[] {
 }
 
 /**
- * Generate context-aware recommendation based on issue category.
+ * Category templates: the fallback action and impact for a finding whose
+ * originating analysis gave none of its own.
+ */
+const CATEGORY_TEMPLATES: Record<string, { action: string; impact: string }> = {
+  room_modes: {
+    action: 'Adjust listening position or speaker placement to minimize modal impact',
+    impact: 'May reduce modal peak/null by 3-6 dB',
+  },
+  sbir: {
+    action: 'Move speaker away from nearby boundary',
+    impact: 'Can reduce boundary interference null by 3-10 dB',
+  },
+  sub_integration: {
+    action: 'Adjust subwoofer delay, phase, or position',
+    impact: 'Can improve crossover summing by 3-6 dB',
+  },
+  lr_symmetry: {
+    action: 'Check speaker placement symmetry or room asymmetries',
+    impact: 'Can improve stereo imaging and channel balance',
+  },
+  peak: {
+    action: 'Cut the peak with EQ, or try a different speaker or listening position',
+    impact: 'An EQ cut or a placement change can reduce the peak; re-measure to confirm',
+  },
+  null: {
+    action: 'Reposition speakers or listening position',
+    impact: 'Nulls cannot be boosted - position change may help',
+  },
+  glm_beyond_scope: {
+    action: 'Reposition the speaker or listening position, then re-measure',
+    impact: 'GLM cannot boost a null; only a position change can reduce it',
+  },
+};
+
+/** Fallback impact for an 'unfixable' finding: informational, no improvement promised. */
+const UNFIXABLE_IMPACT = 'Informational only - no change is expected to remove this';
+
+/**
+ * The recommendation for one finding: its originating analysis's own action
+ * and impact when it has them, otherwise the category template. Either way it
+ * keeps the finding's own severity.
  *
  * @param issue - Issue input with category information
  * @returns Recommendation with action and expected impact
- *
- * Templates provide category-specific guidance:
- * - room_modes: Position adjustments to minimize modal impact
- * - sbir: Boundary distance changes to reduce interference
- * - sub_integration: Delay/phase/position for crossover summing
- * - lr_symmetry: Check placement and room asymmetries
- * - peak/null: Generic guidance for frequency response issues
  */
 export function generateRecommendation(issue: IssueInput): Recommendation {
-  // Generate context-aware recommendation based on category
-  const templates: Record<string, { action: string; impact: string }> = {
-    room_modes: {
-      action: 'Adjust listening position or speaker placement to minimize modal impact',
-      impact: 'May reduce modal peak/null by 3-6 dB',
-    },
-    sbir: {
-      action: 'Move speaker away from nearby boundary',
-      impact: 'Can reduce boundary interference null by 3-10 dB',
-    },
-    sub_integration: {
-      action: 'Adjust subwoofer delay, phase, or position',
-      impact: 'Can improve crossover summing by 3-6 dB',
-    },
-    lr_symmetry: {
-      action: 'Check speaker placement symmetry or room asymmetries',
-      impact: 'Can improve stereo imaging and channel balance',
-    },
-    peak: {
-      action: 'Consider acoustic treatment or EQ cut',
-      impact: 'Can reduce peak by applying correction',
-    },
-    null: {
-      action: 'Reposition speakers or listening position',
-      impact: 'Nulls cannot be boosted - position change may help',
-    },
-  };
-
-  const template = templates[issue.category] || {
-    action: `Address ${issue.issue}`,
+  const own = issue.recommendation;
+  const template = CATEGORY_TEMPLATES[issue.category] ?? {
+    action: `Investigate ${issue.issue} and re-measure`,
     impact: 'Improvement depends on specific fix applied',
   };
 
   return {
-    action: template.action,
-    expected_impact: template.impact,
+    finding: issue.issue,
+    action: own?.action ?? template.action,
+    expected_impact: own?.expected_impact ?? (issue.fixability === 'unfixable' ? UNFIXABLE_IMPACT : template.impact),
+    severity: issue.severity,
     priority: 0, // Will be set by caller based on sorted position
     fixability: issue.fixability,
     category: issue.category,

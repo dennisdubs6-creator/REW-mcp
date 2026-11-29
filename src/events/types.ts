@@ -163,8 +163,10 @@ export interface AnalysisRoomCompletePayload {
   overall_severity: Severity;
   top_recommendations: Array<{
     priority: number;
+    finding: string;
     action: string;
     expected_impact: string;
+    severity: Severity;
     fixability: 'placement' | 'settings' | 'treatment' | 'unfixable';
     category: string;
     priority_score: number;
@@ -253,7 +255,7 @@ export interface OptimizationRecommendationPayload {
   reason: string;
   confidence: 'high' | 'medium' | 'low';
   expected_improvement: string;
-  issue_frequency_hz: number;
+  issue_frequency_hz?: number;
   issue_severity: Severity;
   issue_category: string;
 }

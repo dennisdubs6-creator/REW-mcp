@@ -4,11 +4,11 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Frequency, depth, Q and kind reach the recommendation generator as data; nothing is parsed back out of prose
-- [ ] The default-frequency fallbacks are gone
-- [ ] Each recommendation keeps its own finding's severity, not its section's
-- [ ] The top-priority item's action is an action, not an issue label
-- [ ] An 'unfixable' finding keeps its own impact text and does not promise a dB improvement
-- [ ] Full suite and lint pass
+- [x] Frequency, depth, Q and kind reach the recommendation generator as data; nothing is parsed back out of prose
+- [x] The default-frequency fallbacks are gone
+- [x] Each recommendation keeps its own finding's severity, not its section's
+- [x] The top-priority item's action is an action, not an issue label
+- [x] An 'unfixable' finding keeps its own impact text and does not promise a dB improvement
+- [x] Full suite and lint pass

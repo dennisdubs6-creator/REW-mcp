@@ -5,6 +5,7 @@
  */
 
 import type { ConfidenceLevel, Severity } from '../types/index.js';
+import type { DetectedIssue } from '../types/issues.js';
 
 /**
  * Fixability categories for issue prioritization.
@@ -20,10 +21,14 @@ export type Fixability = 'placement' | 'settings' | 'treatment' | 'unfixable';
  * Actionable recommendation with priority and impact assessment.
  */
 export interface Recommendation {
+  /** What was found, as a label: "SBIR null at 84 Hz (14.4 dB)". Not an action. */
+  finding: string;
   /** Plain language action: "Move subwoofer 6 inches from rear wall" */
   action: string;
   /** Expected outcome: "Should reduce 63Hz null by 3-6 dB" */
   expected_impact: string;
+  /** Severity of the finding this recommendation addresses (not of its whole section) */
+  severity: Severity;
   /** Priority rank (1 = highest, assigned after scoring) */
   priority: number;
   /** How easy/expensive to fix */
@@ -55,34 +60,38 @@ export interface InterpretedResult<T> {
 }
 
 /**
+ * Input for prioritization engine: one finding, as data.
+ *
+ * Recommendation generators read the structured fields (`feature`,
+ * `frequency_hz`); `issue` is a label for people and is never parsed.
+ */
+export interface IssueInput {
+  /** What was found, as a label ("Null at 84 Hz (14.4 dB)"). Never parsed. */
+  issue: string;
+  /** The finding's own severity */
+  severity: Severity;
+  fixability: Fixability;
+  category: string;
+  /** The detected peak or null this finding is, when it is a single one. */
+  feature?: DetectedIssue;
+  /** Frequency of the finding in Hz, when it has one (a peak/null's own frequency, a crossover). */
+  frequency_hz?: number;
+  /**
+   * The originating analysis's own action and expected impact. When present it
+   * is kept as is; the category templates are a fallback for findings without one.
+   */
+  recommendation?: { action: string; expected_impact: string };
+}
+
+/**
  * Prioritized issue with scoring metadata.
  *
  * Output of prioritization engine - includes both issue details
  * and calculated priority score for ranking.
  */
-export interface PrioritizedIssue {
-  /** Issue description */
-  issue: string;
-  /** Impact severity */
-  severity: Severity;
-  /** How easy to fix */
-  fixability: Fixability;
+export interface PrioritizedIssue extends Omit<IssueInput, 'recommendation'> {
   /** Combined priority score (0-100, higher = more urgent) */
   priority_score: number;
-  /** Analysis category */
-  category: string;
-  /** Generated recommendation */
+  /** The finding's own recommendation, or the category template when it had none */
   recommendation: Recommendation;
-}
-
-/**
- * Input for prioritization engine.
- *
- * Simpler interface for feeding issues into scoring logic.
- */
-export interface IssueInput {
-  issue: string;
-  severity: Severity;
-  fixability: Fixability;
-  category: string;
 }
