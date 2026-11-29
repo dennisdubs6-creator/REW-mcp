@@ -7,7 +7,6 @@
  */
 
 import type { PrioritizedIssue } from '../interpretation/types.js';
-import type { RoomDimensions } from '../types/index.js';
 import { assessCauses } from '../analysis/causes.js';
 import { adviseOnFeature } from '../interpretation/feature-advice.js';
 import { LR_LEVEL_TRIM_MIN_DB } from '../analysis/rules.js';
@@ -174,46 +173,4 @@ export function generateSubRecommendation(
   }
 
   return subRec;
-}
-
-/**
- * Generate listening position recommendation with room dimension awareness.
- *
- * Uses 38% rule when dimensions available:
- * - Optimal listening position is ~38% of room length from front wall
- * - Avoids common modal nulls at 1/4, 1/2, 3/4 room positions
- *
- * Without dimensions: Generic guidance to move forward/backward.
- */
-export function generateListeningPositionRecommendation(
-  issue: PrioritizedIssue,
-  roomDimensions?: RoomDimensions
-): PlacementRecommendation {
-  const baseRec = generatePlacementRecommendation(issue);
-  const frequency = issueFrequency(issue);
-
-  if (roomDimensions) {
-    // Use 38% rule for optimal position
-    const optimalDistance = roomDimensions.length * 0.38;
-
-    baseRec.action = `Move listening position to ~38% of room length (approximately ${optimalDistance.toFixed(1)} ft from front wall)`;
-    baseRec.reason = `38% rule minimizes modal excitation - avoids common null zones at 1/4, 1/2, and 3/4 room length. ${frequency !== undefined ? `Current issue at ${hz(frequency)}` : 'Room mode issue'} suggests suboptimal positioning.`;
-    baseRec.expected_improvement = 'May reduce modal issues by 3-6 dB through optimal positioning';
-    baseRec.confidence = 'medium';
-  } else {
-    // Generic guidance without dimensions
-    if (issue.feature?.kind === 'null') {
-      baseRec.action = 'Try moving listening position forward or backward to avoid modal null zone';
-      baseRec.reason = `Modal nulls occur at specific positions in the room - repositioning can significantly reduce null depth`;
-    } else {
-      baseRec.action = 'Adjust listening position to optimize modal response';
-      baseRec.reason = 'Room dimensions unknown - try 38% rule (38% of room length from front wall) as starting point';
-    }
-    baseRec.confidence = 'low';
-  }
-
-  return {
-    ...baseRec,
-    element: 'listening_position'
-  };
 }

@@ -74,13 +74,18 @@ A broadband level offset is separated from frequency-dependent asymmetry. The of
   - **moved** — the matched after-feature is more than 1/12 octave away and its depth is similar: |change| < max(1 dB, 25% of the before depth). The measured depth of a feature that moves shifts with its baseline flanks, so "similar" is wider than repeatability;
   - **improved** / **worsened** — otherwise, change ≥ 1 dB / ≤ −1 dB.
 - **Next step.** Only *improved* says "Ready to address next issue". *Moved* advises re-measuring and reassessing (run `get_recommendation` on the new measurement). *Unchanged* suggests a different adjustment; *worsened*, the opposite direction.
-- Band-range categories (`sub_integration`, `lr_symmetry`, other) compare the band range before and after under the same 1 dB unchanged rule; they cannot be *moved*.
+- `target_category` is one of `peak`, `null`, `sbir`, `room_modes` (feature categories, compared as above; `room_modes` matches a peak or a null) or `sub_integration`, `lr_symmetry` (band-range categories); any other value is a validation error.
+- Band-range categories compare the band range before and after under the same 1 dB unchanged rule; they cannot be *moved*.
 
 In the GLM pre/post comparison an *improved* peak reduced by at least 50% of its pre-GLM height is listed as a correction; a smaller reduction is a partial improvement; *unchanged*, *worsened* and *moved* peaks are never corrections. The GLM effectiveness score is the mean measured reduction (0–100% of pre-GLM height) over the pre-GLM peaks that did not move; with none, it is `not_measurable` with a reason.
 
 ### Speed of sound
 
 c = 343 m/s (≈ 1125.3 ft/s), used for room modes, reflection path lengths and quarter-wavelength boundary distances.
+
+### Room dimensions
+
+Every tool that takes room dimensions (`rew_analyze_room`, `rew_analyze_room_modes`, `rew_optimize_room`) takes the same `room_dimensions` input, `{ length, width, height, unit }` with `unit` `"m"` or `"ft"` and no default (`src/tools/room-dimensions.ts`). The tool converts it to metres once, at its boundary; every analysis works in metres. Each dimension must be a plausible room size (`ROOM_DIMENSION_LIMITS_M` in `src/analysis/rules.ts`): length and width 1.5–50 m (4.9–164 ft), height 1.8–15 m (5.9–49.2 ft). Anything outside is a validation error that states the value received, its unit and the range, and suggests the other unit when the value would fit in it (a 4 × 3 × 2.5 room labelled feet is rejected, not analysed as a 1.2 × 0.9 × 0.8 m box with a 1189 Hz Schroeder frequency).
 
 ### Cause attribution
 

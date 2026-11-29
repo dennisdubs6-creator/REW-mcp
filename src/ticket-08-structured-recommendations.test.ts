@@ -78,7 +78,7 @@ describe('Ticket 08: recommendations built from structured issues', () => {
       const id = await rew.ingest(buildFrequencyResponse({}));
       const out = await rew.callOk('rew_analyze_room', {
         measurement_id: id,
-        room_dimensions: { length: 30, width: 12, height: 8 }
+        room_dimensions: { length: 30, width: 12, height: 8, unit: 'ft' }
       });
       const unfixable = (out.top_recommendations as ToolJson[]).filter(r => r.fixability === 'unfixable');
 

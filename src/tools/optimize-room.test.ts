@@ -222,7 +222,8 @@ describe('executeOptimizeRoom - get_recommendation', () => {
       room_dimensions: {
         length: 20,
         width: 15,
-        height: 9
+        height: 9,
+        unit: 'ft'
       }
     });
 

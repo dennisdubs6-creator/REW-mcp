@@ -4,7 +4,7 @@
  * A peak reported as "matching a room mode" must be unlikely to be a chance
  * match, and the mode-distribution rating must tell a well-proportioned room
  * from a poor one. All dimensions here go to `rew_analyze_room_modes`, which
- * takes metres (`room_dimensions_m`).
+ * are in metres (`room_dimensions` with `unit: 'm'`).
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -41,7 +41,7 @@ function peakResponse(frequencyHz: number) {
 async function analyse(measurementId: string, room: Room): Promise<ToolJson> {
   return rew.callOk('rew_analyze_room_modes', {
     measurement_id: measurementId,
-    room_dimensions_m: room
+    room_dimensions: { ...room, unit: 'm' }
   });
 }
 

@@ -4,7 +4,6 @@
  * Tests physics-based recommendations for all element types:
  * - generatePlacementRecommendation (SBIR, room modes, peaks, nulls)
  * - generateSubRecommendation (phase, boundary, crossover context)
- * - generateListeningPositionRecommendation (38% rule, dimensions)
  * - determineElement (category-based routing)
  */
 
@@ -12,12 +11,11 @@ import { describe, it, expect } from 'vitest';
 import {
   generatePlacementRecommendation,
   generateSubRecommendation,
-  generateListeningPositionRecommendation,
   determineElement
 } from './recommendations.js';
 import { generateRecommendation } from '../interpretation/prioritization.js';
 import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
-import type { QFactor, RoomDimensions, Severity } from '../types/index.js';
+import type { QFactor, Severity } from '../types/index.js';
 
 // ============================================================================
 // Test Helpers
@@ -271,60 +269,6 @@ describe('generateSubRecommendation', () => {
     const result = generateSubRecommendation(issue);
 
     expect(result.element).toBe('subwoofer');
-  });
-});
-
-// ============================================================================
-// generateListeningPositionRecommendation Tests
-// ============================================================================
-
-describe('generateListeningPositionRecommendation', () => {
-  const roomDimensions: RoomDimensions = {
-    length: 20,
-    width: 15,
-    height: 9
-  };
-
-  it('should use 38% rule when dimensions provided', () => {
-    const issue = createMockIssue('room_modes', at(50), 'moderate');
-    const result = generateListeningPositionRecommendation(issue, roomDimensions);
-
-    // 20 * 0.38 = 7.6 ft
-    expect(result.action).toContain('38%');
-    expect(result.action).toContain('7.6 ft');
-  });
-
-  it('should explain 38% rule in reason when dimensions provided', () => {
-    const issue = createMockIssue('room_modes', at(50), 'moderate');
-    const result = generateListeningPositionRecommendation(issue, roomDimensions);
-
-    expect(result.reason).toContain('38% rule');
-    expect(result.reason).toContain('1/4, 1/2, and 3/4');
-    expect(result.confidence).toBe('medium');
-  });
-
-  it('should provide generic guidance without dimensions', () => {
-    const issue = createMockIssue('room_modes', {}, 'moderate');
-    const result = generateListeningPositionRecommendation(issue);
-
-    expect(result.action).toContain('position');
-    expect(result.confidence).toBe('low');
-  });
-
-  it('should suggest avoiding null zone for null issue without dimensions', () => {
-    const issue = createMockIssue('null', nullAt(50), 'significant');
-    const result = generateListeningPositionRecommendation(issue);
-
-    expect(result.action).toContain('forward or backward');
-    expect(result.action).toContain('null zone');
-    expect(result.reason).toContain('repositioning');
-  });
-
-  it('should always set element to listening_position', () => {
-    const issue = createMockIssue('room_modes', {}, 'moderate');
-    const result = generateListeningPositionRecommendation(issue, roomDimensions);
-
-    expect(result.element).toBe('listening_position');
   });
 });
 

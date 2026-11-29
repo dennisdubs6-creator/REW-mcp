@@ -24,6 +24,17 @@ export const METRES_PER_FOOT = 0.3048;
 /** The same speed of sound in feet per second (343 m/s ≈ 1125.3 ft/s). */
 export const SPEED_OF_SOUND_FT_S = SPEED_OF_SOUND_M_S / METRES_PER_FOOT;
 
+/**
+ * Plausible room size, metres (inclusive), for the shared `room_dimensions`
+ * input. Outside it the input is rejected: a 4 x 3 x 2.5 room typed in metres
+ * but labelled feet (1.2 x 0.9 x 0.8 m) fails the minimums.
+ */
+export const ROOM_DIMENSION_LIMITS_M = {
+  length: [1.5, 50],
+  width: [1.5, 50],
+  height: [1.8, 15]
+} as const;
+
 // ============================================================================
 // Peak/null detection
 // ============================================================================

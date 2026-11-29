@@ -17,7 +17,6 @@ export type {
 export {
   generatePlacementRecommendation,
   generateSubRecommendation,
-  generateListeningPositionRecommendation,
   determineElement
 } from './recommendations.js';
 
@@ -26,11 +25,12 @@ export type {
   ImprovementType,
   ValidationResult,
   ValidationNotMeasurable,
-  TargetIssue
+  TargetIssue,
+  ValidationCategory
 } from './validation.js';
 
 // Re-export validation functions
-export { validateAdjustment } from './validation.js';
+export { validateAdjustment, VALIDATION_CATEGORIES } from './validation.js';
 
 // Re-export success criteria types
 export type {

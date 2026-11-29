@@ -317,10 +317,11 @@ describe('MCP Server Integration', () => {
         name: 'rew_analyze_room_modes',
         arguments: {
           measurement_id: ingestResult.measurement_id,
-          room_dimensions_m: {
+          room_dimensions: {
             length: 4.0,
             width: 3.0,
-            height: 2.5
+            height: 2.5,
+            unit: 'm'
           },
           analysis_options: {
             peak_threshold_db: 5.0,

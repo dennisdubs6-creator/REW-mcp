@@ -20,14 +20,17 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
         "minLength": 1,
         "description": "Measurement ID from rew_ingest_measurement / rew_api_get_measurement, or the REW UUID of a measurement fetched with rew_api_get_measurement"
       },
-      "room_dimensions_m": {
+      "room_dimensions": {
         "type": "object",
         "properties": {
-          "length": { "type": "number", "minimum": 1, "maximum": 100, "description": "Room length in meters" },
-          "width": { "type": "number", "minimum": 1, "maximum": 100, "description": "Room width in meters" },
-          "height": { "type": "number", "minimum": 1, "maximum": 20, "description": "Room height in meters" }
+          "length": { "type": "number", "description": "Room length in `unit` (plausible: 1.5-50 m)" },
+          "width": { "type": "number", "description": "Room width in `unit` (plausible: 1.5-50 m)" },
+          "height": { "type": "number", "description": "Room height in `unit` (plausible: 1.8-15 m)" },
+          "unit": { "type": "string", "enum": ["m", "ft"], "description": "Unit of length, width and height. Required, no default." }
         },
-        "description": "Optional: Room dimensions for theoretical mode calculation"
+        "required": ["length", "width", "height", "unit"],
+        "additionalProperties": false,
+        "description": "Optional: room dimensions with an explicit unit, for theoretical mode calculation. The same input as rew_analyze_room and rew_optimize_room."
       },
       "analysis_options": {
         "type": "object",
@@ -57,7 +60,8 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
         }
       }
     },
-    "required": ["measurement_id"]
+    "required": ["measurement_id"],
+    "additionalProperties": false
   },
   "outputSchema": {
     "type": "object",
@@ -122,7 +126,7 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
             },
             "mode_correlation_assessment": {
               "type": "object",
-              "description": "Present on every peak when room_dimensions_m is given",
+              "description": "Present on every peak when room_dimensions is given",
               "properties": {
                 "status": { "type": "string", "enum": ["matched", "not_informative", "no_mode_nearby"] },
                 "tolerance_percent": { "type": "number", "const": 3 },
@@ -219,6 +223,27 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
     "required": ["measurement_id", "analysis_type", "analysis_confidence"]
   }
 }
+```
+
+## Room Dimensions Input
+
+`room_dimensions` is the one room-dimensions input shared by every tool that
+takes dimensions (`rew_analyze_room_modes`, `rew_analyze_room`,
+`rew_optimize_room`). The unit is required and has no default:
+
+```json
+{ "length": 5, "width": 4, "height": 2.5, "unit": "m" }
+{ "length": 16.4, "width": 13.1, "height": 8.2, "unit": "ft" }
+```
+
+The tool converts it to metres once; the same room in either unit gives the
+same modes and Schroeder frequency. Each dimension must be a plausible room
+size: length and width 1.5–50 m (4.9–164 ft), height 1.8–15 m (5.9–49.2 ft).
+Anything else (and a missing or unknown unit, or an unknown key such as the
+removed `room_dimensions_m`) is a `validation_error`, for example:
+
+```
+Invalid input: room_dimensions.length: 4 ft (1.22 m) is outside the plausible room length of 1.5-50 m (4.9-164.0 ft). If the value is in metres, pass unit 'm'.
 ```
 
 ## Room Mode Physics
@@ -507,7 +532,7 @@ Nulls are correlated by the same rule and carry the same
 Every detected peak and null carries `causes` (`cause_assessment` below), and
 each `recommended_priority` entry's `action` and `reasoning` come from it. No
 cause is asserted: each candidate has a `grade` (`likely` or `possible`)
-derived from the inputs given. Without `room_dimensions_m` the transition
+derived from the inputs given. Without `room_dimensions` the transition
 frequency is 300 Hz and room modes are only `possible`; with them it is the
 room's Schroeder frequency, and a feature on a computed mode lists that mode
 alongside speaker-boundary interference with "repositioning the speaker may
@@ -551,7 +576,9 @@ def calculate_schroeder_frequency(rt60_seconds: float,
     return 2000 * (rt60_seconds / volume_m3) ** 0.5
 ```
 
-Typical values for small rooms: 150-300 Hz.
+Typical values for small rooms: 150-300 Hz. The tools use RT60 = 0.3 s, so a
+4 × 3 × 2.5 m room (30 m³) has a Schroeder frequency of 200 Hz whether its
+dimensions are given in metres or in feet.
 
 ## External References
 

@@ -344,10 +344,11 @@ describe('Room Modes', () => {
   });
 
   it('should report only mode matches that are unlikely to be chance', () => {
+    // 20 x 15 x 10 ft, in metres (interpretRoomModes takes metres)
     const dimensions: RoomDimensions = {
-      length: 20,
-      width: 15,
-      height: 10
+      length: 20 * 0.3048,
+      width: 15 * 0.3048,
+      height: 10 * 0.3048
     };
 
     // Theoretical axial modes (speed of sound = 1125 ft/s):

@@ -142,7 +142,7 @@ Stop conditions: every measured criterion reaches "good" zone (`should_stop`), u
 
 Prompts provide pre-built conversational workflows. Invoke them to activate structured multi-step guidance with built-in checkpoints.
 
-- **`rew_calibration_full`** -- Complete end-to-end calibration workflow. Optional args: `target_spl_db` (default 85), `room_dimensions` (format "LxWxH" in feet). Covers gain staging through optimization.
+- **`rew_calibration_full`** -- Complete end-to-end calibration workflow. Optional args: `target_spl_db` (default 85), `room_dimensions` (format "LxWxH unit", e.g. "4x3x2.5 m" or "13x10x8 ft"). Covers gain staging through optimization.
 - **`rew_gain_staging`** -- Standalone SPL calibration using pink noise and SPL meter. Optional arg: `target_spl_db`. Does not require or create a measurement session.
 - **`rew_measurement_workflow`** -- Session-aware L/R/Sub measurement sequence. Required arg: `session_id`. Embeds session state as a resource. Tracks remaining measurements and provides step-by-step guidance.
 - **`rew_optimization_workflow`** -- Iterative placement optimization with measurement validation. Required arg: `session_id` (must have completed measurements). Embeds session state. Enforces scientific method: one recommendation, measure, validate, repeat.
@@ -177,7 +177,7 @@ Access resources to maintain context across tool calls without re-running analys
 ### Analysis Strategy
 
 - Use `rew_analyze_room` as the primary analysis entry point. It combines peaks/nulls, room modes, sub integration, L/R symmetry, and GLM comparison into a single prioritized result. Do not call individual analysis tools (`analyze_room_modes`, `analyze_decay`, etc.) unless investigating a specific isolated issue.
-- Provide room dimensions when available -- they enable theoretical mode correlation, which significantly improves recommendation quality.
+- Provide room dimensions when available -- they enable theoretical mode correlation, which significantly improves recommendation quality. Every tool takes them as `room_dimensions: { length, width, height, unit }` with `unit` `"m"` or `"ft"` (required, no default); never guess the unit.
 - If both pre-GLM and post-GLM measurements exist, pass both to `analyze_room` for full GLM comparison rather than heuristic mode.
 
 ### Optimization Discipline

@@ -197,10 +197,11 @@ Abridged (`glm_behavior_notes`, `detected_issues` and each beyond-scope issue's 
   "tool": "rew_analyze_room_modes",
   "arguments": {
     "measurement_id": "l_pre_glm",
-    "room_dimensions_m": {
+    "room_dimensions": {
       "length": 5.2,
       "width": 3.8,
-      "height": 2.6
+      "height": 2.6,
+      "unit": "m"
     }
   }
 }

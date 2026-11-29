@@ -4,13 +4,13 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] One shared dimensions input with a unit field is used by every tool that takes dimensions
-- [ ] A 4 x 3 x 2.5 m room gives the same Schroeder frequency from every tool
-- [ ] Dimensions outside a plausible room size are rejected with a validation error
-- [ ] The GLM-interpretation input has a real schema; malformed input gets a validation error
-- [ ] The optimisation target category is an enumeration
-- [ ] Optimisation inputs that had no effect, and the unreachable listening-position branch, are removed
-- [ ] Tool docs and plugin references show the new input
-- [ ] Full suite and lint pass
+- [x] One shared dimensions input with a unit field is used by every tool that takes dimensions
+- [x] A 4 x 3 x 2.5 m room gives the same Schroeder frequency from every tool
+- [x] Dimensions outside a plausible room size are rejected with a validation error
+- [x] The GLM-interpretation input has a real schema; malformed input gets a validation error
+- [x] The optimisation target category is an enumeration
+- [x] Optimisation inputs that had no effect, and the unreachable listening-position branch, are removed
+- [x] Tool docs and plugin references show the new input
+- [x] Full suite and lint pass

@@ -36,23 +36,19 @@ export interface RoomModesData {
 
 const CONFIDENCE_RANK: Record<ConfidenceLevel, number> = { uncertain: 0, low: 1, medium: 2, high: 3 };
 
-const FEET_TO_METERS = 0.3048;
-
 /**
  * Interpret room modes analysis with dimension correlation when available.
  *
  * @param peaks - Detected frequency response peaks
- * @param dimensions - Room dimensions (in feet by default to match MCP tool schemas; pass units: 'meters' for metric)
+ * @param dimensionsMeters - Room dimensions in metres (tools convert the unit-tagged input once at their boundary)
  * @param rt60 - Optional RT60 in seconds (defaults to 0.3s)
- * @param units - Units of dimensions ('feet' | 'meters', default 'feet')
  */
 export function interpretRoomModes(
   peaks: DetectedPeak[],
-  dimensions?: RoomDimensions,
-  rt60?: number,
-  units: 'feet' | 'meters' = 'feet'
+  dimensionsMeters?: RoomDimensions,
+  rt60?: number
 ): InterpretedResult<RoomModesData> {
-  const hasDimensions = !!dimensions;
+  const hasDimensions = !!dimensionsMeters;
 
   // Calculate theoretical modes if dimensions provided
   let theoreticalModes: TheoreticalMode[] = [];
@@ -63,15 +59,7 @@ export function interpretRoomModes(
   let modeGaps: Array<{ range_hz: [number, number]; severity: Severity }> | undefined;
   let correlatedPeaks: DetectedPeak[] | undefined;
 
-  if (hasDimensions && dimensions) {
-    const dimensionsMeters: RoomDimensions = units === 'feet'
-      ? {
-          length: dimensions.length * FEET_TO_METERS,
-          width: dimensions.width * FEET_TO_METERS,
-          height: dimensions.height * FEET_TO_METERS
-        }
-      : dimensions;
-
+  if (dimensionsMeters) {
     theoreticalModes = calculateTheoreticalModes(dimensionsMeters, 300);
     schroederFreq = calculateSchroederFrequency(dimensionsMeters, rt60 ?? 0.3);
     const distribution = assessModeDistribution(dimensionsMeters);

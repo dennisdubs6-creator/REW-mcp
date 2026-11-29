@@ -15,12 +15,13 @@ const METRES_PER_FOOT = 0.3048;
 
 /** A room whose length axial mode #2 sits exactly at 86.2 Hz (343 / 86.2 m long). */
 const MODE_HZ = 86.2;
-const ROOM_M = { length: 343 / MODE_HZ, width: 3.05, height: 2.44 };
+const ROOM_M = { length: 343 / MODE_HZ, width: 3.05, height: 2.44, unit: 'm' } as const;
 const ROOM_FT = {
   length: ROOM_M.length / METRES_PER_FOOT,
   width: ROOM_M.width / METRES_PER_FOOT,
-  height: ROOM_M.height / METRES_PER_FOOT
-};
+  height: ROOM_M.height / METRES_PER_FOOT,
+  unit: 'ft'
+} as const;
 
 /** Certainty wording the guardrails forbid for an unconfirmed cause. */
 const ASSERTED_BOUNDARY = /move (the )?(speaker|monitors?) away from (the )?boundary/i;
@@ -120,7 +121,7 @@ describe('ticket 10: evidence-graded causes', () => {
       expect(rec.action).toMatch(/repositioning the speaker may not move it/i);
       expect(rec.element).toBe('listening_position');
 
-      const modes = await rew.callOk('rew_analyze_room_modes', { measurement_id: id, room_dimensions_m: ROOM_M });
+      const modes = await rew.callOk('rew_analyze_room_modes', { measurement_id: id, room_dimensions: ROOM_M });
       const detectedNull = (modes.detected_nulls as ToolJson[]).find(n => near(n.frequency_hz, MODE_HZ));
       expect(detectedNull.mode_correlation_assessment).toBeDefined();
       expect(candidate(detectedNull.causes, 'room_mode')?.mode).toMatchObject({ dimension: 'Length', order: 2 });

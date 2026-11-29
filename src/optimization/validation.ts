@@ -56,9 +56,19 @@ export interface ValidationNotMeasurable {
   next_action: string;
 }
 
+/**
+ * The issue categories an adjustment can be validated for: the
+ * `issue_category` values of the optimisation and analysis recommendations.
+ * Feature categories compare the same feature before and after; the others
+ * compare a band range.
+ */
+export const VALIDATION_CATEGORIES = ['peak', 'null', 'sbir', 'room_modes', 'sub_integration', 'lr_symmetry'] as const;
+
+export type ValidationCategory = (typeof VALIDATION_CATEGORIES)[number];
+
 export interface TargetIssue {
   frequency_hz: number;
-  category: string;
+  category: ValidationCategory;
 }
 
 // ============================================================================
@@ -97,7 +107,7 @@ export function validateAdjustment(
 // ============================================================================
 
 /** Feature kinds a category refers to; null for band-range categories. */
-function featureKindsFor(category: string): FeatureKind[] | null {
+function featureKindsFor(category: ValidationCategory): FeatureKind[] | null {
   switch (category) {
     case 'peak':
       return ['peak'];
@@ -106,7 +116,8 @@ function featureKindsFor(category: string): FeatureKind[] | null {
       return ['null'];
     case 'room_modes':
       return ['peak', 'null'];
-    default:
+    case 'sub_integration':
+    case 'lr_symmetry':
       return null;
   }
 }
@@ -219,7 +230,7 @@ function depthWord(kind: FeatureKind): string {
 // Band-range validation
 // ============================================================================
 
-function bandFor(category: string): FrequencyRange {
+function bandFor(category: ValidationCategory): FrequencyRange {
   switch (category) {
     case 'sub_integration':
       return FREQUENCY_RANGES.crossover;
@@ -227,6 +238,7 @@ function bandFor(category: string): FrequencyRange {
       // For L/R symmetry we would need separate measurements; the bass band range is a proxy
       return FREQUENCY_RANGES.bass;
     default:
+      // Feature categories are compared feature to feature, never as a band
       return FREQUENCY_RANGES.smoothness;
   }
 }
@@ -293,7 +305,7 @@ function nextAction(outcome: ImprovementType, after?: FeatureReading): string {
 /**
  * Get human-readable metric name.
  */
-function getMetricName(category: string, frequencyHz: number): string {
+function getMetricName(category: ValidationCategory, frequencyHz: number): string {
   switch (category) {
     case 'peak':
       return `Peak at ${frequencyHz.toFixed(0)} Hz`;
@@ -307,7 +319,5 @@ function getMetricName(category: string, frequencyHz: number): string {
       return 'Sub integration range';
     case 'lr_symmetry':
       return 'L/R symmetry';
-    default:
-      return 'Bass range';
   }
 }

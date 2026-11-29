@@ -22,7 +22,7 @@ export const CALIBRATION_FULL_PROMPT = {
     },
     {
       name: 'room_dimensions',
-      description: 'Room dimensions in feet "LxWxH" (e.g., "12x10x8")',
+      description: 'Room dimensions with their unit, "LxWxH m" or "LxWxH ft" (e.g., "4x3x2.5 m" or "13x10x8 ft")',
       required: false,
     },
   ],
@@ -41,8 +41,9 @@ export function getCalibrationFullMessages(
   const roomDimensions = args?.room_dimensions || null;
 
   const dimensionsContext = roomDimensions
-    ? `Room dimensions provided: ${roomDimensions} (use for room mode analysis)`
-    : 'Room dimensions not provided (ask user if needed for room mode analysis)';
+    ? `Room dimensions provided: ${roomDimensions} (use for room mode analysis). Pass them to the analysis tools as ` +
+      `room_dimensions { length, width, height, unit } with unit 'm' or 'ft' as given; if no unit is stated, ask me before using them.`
+    : 'Room dimensions not provided (ask user if needed for room mode analysis, including whether they are in metres or feet)';
 
   return [
     {

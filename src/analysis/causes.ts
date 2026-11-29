@@ -30,15 +30,6 @@ export interface FeatureForCauses {
   frequency_hz: number;
 }
 
-/** Room dimensions given in feet, converted to metres. */
-export function dimensionsFeetToMetres(dimensions: RoomDimensions): RoomDimensions {
-  return {
-    length: dimensions.length * METRES_PER_FOOT,
-    width: dimensions.width * METRES_PER_FOOT,
-    height: dimensions.height * METRES_PER_FOOT
-  };
-}
-
 /**
  * Transition frequency between the modal region and the statistical one: the
  * room's Schroeder frequency when its dimensions (metres) are known, else the

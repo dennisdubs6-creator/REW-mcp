@@ -65,6 +65,7 @@ Call `rew_analyze_room` with those measurement IDs. Provide:
 - `left_measurement_id` and `right_measurement_id` for L/R symmetry analysis
 - `sub_measurement_id` if a sub was measured
 - `glm_in_use: true` only if the user calibrates with Genelec GLM (otherwise the analysis makes no GLM statements)
+- `room_dimensions` if the user gave them: `{ length, width, height, unit }` with `unit` `"m"` or `"ft"` (required; ask for the unit if the user did not say)
 
 Present the overall summary and severity to the user.
 

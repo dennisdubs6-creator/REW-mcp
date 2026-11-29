@@ -280,14 +280,14 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
   // #3: Feet-vs-Meters Room Mode Units, Bounds, and Correlated Peak Summary
   // --------------------------------------------------------------------------
   describe('#3 Room mode units, infinite-loop guard, and correlations', () => {
-    it('converts feet to meters in interpretRoomModes and correlates peaks accurately', () => {
-      // 20 ft x 15 ft x 10 ft room => axial fundamentals ~ 28.1 Hz, 37.5 Hz, 56.3 Hz
+    it('interprets room modes from dimensions in metres and correlates peaks accurately', () => {
+      // 20 ft x 15 ft x 10 ft room (in metres) => axial fundamentals ~ 28.1 Hz, 37.5 Hz, 56.3 Hz
       const peaks = [
         { frequency_hz: 28.1, level_db: 90, deviation_db: 10, q_factor: 8, severity: 'significant' as const, glm_addressable: true },
         { frequency_hz: 37.5, level_db: 88, deviation_db: 8, q_factor: 8, severity: 'moderate' as const, glm_addressable: true }
       ];
 
-      const result = interpretRoomModes(peaks, { length: 20, width: 15, height: 10 }, 0.3);
+      const result = interpretRoomModes(peaks, { length: 20 * 0.3048, width: 15 * 0.3048, height: 10 * 0.3048 }, 0.3);
 
       // Fundamental length mode should be ~28.13 Hz (NOT 8.58 Hz!)
       const firstAxial = result.data.theoretical_modes.find(
@@ -330,7 +330,7 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
 
       const res = await executeRoomModes({
         measurement_id: 'm_room',
-        room_dimensions_m: { length: 5, width: 4, height: 2.5 },
+        room_dimensions: { length: 5, width: 4, height: 2.5, unit: 'm' },
         analysis_options: { peak_threshold_db: 5, null_threshold_db: -6, frequency_range_hz: [20, 200] }
       });
 
@@ -340,7 +340,7 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
       expect(res.data!.summary.recommended_priority[0].reasoning).toMatch(/length axial mode #1/i);
     });
 
-    it('correlates room modes in feet inside executeAnalyzeRoom', async () => {
+    it('correlates room modes given in feet inside executeAnalyzeRoom', async () => {
       // 20 ft x 15 ft x 10 ft room => Length fundamental at ~28.1 Hz
       const freqs = [20, 24, 28, 32, 40, 50, 80, 100, 200, 1000];
       const spl = [75, 75, 90, 75, 75, 75, 75, 75, 75, 75];
@@ -354,7 +354,7 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
 
       const res = await executeAnalyzeRoom({
         measurement_id: 'm_analyze',
-        room_dimensions: { length: 20, width: 15, height: 10 }
+        room_dimensions: { length: 20, width: 15, height: 10, unit: 'ft' }
       });
 
       expect(res.status).toBe('success');

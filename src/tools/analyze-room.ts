@@ -6,7 +6,7 @@
 
 import { z } from 'zod';
 import { measurementStore } from '../store/measurement.js';
-import type { ToolResponse, RoomDimensions } from '../types/index.js';
+import type { ToolResponse } from '../types/index.js';
 import { tuiEventBus } from '../events/index.js';
 import type { IssueInput, PrioritizedIssue, Recommendation } from '../interpretation/types.js';
 import { prioritizeIssues } from '../interpretation/prioritization.js';
@@ -33,13 +33,13 @@ import {
   type GLMComparisonResult
 } from '../interpretation/glm-comparison.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
-import { dimensionsFeetToMetres } from '../analysis/causes.js';
 import type { CauseAssessment } from '../types/causes.js';
 import type { DetectedIssue } from '../types/issues.js';
 import { worstSeverity } from '../analysis/rules.js';
 import { analyzeSubIntegration } from '../analysis/sub-integration.js';
 import type { Severity } from '../types/index.js';
 import type { IssueList } from '../types/issues.js';
+import { RoomDimensionsInputSchema, roomDimensionsInMetres } from './room-dimensions.js';
 
 // Input schema
 export const AnalyzeRoomInputSchema = z.object({
@@ -49,12 +49,8 @@ export const AnalyzeRoomInputSchema = z.object({
   left_measurement_id: z.string().optional().describe('Left channel measurement for L/R symmetry'),
   right_measurement_id: z.string().optional().describe('Right channel measurement for L/R symmetry'),
   sub_measurement_id: z.string().optional().describe('Subwoofer measurement for integration analysis'),
-  room_dimensions: z.object({
-    length: z.number().positive(),
-    width: z.number().positive(),
-    height: z.number().positive()
-  }).optional().describe('Room dimensions (in feet) for theoretical mode correlation')
-});
+  room_dimensions: RoomDimensionsInputSchema.optional()
+}).strict();
 
 export type AnalyzeRoomInput = z.infer<typeof AnalyzeRoomInputSchema>;
 
@@ -137,9 +133,10 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     // 1. Peaks and Nulls Analysis (always run on primary measurement)
     const detected = detectIssues(primaryMeasurement.frequency_response);
     const { peaks, nulls } = detected;
-    // Room dimensions are in feet here; causes are graded with them in metres.
+    // Converted to metres once, here; every analysis below takes metres
+    const dimensionsM = roomDimensionsInMetres(validated.room_dimensions);
     const peaksNullsInterpretation = interpretPeaksNulls(peaks, nulls, {
-      dimensionsM: validated.room_dimensions ? dimensionsFeetToMetres(validated.room_dimensions) : undefined,
+      dimensionsM,
       glmInUse: validated.glm_in_use === true || validated.pre_measurement_id !== undefined
     });
 
@@ -154,11 +151,8 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     allIssues.push(...peaksNullsInterpretation.recommendations.map(fromInterpretation));
 
     // 2. Room Modes Analysis (if dimensions provided)
-    if (validated.room_dimensions) {
-      const roomModesInterpretation = interpretRoomModes(
-        peaks,
-        validated.room_dimensions as RoomDimensions
-      );
+    if (dimensionsM) {
+      const roomModesInterpretation = interpretRoomModes(peaks, dimensionsM);
 
       analysisSections.room_modes = {
         summary: roomModesInterpretation.summary,

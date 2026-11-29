@@ -12,17 +12,17 @@ import { detectIssues } from '../analysis/peaks-nulls.js';
 import { compareFeatures } from '../analysis/feature-matching.js';
 import { broadbandLevelOffset, channelDeviation, deviationAfterOffset } from '../analysis/band-stats.js';
 import { FREQUENCY_RANGES, LR_DEVIATION_DB, LR_LEVEL_TRIM_MIN_DB } from '../analysis/rules.js';
-import { assessCauses, dimensionsFeetToMetres } from '../analysis/causes.js';
+import { assessCauses } from '../analysis/causes.js';
 import { analyzeSubIntegration, type SubIntegrationAnalysis } from '../analysis/sub-integration.js';
 import { adviseOnFeature } from '../interpretation/feature-advice.js';
 import { prioritizeIssues } from '../interpretation/prioritization.js';
 import {
   generatePlacementRecommendation,
-  generateSubRecommendation,
-  generateListeningPositionRecommendation
+  generateSubRecommendation
 } from '../optimization/recommendations.js';
 import {
   validateAdjustment,
+  VALIDATION_CATEGORIES,
   type ValidationResult,
   type ValidationNotMeasurable,
   type TargetIssue
@@ -31,12 +31,13 @@ import {
   evaluateSuccessCriteria,
   type SuccessCriteriaResult
 } from '../optimization/success-criteria.js';
-import type { ToolResponse, RoomDimensions, StoredMeasurement } from '../types/index.js';
+import type { ToolResponse, StoredMeasurement } from '../types/index.js';
 import type { CannotAssess } from '../types/availability.js';
 import type { IssueList } from '../types/issues.js';
 import type { FeatureChange, FeatureNotCompared } from '../types/feature-matching.js';
 import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
 import type { PlacementRecommendation } from '../optimization/types.js';
+import { RoomDimensionsInputSchema, roomDimensionsInMetres } from './room-dimensions.js';
 
 // ============================================================================
 // Input Schema
@@ -55,25 +56,20 @@ export const OptimizeRoomInputSchema = z.object({
     .describe('Pre-adjustment measurement: required for validate_adjustment; for check_progress, adds what happened to each feature since then'),
   target_frequency_hz: z.number().optional()
     .describe('Frequency of issue being validated'),
-  target_category: z.string().optional()
-    .describe('Category of issue being validated (peak, null, sub_integration, lr_symmetry)'),
+  target_category: z.enum(VALIDATION_CATEGORIES).optional()
+    .describe("Category of issue being validated: the recommendation's issue_category (peak, null, sbir, room_modes, sub_integration, lr_symmetry)"),
 
   // For recommendation and progress
-  session_id: z.string().optional()
-    .describe('Session ID for tracking optimization workflow'),
   left_measurement_id: z.string().optional()
     .describe('Left channel measurement for L/R analysis'),
   right_measurement_id: z.string().optional()
     .describe('Right channel measurement for L/R analysis'),
   sub_measurement_id: z.string().optional()
     .describe('Subwoofer measurement (sub alone) for integration analysis; measurement_id is then the mains alone. Needs phase data in both.'),
-  room_dimensions: z.object({
-    length: z.number().positive(),
-    width: z.number().positive(),
-    height: z.number().positive()
-  }).optional()
-    .describe('Room dimensions (in feet) for listening position recommendations')
-});
+  // For get_recommendation: the causes of each peak and null are graded
+  // against the room (Schroeder transition frequency, room-mode candidates)
+  room_dimensions: RoomDimensionsInputSchema.optional()
+}).strict();
 
 export type OptimizeRoomInput = z.infer<typeof OptimizeRoomInputSchema>;
 
@@ -185,9 +181,9 @@ async function getRecommendation(
 
   // Each detected peak and null reaches the recommendation generator as data
   // (kind, frequency, depth, Q) with its candidate causes, graded from the
-  // evidence given (room dimensions are in feet here, metres for the causes).
+  // evidence given (room dimensions converted to metres once, here).
   // Peaks first, then nulls, so equal priority scores keep that order.
-  const dimensionsM = input.room_dimensions ? dimensionsFeetToMetres(input.room_dimensions) : undefined;
+  const dimensionsM = roomDimensionsInMetres(input.room_dimensions);
   const features = [
     ...detected.list.issues.filter(f => f.kind === 'peak'),
     ...detected.list.issues.filter(f => f.kind === 'null')
@@ -334,12 +330,6 @@ async function getRecommendation(
       : undefined;
 
     recommendation = generateSubRecommendation(topIssue, phaseInfo);
-  } else if (topIssue.category === 'room_modes' && !topIssue.feature) {
-    // Generate listening position recommendation
-    recommendation = generateListeningPositionRecommendation(
-      topIssue,
-      input.room_dimensions as RoomDimensions | undefined
-    );
   } else {
     // Generate standard placement recommendation
     recommendation = generatePlacementRecommendation(topIssue);

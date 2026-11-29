@@ -20,15 +20,12 @@ import { nullAsIssue, peakAsIssue } from '../interpretation/peaks-nulls-interpre
 import { DETECTION_THRESHOLDS, FREQUENCY_RANGES } from '../analysis/rules.js';
 import type { ToolResponse, DetectedPeak, DetectedNull, TheoreticalMode } from '../types/index.js';
 import type { IssueList } from '../types/issues.js';
+import { RoomDimensionsInputSchema, roomDimensionsInMetres } from './room-dimensions.js';
 
 // Input schema
 export const RoomModesInputSchema = z.object({
   measurement_id: z.string().min(1),
-  room_dimensions_m: z.object({
-    length: z.number().min(1).max(100),
-    width: z.number().min(1).max(100),
-    height: z.number().min(1).max(20)
-  }).optional(),
+  room_dimensions: RoomDimensionsInputSchema.optional(),
   analysis_options: z.object({
     peak_threshold_db: z.number().min(1).max(20).default(DETECTION_THRESHOLDS.peak_db),
     null_threshold_db: z.number().min(-30).max(-1).default(DETECTION_THRESHOLDS.null_db),
@@ -37,7 +34,7 @@ export const RoomModesInputSchema = z.object({
       z.number().min(1).max(1000)
     ]).default([FREQUENCY_RANGES.modal[0], FREQUENCY_RANGES.modal[1]])
   }).optional()
-});
+}).strict();
 
 export type RoomModesInput = z.infer<typeof RoomModesInputSchema>;
 
@@ -107,22 +104,20 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
     let theoreticalModes: TheoreticalMode[] | undefined;
     let correlatedPeaks = peaks;
     let modeDistribution;
-    
-    if (validated.room_dimensions_m) {
-      theoreticalModes = calculateTheoreticalModes(
-        validated.room_dimensions_m,
-        freqRange[1]
-      );
-      
+
+    // Converted to metres once, here; every analysis below takes metres
+    const dimensionsM = roomDimensionsInMetres(validated.room_dimensions);
+    if (dimensionsM) {
+      theoreticalModes = calculateTheoreticalModes(dimensionsM, freqRange[1]);
+
       // Only matches unlikely to be chance get mode_correlation; every peak gets an assessment
-      correlatedPeaks = correlatePeaksWithModes(peaks, validated.room_dimensions_m);
-      nulls = correlateNullsWithModes(nulls, validated.room_dimensions_m);
-      modeDistribution = assessModeDistribution(validated.room_dimensions_m);
+      correlatedPeaks = correlatePeaksWithModes(peaks, dimensionsM);
+      nulls = correlateNullsWithModes(nulls, dimensionsM);
+      modeDistribution = assessModeDistribution(dimensionsM);
       markDetectedModes(theoreticalModes, correlatedPeaks);
     }
 
-    // Candidate causes of every peak and null, graded from the evidence given (dimensions in metres)
-    const dimensionsM = validated.room_dimensions_m;
+    // Candidate causes of every peak and null, graded from the evidence given
     correlatedPeaks = correlatedPeaks.map(p => ({ ...p, causes: assessCauses({ kind: 'peak', frequency_hz: p.frequency_hz }, dimensionsM) }));
     nulls = nulls.map(n => ({ ...n, causes: assessCauses({ kind: 'null', frequency_hz: n.frequency_hz }, dimensionsM) }));
 

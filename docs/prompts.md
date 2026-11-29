@@ -13,7 +13,7 @@ The server exposes four prompts:
 
 | Name | Title | Arguments |
 |------|-------|-----------|
-| `rew_calibration_full` | Full Calibration Workflow | `target_spl_db` (optional, default 85), `room_dimensions` (optional, `"LxWxH"` string) |
+| `rew_calibration_full` | Full Calibration Workflow | `target_spl_db` (optional, default 85), `room_dimensions` (optional, `"LxWxH unit"` string, e.g. `"4x3x2.5 m"`; passed to the tools as `room_dimensions` with that unit) |
 | `rew_gain_staging` | Gain Staging Only | `target_spl_db` (optional, default 85) |
 | `rew_measurement_workflow` | Measurement Sequence | `session_id` (required) |
 | `rew_optimization_workflow` | Room Optimization | `session_id` (required; the session must have measurements) |

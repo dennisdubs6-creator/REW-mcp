@@ -204,9 +204,11 @@ rew_analyze_room({
   left_measurement_id: "<left_uuid>",
   right_measurement_id: "<right_uuid>",
   sub_measurement_id: "<sub_uuid>",
-  room_dimensions: { length: 12, width: 10, height: 8 }
+  room_dimensions: { length: 12, width: 10, height: 8, unit: "ft" }
 })
 ```
+
+`room_dimensions` is the same input in every tool that takes it: `{ length, width, height, unit }` with `unit` `"m"` or `"ft"` (required, no default; pass the unit the user gave, and ask if they did not say). Implausible sizes (length or width outside 1.5-50 m, height outside 1.8-15 m) are a `validation_error` naming the value and unit, e.g. a 4 x 3 x 2.5 room labelled `"ft"`.
 
 The `measurement_id` field is the primary measurement used for peaks/nulls analysis. Typically use the left channel as the primary. Provide all optional IDs to enable all analysis sections.
 
@@ -249,7 +251,7 @@ Use these only when investigating a specific issue identified by `analyze_room`:
 ```
 rew_analyze_room_modes({
   measurement_id: "<uuid>",
-  room_dimensions: { length: 12, width: 10, height: 8 }
+  room_dimensions: { length: 12, width: 10, height: 8, unit: "ft" }
 })
 ```
 
@@ -318,7 +320,7 @@ rew_optimize_room({
   left_measurement_id: "<left_uuid>",
   right_measurement_id: "<right_uuid>",
   sub_measurement_id: "<sub_uuid>",
-  room_dimensions: { length: 12, width: 10, height: 8 }
+  room_dimensions: { length: 12, width: 10, height: 8, unit: "ft" }
 })
 ```
 
@@ -349,7 +351,7 @@ rew_optimize_room({
 })
 ```
 
-The `target_frequency_hz` and `target_category` must match the issue from the recommendation. Categories: `peak`, `null`, `sbir`, `sub_integration`, `lr_symmetry`.
+The `target_frequency_hz` and `target_category` must match the issue from the recommendation (pass its `issue_category`). `target_category` is one of `peak`, `null`, `sbir`, `room_modes`, `sub_integration`, `lr_symmetry`; any other value is a `validation_error`.
 
 Result classification (`improvement_type`) compares the same feature before and after (matched within 1/3 octave; when none is detected nearby, the after-level is read from the new measurement at the original frequency, never assumed to be 0 dB):
 - `improved` -- the feature is at least 1 dB smaller. Proceed to next recommendation.

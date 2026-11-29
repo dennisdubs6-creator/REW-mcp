@@ -235,6 +235,11 @@ export interface TheoreticalMode {
   matched_peak_hz?: number;
 }
 
+/**
+ * Room dimensions in metres, as every analysis module takes them. Tool inputs
+ * carry an explicit unit (`src/tools/room-dimensions.ts`) and are converted
+ * to this once, at the tool boundary.
+ */
 export interface RoomDimensions {
   length: number;
   width: number;

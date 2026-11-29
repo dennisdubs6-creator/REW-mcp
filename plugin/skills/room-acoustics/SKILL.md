@@ -23,7 +23,7 @@ Three types exist, in decreasing order of energy:
 
 Look for these signatures in REW frequency response data:
 
-- **Narrow peaks** (high Q) in the 20--200 Hz range that correlate with theoretical mode frequencies for the room dimensions. Use `rew_analyze_room_modes` with `room_dimensions_m` to get automatic correlation.
+- **Narrow peaks** (high Q) in the 20--200 Hz range that correlate with theoretical mode frequencies for the room dimensions. Use `rew_analyze_room_modes` with `room_dimensions` (`{ length, width, height, unit: "m" | "ft" }`, unit required) to get automatic correlation.
 - **Mode clusters** -- multiple modes within 5 Hz of each other. These reinforce and create exaggerated peaks. The analysis engine flags clusters of three or more modes.
 - **Mode gaps** -- frequency ranges with no modal support (>15 Hz gap). These create thin-sounding regions that no amount of EQ can fix. Gaps exceeding 30 Hz are significant.
 

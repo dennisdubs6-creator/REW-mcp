@@ -20,7 +20,7 @@ Load each one into the server with `rew_api_get_measurement` (`measurement_uuid`
 
 ### 1. Get Recommendation
 
-Call `rew_optimize_room` with action `get_recommendation` and the current primary measurement ID. Include `left_measurement_id`, `right_measurement_id`, and `sub_measurement_id` if available.
+Call `rew_optimize_room` with action `get_recommendation` and the current primary measurement ID. Include `left_measurement_id`, `right_measurement_id`, and `sub_measurement_id` if available, and `room_dimensions` (`{ length, width, height, unit: "m" | "ft" }`) if known: the causes of each peak and null are then graded against the room.
 
 Present the recommendation to the user:
 - **What to change**: the specific action (e.g., "Move left monitor 6 inches away from side wall")
@@ -46,7 +46,7 @@ Call `rew_optimize_room` with action `validate_adjustment`. Provide:
 - `measurement_id`: the new (post-adjustment) measurement ID
 - `pre_measurement_id`: the previous measurement ID (before the adjustment)
 - `target_frequency_hz`: the frequency of the issue that was addressed
-- `target_category`: the recommendation's `issue_category` (peak, null, sbir, sub_integration, lr_symmetry)
+- `target_category`: the recommendation's `issue_category` (one of peak, null, sbir, room_modes, sub_integration, lr_symmetry; anything else is a validation error)
 
 Present the validation result (`improvement_type`), which compares the same feature before and after:
 - **Improved**: the feature is at least 1 dB smaller. Tell the user how much (`pre_value_db` → `post_value_db`) and move to the next issue.
