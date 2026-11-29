@@ -43,10 +43,10 @@ Supports built-in curves and custom house curves.
       },
       "description": "Required for custom target type"
     },
-    "alignment_frequency_hz": {
-      "type": "number",
-      "default": 1000,
-      "description": "Frequency for level alignment"
+    "alignment_range_hz": {
+      "type": "array",
+      "default": [500, 2000],
+      "description": "Band [min, max] Hz whose average level is aligned to the target"
     },
     "evaluation_range_hz": {
       "type": "array",
@@ -58,12 +58,21 @@ Supports built-in curves and custom house curves.
 }
 ```
 
+## Level Alignment
+
+The measurement is shifted so that its average deviation from the target over
+`alignment_range_hz` (default 500 Hz - 2 kHz) is zero. A narrow notch or peak
+inside the band moves the alignment only by its share of the band, so it does
+not push every other band above or below target. If the measurement has no
+points in the band (for example a subwoofer-only measurement), the whole
+measurement is used.
+
 ## Output
 
 Returns deviation analysis:
 - `deviation_statistics` - Average, max, RMS deviations
 - `by_band` - Per-band analysis (bass, mid, treble)
-- `worst_deviations` - Top 5 peaks/nulls
+- `worst_deviations` - Up to 5 distinct features (one entry per contiguous run deviating at least 1 dB in the same direction, at its most extreme point), largest first
 - `overall_grade` - excellent/good/acceptable/needs_work/poor
 - `recommendations` - Suggested improvements
 

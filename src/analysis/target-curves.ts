@@ -241,59 +241,98 @@ export function interpolateTargetLevel(
   return lowLevel + ratio * (highLevel - lowLevel);
 }
 
+/** Default band whose average level the measurement is aligned on (Hz). */
+export const DEFAULT_ALIGNMENT_RANGE_HZ: [number, number] = [500, 2000];
+
 /**
- * Calculate alignment offset to match measurement level to target.
- * If alignmentFrequencyHz falls outside the measurement's range (e.g., subwoofer
- * measurement with default 1000 Hz alignment), clamps to the nearest valid
- * measurement frequency so both measurement and target are aligned consistently.
+ * A deviation smaller than this (dB) is treated as on target: it ends a
+ * feature, and a feature that never exceeds it is not listed as a worst
+ * deviation.
+ */
+const FEATURE_EDGE_DB = 1;
+
+/** Number of distinct features reported in `worst_deviations`. */
+const WORST_DEVIATION_COUNT = 5;
+
+/**
+ * Calculate the offset that aligns the measurement to the target on the
+ * average level over a band (default 500 Hz - 2 kHz).
+ *
+ * The offset is the mean of (target - measurement) over the measurement
+ * points inside the band, so one narrow notch or peak moves it only by its
+ * share of the band. If the measurement has no points in the band (e.g. a
+ * subwoofer measurement with the default mid band), all measurement points
+ * are used instead.
  */
 export function calculateAlignmentOffset(
   measurement: FrequencyResponseData,
   target: TargetCurve,
-  alignmentFrequencyHz: number = 1000
+  alignmentRangeHz: [number, number] = DEFAULT_ALIGNMENT_RANGE_HZ
 ): number {
   const { frequencies_hz, spl_db } = measurement;
-  if (frequencies_hz.length === 0 || spl_db.length === 0) {
+  const count = Math.min(frequencies_hz.length, spl_db.length);
+  if (count === 0) {
     return 0;
   }
 
-  const minFreq = frequencies_hz[0];
-  const maxFreq = frequencies_hz[frequencies_hz.length - 1];
+  const [low, high] = alignmentRangeHz;
+  const differenceAt = (i: number): number =>
+    interpolateTargetLevel(target, frequencies_hz[i]) - spl_db[i];
 
-  // Clamp alignment frequency to the measurement's covered frequency range
-  const effectiveAlignFreq = Math.max(minFreq, Math.min(maxFreq, alignmentFrequencyHz));
+  let sum = 0;
+  let inBand = 0;
+  for (let i = 0; i < count; i++) {
+    if (frequencies_hz[i] >= low && frequencies_hz[i] <= high) {
+      sum += differenceAt(i);
+      inBand++;
+    }
+  }
+  if (inBand > 0) {
+    return sum / inBand;
+  }
 
-  let measurementLevel = spl_db[0];
-  if (frequencies_hz.length === 1 || effectiveAlignFreq <= minFreq) {
-    measurementLevel = spl_db[0];
-  } else if (effectiveAlignFreq >= maxFreq) {
-    measurementLevel = spl_db[spl_db.length - 1];
-  } else {
-    for (let i = 0; i < frequencies_hz.length - 1; i++) {
-      if (frequencies_hz[i] <= effectiveAlignFreq &&
-          frequencies_hz[i + 1] >= effectiveAlignFreq) {
-        const fLow = frequencies_hz[i];
-        const fHigh = frequencies_hz[i + 1];
-        if (Math.abs(fHigh - fLow) < 1e-12) {
-          measurementLevel = spl_db[i];
-        } else if (fLow > 0 && fHigh > 0 && effectiveAlignFreq > 0) {
-          const ratio = (Math.log10(effectiveAlignFreq) - Math.log10(fLow)) /
-                        (Math.log10(fHigh) - Math.log10(fLow));
-          measurementLevel = spl_db[i] + ratio * (spl_db[i + 1] - spl_db[i]);
-        } else {
-          const ratio = (effectiveAlignFreq - fLow) / (fHigh - fLow);
-          measurementLevel = spl_db[i] + ratio * (spl_db[i + 1] - spl_db[i]);
-        }
-        break;
+  for (let i = 0; i < count; i++) {
+    sum += differenceAt(i);
+  }
+  return sum / count;
+}
+
+/**
+ * Reduce point deviations to one entry per feature, largest first.
+ *
+ * A feature is a contiguous run of points deviating in the same direction by
+ * at least FEATURE_EDGE_DB; it is represented by its most extreme point.
+ */
+function findWorstDeviations(
+  deviations: Array<{ frequency: number; deviation: number }>
+): WorstDeviation[] {
+  const features: Array<{ frequency: number; deviation: number }> = [];
+  let current: { frequency: number; deviation: number } | null = null;
+
+  for (const point of deviations) {
+    if (Math.abs(point.deviation) < FEATURE_EDGE_DB) {
+      current = null;
+      continue;
+    }
+    if (current && Math.sign(current.deviation) === Math.sign(point.deviation)) {
+      if (Math.abs(point.deviation) > Math.abs(current.deviation)) {
+        current.frequency = point.frequency;
+        current.deviation = point.deviation;
       }
+    } else {
+      current = { ...point };
+      features.push(current);
     }
   }
 
-  // Get target level at the same effective alignment frequency
-  const targetLevel = interpolateTargetLevel(target, effectiveAlignFreq);
-
-  // Offset = target - measurement (add this to measurement to match)
-  return targetLevel - measurementLevel;
+  return features
+    .sort((a, b) => Math.abs(b.deviation) - Math.abs(a.deviation))
+    .slice(0, WORST_DEVIATION_COUNT)
+    .map(d => ({
+      frequency_hz: Math.round(d.frequency),
+      deviation_db: Math.round(d.deviation * 10) / 10,
+      type: d.deviation > 0 ? 'peak' as const : 'null' as const
+    }));
 }
 
 /**
@@ -332,15 +371,18 @@ export function calculateTargetDeviation(
   measurement: FrequencyResponseData,
   target: TargetCurve,
   options: {
-    alignment_frequency_hz?: number;
+    alignment_range_hz?: [number, number];
     evaluation_range_hz?: [number, number];
   } = {}
 ): TargetDeviationResult {
-  const alignmentFreq = options.alignment_frequency_hz || 1000;
   const evalRange = options.evaluation_range_hz || [20, 20000];
   
-  // Calculate alignment offset
-  const alignmentOffset = calculateAlignmentOffset(measurement, target, alignmentFreq);
+  // Align on the average level over the alignment band
+  const alignmentOffset = calculateAlignmentOffset(
+    measurement,
+    target,
+    options.alignment_range_hz ?? DEFAULT_ALIGNMENT_RANGE_HZ
+  );
   
   // Calculate deviations at each measurement point
   const deviations: Array<{ frequency: number; deviation: number }> = [];
@@ -441,16 +483,8 @@ export function calculateTargetDeviation(
     })
     .filter((b): b is BandDeviation => b !== null);
   
-  // Find worst deviations (top 5 peaks and nulls)
-  const sortedByAbs = [...deviations].sort((a, b) => 
-    Math.abs(b.deviation) - Math.abs(a.deviation)
-  );
-  
-  const worstDeviations: WorstDeviation[] = sortedByAbs.slice(0, 5).map(d => ({
-    frequency_hz: Math.round(d.frequency),
-    deviation_db: Math.round(d.deviation * 10) / 10,
-    type: d.deviation > 0 ? 'peak' as const : 'null' as const
-  }));
+  // Worst deviations: one entry per feature
+  const worstDeviations = findWorstDeviations(deviations);
   
   const stats: TargetDeviationStatistics = {
     average_deviation_db: Math.round(avgDeviation * 10) / 10,

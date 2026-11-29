@@ -190,29 +190,32 @@ describe('Target Curve Analysis', () => {
   });
 
   describe('calculateAlignmentOffset', () => {
-    it('should calculate offset to align at 1 kHz', () => {
+    it('should align on the average level over the 500 Hz - 2 kHz band by default', () => {
       const measurement = createTestFR(
-        [100, 500, 1000, 5000, 10000],
-        [70, 72, 75, 73, 70]
+        [100, 500, 1000, 2000, 5000, 10000],
+        [70, 72, 75, 78, 73, 70]
       );
       
-      const offset = calculateAlignmentOffset(measurement, FLAT_CURVE, 1000);
+      const offset = calculateAlignmentOffset(measurement, FLAT_CURVE);
       
-      // Flat curve is 0 at 1 kHz, measurement is 75, so offset should be -75
-      expect(offset).toBeCloseTo(-75, 1);
+      // Flat curve is 0 dB; mean of 72, 75 and 78 is 75, so offset is -75
+      expect(offset).toBeCloseTo(-75, 6);
     });
 
-    it('should handle different alignment frequencies', () => {
+    it('should use the requested alignment band', () => {
       const measurement = createTestFR(
         [100, 1000, 10000],
         [80, 70, 60]
       );
       
-      const offset100 = calculateAlignmentOffset(measurement, FLAT_CURVE, 100);
-      const offset10k = calculateAlignmentOffset(measurement, FLAT_CURVE, 10000);
+      expect(calculateAlignmentOffset(measurement, FLAT_CURVE, [50, 200])).toBeCloseTo(-80, 6);
+      expect(calculateAlignmentOffset(measurement, FLAT_CURVE, [5000, 20000])).toBeCloseTo(-60, 6);
+    });
+
+    it('should fall back to all points when the band has no measurement points', () => {
+      const measurement = createTestFR([20, 50, 100], [90, 84, 78]);
       
-      // Offsets should be different for different alignment frequencies
-      expect(offset100).not.toBe(offset10k);
+      expect(calculateAlignmentOffset(measurement, FLAT_CURVE)).toBeCloseTo(-84, 6);
     });
   });
 
@@ -225,7 +228,7 @@ describe('Target Curve Analysis', () => {
       );
       
       const result = calculateTargetDeviation(measurement, FLAT_CURVE, {
-        alignment_frequency_hz: 1000
+        alignment_range_hz: [500, 2000]
       });
       
       expect(result.deviation_statistics.rms_deviation_db).toBeCloseTo(0, 1);
@@ -239,7 +242,7 @@ describe('Target Curve Analysis', () => {
       );
       
       const result = calculateTargetDeviation(measurement, FLAT_CURVE, {
-        alignment_frequency_hz: 1000
+        alignment_range_hz: [500, 2000]
       });
       
       expect(result.deviation_statistics.max_positive_deviation_db).toBeGreaterThan(5);

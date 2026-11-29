@@ -28,8 +28,9 @@ export const TargetCompareInputSchema = z.object({
     })
   ).optional()
     .describe('Custom target curve points (frequency/dB pairs). Required if target_type is "custom".'),
-  alignment_frequency_hz: z.number().min(100).max(10000).default(1000)
-    .describe('Frequency at which to align measurement to target'),
+  alignment_range_hz: z.array(z.number().min(20).max(20000)).length(2).default([500, 2000])
+    .refine(([low, high]) => low < high, { message: 'alignment_range_hz must be [min, max] with min < max' })
+    .describe('Frequency band [min, max] Hz whose average level is aligned to the target. Falls back to the whole measurement if it has no points in the band.'),
   evaluation_range_hz: z.array(z.number()).length(2).default([20, 20000])
     .describe('Frequency range for evaluation [min, max]')
 });
@@ -181,7 +182,7 @@ export async function executeTargetCompare(input: TargetCompareInput): Promise<T
       measurement.frequency_response,
       targetCurve,
       {
-        alignment_frequency_hz: validated.alignment_frequency_hz,
+        alignment_range_hz: validated.alignment_range_hz as [number, number],
         evaluation_range_hz: validated.evaluation_range_hz as [number, number]
       }
     );
