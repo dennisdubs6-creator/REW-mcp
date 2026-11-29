@@ -34,6 +34,8 @@ describe('executeApiGenerator', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // Every audible action reads back the level REW will play at (ticket cf-17)
+    mockClient.getGeneratorLevel.mockResolvedValue({ level: -20, value: -20, unit: 'dBFS' });
   });
 
   describe('Connection handling', () => {
@@ -192,7 +194,8 @@ describe('executeApiGenerator', () => {
       expect(result.status).toBe('success');
       expect(result.data?.action).toBe('start');
       expect(result.data?.success).toBe(true);
-      expect(result.data?.message).toBe('Generator started');
+      expect(result.data?.message).toContain('Generator playing at -20 dBFS');
+      expect(result.data?.playback?.level_dbfs).toBe(-20);
       expect(mockClient.executeGeneratorCommand).toHaveBeenCalledWith('Play');
     });
 
@@ -290,7 +293,7 @@ describe('executeApiGenerator', () => {
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('validation_error');
       expect(result.message).toContain('Level required');
-      expect(result.suggestion).toContain('between -60 and 0');
+      expect(result.suggestion).toContain('between -60 and the cap (-12 dBFS)');
     });
 
     it('should return success when setGeneratorLevel succeeds', async () => {
@@ -308,7 +311,7 @@ describe('executeApiGenerator', () => {
       expect(mockClient.setGeneratorLevel).toHaveBeenCalledWith(-18, 'dBFS');
     });
 
-    it('should handle level_db = 0 (valid edge case)', async () => {
+    it('should refuse level_db = 0 above the default -12 dBFS cap without sending it', async () => {
       mockClient.setGeneratorLevel.mockResolvedValue(true);
 
       const result = await executeApiGenerator({
@@ -316,9 +319,10 @@ describe('executeApiGenerator', () => {
         level_db: 0
       });
 
-      expect(result.status).toBe('success');
-      expect(result.data?.message).toContain('0 dBFS');
-      expect(mockClient.setGeneratorLevel).toHaveBeenCalledWith(0, 'dBFS');
+      expect(result.status).toBe('error');
+      expect(result.error_type).toBe('level_cap');
+      expect(result.message).toContain('REW_MAX_LEVEL_DBFS');
+      expect(mockClient.setGeneratorLevel).not.toHaveBeenCalled();
     });
 
     it('should return success with failure message when setGeneratorLevel returns false', async () => {

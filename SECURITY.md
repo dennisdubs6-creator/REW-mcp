@@ -35,6 +35,14 @@ This policy applies to the `rew-mcp` npm package. Issues in dependencies should 
 - An id that goes into a REW URL path must be a REW UUID or a positive integer index (see `docs/tools/api-connect.md`); anything else is refused before a request is sent.
 - The TUI's WebSocket bridge listens on `127.0.0.1` and refuses any handshake that carries an `Origin` header, so a web page in your browser cannot read it.
 
+## What the server will play
+
+- No tool plays a sweep or generator signal above the server's level cap: -12 dBFS, unless `REW_MAX_LEVEL_DBFS` in the server's environment sets another number at or below 0. A tool input above the cap is refused before anything is sent to REW.
+- Before any sound starts, the tool reads back the level REW will use (`GET /measure/level` or `GET /generator/level`) and refuses to play if it is above the cap, cannot be read, or is not in dBFS. A level set in REW by hand is caught the same way.
+- The tools that can play sound are `rew_api_measure` (`sweep` and `spl`), `rew_api_generator` (`start`), `rew_api_calibrate_spl` (`start`), `rew_api_measure_workflow` (`check_levels`, `calibrate_level`, `measure`, `measure_sequence`) and `rew_api_measurement_session` (`measure`). Each result states the level, output and duration played.
+- Every tool carries MCP annotations. The tools that play sound are `readOnlyHint: false` and `openWorldHint: true`, so a client that asks before running a non-read-only tool asks before each of them. That prompt is the only confirmation: the server does not ask on its own.
+- The cap is in dBFS, a digital level. How loud that is in the room depends on your interface, amplifier and monitor gain; turn the monitor volume down before the first sweep. REW's own protection limits (`splLimitAbort`, `clippingAbort`, `dBSPLLimit`) are not set by the server.
+
 ## Security Best Practices
 
 When using this MCP server:

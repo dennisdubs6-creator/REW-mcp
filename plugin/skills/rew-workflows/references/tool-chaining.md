@@ -68,7 +68,7 @@ rew_api_calibrate_spl({
 })
 ```
 
-This plays pink noise at -20 dBFS and starts the SPL meter with C-weighting, Slow response. Wait for user confirmation that they hear the pink noise before proceeding.
+This plays pink noise at -20 dBFS and starts the SPL meter with C-weighting, Slow response. Tell the user before calling it, so they can turn the monitor volume down. It refuses if the server's level cap (-12 dBFS unless `REW_MAX_LEVEL_DBFS` changes it) is below -20 dBFS or the generator level cannot be read back. Wait for user confirmation that they hear the pink noise before proceeding.
 
 ### Phase 2: Check Loop
 

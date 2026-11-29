@@ -26,11 +26,14 @@ describe('executeApiCalibrateSPL', () => {
     executeGeneratorCommand: vi.fn(),
     setSPLMeterConfig: vi.fn(),
     executeSPLMeterCommand: vi.fn(),
-    getSPLMeterLevels: vi.fn()
+    getSPLMeterLevels: vi.fn(),
+    getGeneratorLevel: vi.fn()
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // Every audible action reads back the level REW will play at (ticket cf-17)
+    mockClient.getGeneratorLevel.mockResolvedValue({ level: -20, value: -20, unit: 'dBFS' });
     vi.useFakeTimers();
   });
 

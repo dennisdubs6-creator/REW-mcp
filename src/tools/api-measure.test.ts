@@ -31,6 +31,8 @@ describe('executeApiMeasure', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // Every audible action reads back the level REW will play at (ticket cf-17)
+    mockClient.getMeasureLevel.mockResolvedValue({ level: -12, value: -12, unit: 'dBFS' });
   });
 
   describe('Connection handling', () => {
@@ -343,7 +345,9 @@ describe('executeApiMeasure', () => {
       expect(mockClient.executeMeasureCommand).toHaveBeenCalledWith('SPL');
       expect(result.status).toBe('success');
       expect(result.data?.success).toBe(true);
-      expect(result.data?.message).toContain('SPL measurement started');
+      // spl sends the same command as sweep, so it plays a sweep and says so
+      expect(result.data?.message).toContain('Sweep measurement completed: -12 dBFS');
+      expect(result.data?.playback?.level_dbfs).toBe(-12);
     });
 
     it('should return failure when SPL command fails', async () => {
@@ -358,7 +362,7 @@ describe('executeApiMeasure', () => {
 
       expect(result.status).toBe('success');
       expect(result.data?.success).toBe(false);
-      expect(result.data?.message).toContain('SPL measurement failed');
+      expect(result.data?.message).toContain('Measurement command failed');
       expect(result.data?.message).toContain('HTTP 500');
     });
   });

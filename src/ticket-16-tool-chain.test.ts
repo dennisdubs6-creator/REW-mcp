@@ -54,6 +54,13 @@ const mockRew = setupServer(
   http.get(`${REW}/application/blocking`, () => HttpResponse.json(false)),
   http.post(`${REW}/application/blocking`, () => new HttpResponse(null, { status: 200 })),
   http.post(`${REW}/measure/notes`, () => new HttpResponse(null, { status: 200 })),
+  // A session sweep reads back the level against the cap first (ticket cf-17)
+  http.get(`${REW}/measure/level`, () => HttpResponse.json({ value: -12, unit: 'dBFS' })),
+  http.get(`${REW}/audio/driver`, () => HttpResponse.json({ driver: 'Java' })),
+  http.get(`${REW}/audio/java/output-device`, () => HttpResponse.json({ device: 'Test Interface' })),
+  http.get(`${REW}/audio/java/output-channel`, () => HttpResponse.json({ channel: 'L' })),
+  http.get(`${REW}/measure/sweep/configuration`, () => HttpResponse.json({ startFrequency: 0, endFrequency: 20000, length: '256k' })),
+  http.get(`${REW}/audio/samplerate`, () => HttpResponse.json({ value: 48000, unit: 'Hz' })),
   http.post(`${REW}/measure/command`, () => {
     const next = queue[taken.length];
     if (next) taken.push(next);

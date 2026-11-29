@@ -32,7 +32,7 @@ Execute and configure REW measurements remotely. Supports sweep measurements, SP
           "type": "number",
           "minimum": -60,
           "maximum": 0,
-          "description": "Measurement level in dBFS"
+          "description": "Measurement level in dBFS. Refused above the server's cap (-12 dBFS unless REW_MAX_LEVEL_DBFS raises it)"
         },
         "start_freq_hz": {
           "type": "number",
@@ -82,10 +82,13 @@ Get current measurement configuration and available commands.
 Set measurement parameters without triggering a measurement.
 
 ### sweep
-Trigger a sweep measurement. Requires REW Pro license.
+Trigger a sweep measurement at the level REW reads back, at or below the cap
+(see "Level cap"). Requires REW Pro license.
 
 ### spl
-Trigger an SPL measurement.
+Sends REW's `SPL` measure command, the same command `sweep` sends (REW 0.9.9
+lists no "Measure" command), so it also plays a measurement sweep, with the
+same level check. It takes no `config`.
 
 ### cancel
 Cancel an in-progress measurement.
@@ -98,9 +101,37 @@ Without `protection_options`, return REW's measurement protection options as
 Without `mode`, return the current mode as `playback_mode` /
 `measurement_mode`; with it, set the mode.
 
-Every action returns `action`, `success` and `message`. A sweep refused for
+`configure` refuses a `level_db` above the cap before sending anything.
+
+Every action returns `action`, `success` and `message`; `sweep` and `spl`
+add `playback`. A sweep refused for
 lack of a Pro license sets `pro_license_required: true`. A swept measurement
 exists only in REW until fetched with `rew_api_get_measurement`.
+
+## Level cap
+
+This tool plays sound through the speakers. The server never plays above its
+level cap: **-12 dBFS**, unless `REW_MAX_LEVEL_DBFS` in the MCP server's
+environment sets another value (a number at or below 0; it is read on every
+call). A `config.level_db` above the cap is refused before anything is sent to REW, for `configure` and `sweep`.
+
+Before any sound starts, the tool reads back the level REW will use
+(`GET /measure/level`) and refuses to play when it is above the cap, cannot be read, has
+no value, or is in a unit other than dBFS (REW's dBu, dBV and V levels depend
+on the output calibration, so they cannot be compared with a dBFS cap). A
+level set in REW by hand is checked the same way. A refusal has
+`error_type: "level_cap"` (or `"configuration_error"` when
+`REW_MAX_LEVEL_DBFS` is not a number at or below 0) and a message naming the
+cap and the variable; nothing was played.
+
+A result that played something carries `playback`: `level_dbfs` (as REW
+reported it), `cap_dbfs`, `output` (REW's driver, output device and channel,
+as REW reports them) and `duration`.
+
+The tool is annotated `readOnlyHint: false`, `openWorldHint: true`, so an MCP
+client that asks before running a tool that is not read-only asks before this
+one. The client's permission prompt is the confirmation; the server does not
+ask on its own.
 
 ## Examples
 

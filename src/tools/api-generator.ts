@@ -9,6 +9,17 @@ import { z } from 'zod';
 import { getActiveApiClient } from './api-connect.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
+import {
+  LevelCapError,
+  MAX_LEVEL_ENV,
+  DEFAULT_MAX_LEVEL_DBFS,
+  assertLevelWithinCap,
+  describeOutput,
+  levelCapDbfs,
+  levelCapErrorResponse,
+  verifyRewLevel,
+  type Playback
+} from './level-cap.js';
 
 // Input schema
 export const ApiGeneratorInputSchema = z.object({
@@ -19,7 +30,7 @@ export const ApiGeneratorInputSchema = z.object({
     .describe('REW signal id (for set_signal), as listed by list_signals, e.g. "pinknoise", "whitenoise", "sine", "logsweep"'),
   
   level_db: z.number().min(-60).max(0).optional()
-    .describe('Output level in dBFS (for set_level)'),
+    .describe(`Output level in dBFS (for set_level). Refused above the server's cap (${DEFAULT_MAX_LEVEL_DBFS} dBFS unless ${MAX_LEVEL_ENV} raises it)`),
   
   frequency_hz: z.number().min(20).max(20000).optional()
     .describe('Frequency in Hz (for set_frequency, applies to tone signals)')
@@ -40,6 +51,8 @@ export interface ApiGeneratorResult {
   };
   available_signals?: string[];
   available_commands?: string[];
+  /** What start played: level, output and duration. */
+  playback?: Playback;
 }
 
 /**
@@ -100,6 +113,16 @@ export async function executeApiGenerator(input: ApiGeneratorInput): Promise<Too
       }
 
       case 'start': {
+        // Read back the level REW will play at, whoever set it, and refuse above the cap
+        const levelDbfs = await verifyRewLevel('generator', () => client.getGeneratorLevel());
+        const signal = await Promise.resolve().then(() => client.getGeneratorSignal()).catch(() => '');
+        const playback: Playback = {
+          level_dbfs: levelDbfs,
+          cap_dbfs: levelCapDbfs(),
+          output: await describeOutput(client),
+          duration: 'until stopped with rew_api_generator action stop'
+        };
+
         // REW API uses "Play" command for generator
         const success = await client.executeGeneratorCommand('Play');
 
@@ -108,7 +131,10 @@ export async function executeApiGenerator(input: ApiGeneratorInput): Promise<Too
           data: {
             action: 'start',
             success,
-            message: success ? 'Generator started' : 'Failed to start generator'
+            message: success
+              ? `Generator playing${signal ? ` ${signal}` : ''} at ${levelDbfs} dBFS on ${playback.output}, until stopped with action stop.`
+              : 'Failed to start generator',
+            playback
           }
         };
       }
@@ -157,10 +183,11 @@ export async function executeApiGenerator(input: ApiGeneratorInput): Promise<Too
             status: 'error',
             error_type: 'validation_error',
             message: 'Level required for set_level action',
-            suggestion: 'Provide level_db between -60 and 0'
+            suggestion: `Provide level_db between -60 and the cap (${levelCapDbfs()} dBFS)`
           };
         }
 
+        assertLevelWithinCap(validated.level_db, 'generator level');
         const success = await client.setGeneratorLevel(validated.level_db, 'dBFS');
 
         return {
@@ -209,6 +236,10 @@ export async function executeApiGenerator(input: ApiGeneratorInput): Promise<Too
     }
 
   } catch (error) {
+    if (error instanceof LevelCapError) {
+      return levelCapErrorResponse(error);
+    }
+
     if (error instanceof z.ZodError) {
       return {
         status: 'error',

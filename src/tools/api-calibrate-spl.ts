@@ -10,6 +10,18 @@ import { getActiveApiClient } from './api-connect.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
 import { tuiEventBus } from '../events/index.js';
+import {
+  LevelCapError,
+  assertLevelWithinCap,
+  describeOutput,
+  levelCapDbfs,
+  levelCapErrorResponse,
+  verifyRewLevel,
+  type Playback
+} from './level-cap.js';
+
+/** The pink-noise level calibration plays at, in dBFS. */
+export const CALIBRATION_LEVEL_DBFS = -20;
 
 // Input schema
 export const ApiCalibrateSPLInputSchema = z.object({
@@ -44,6 +56,8 @@ export interface ApiCalibrateSPLResult {
     weighting: string;
     guidance?: string;
   };
+  /** What start played: level, output and duration. */
+  playback?: Playback;
 }
 
 /**
@@ -65,7 +79,10 @@ export async function executeApiCalibrateSPL(input: ApiCalibrateSPLInput): Promi
 
     switch (validated.action) {
       case 'start': {
-        // Step 1: Configure generator for pink noise at -20 dBFS
+        // Refuse before anything is sent if the cap is below the calibration level
+        assertLevelWithinCap(CALIBRATION_LEVEL_DBFS, 'calibration pink-noise level');
+
+        // Step 1: Configure generator for pink noise at the calibration level
         const signalSet = await client.setGeneratorSignal('pinknoise');
         if (!signalSet) {
           return {
@@ -76,7 +93,7 @@ export async function executeApiCalibrateSPL(input: ApiCalibrateSPLInput): Promi
           };
         }
 
-        const levelSet = await client.setGeneratorLevel(-20, 'dBFS');
+        const levelSet = await client.setGeneratorLevel(CALIBRATION_LEVEL_DBFS, 'dBFS');
         if (!levelSet) {
           return {
             status: 'error',
@@ -86,73 +103,91 @@ export async function executeApiCalibrateSPL(input: ApiCalibrateSPLInput): Promi
           };
         }
 
-        // Step 2: Start generator
-        const generatorStarted = await client.executeGeneratorCommand('Play');
-        if (!generatorStarted) {
-          return {
-            status: 'error',
-            error_type: 'api_error',
-            message: 'Failed to start generator',
-            suggestion: 'Check REW signal generator is available'
-          };
-        }
+        // Read back the level REW will play at and refuse above the cap
+        const levelDbfs = await verifyRewLevel('generator', () => client.getGeneratorLevel());
+        const playback: Playback = {
+          level_dbfs: levelDbfs,
+          cap_dbfs: levelCapDbfs(),
+          output: await describeOutput(client),
+          duration: 'until stopped with rew_api_calibrate_spl action stop'
+        };
 
-        // Step 3-6: Stabilize and configure/start SPL meter; always stop generator on failure/throw
+        // Steps 2-6: start the generator, stabilize, configure and start the SPL meter.
+        // On every failure or throw the generator is stopped before returning.
+        let failure: ToolResponse<ApiCalibrateSPLResult> | undefined;
+        let completed = false;
         try {
-          // Step 3: Wait 2 seconds for stabilization
-          await new Promise(resolve => setTimeout(resolve, 2000));
-
-          // Step 4: Configure SPL meter
-          const meterConfigured = await client.setSPLMeterConfig(validated.meter_id, {
-            weighting: validated.weighting,
-            filter: 'Slow'
-          });
-          if (!meterConfigured) {
-            await client.executeGeneratorCommand('Stop');
-            return {
+          // Step 2: Start generator
+          const generatorStarted = await client.executeGeneratorCommand('Play');
+          if (!generatorStarted) {
+            failure = {
               status: 'error',
               error_type: 'api_error',
-              message: 'Failed to configure SPL meter',
-              suggestion: 'Check REW SPL meter is available'
+              message: 'Failed to start generator',
+              suggestion: 'Check REW signal generator is available'
             };
+          }
+
+          // Step 3: Wait 2 seconds for stabilization
+          if (!failure) await new Promise(resolve => setTimeout(resolve, 2000));
+
+          // Step 4: Configure SPL meter
+          if (!failure) {
+            const meterConfigured = await client.setSPLMeterConfig(validated.meter_id, {
+              weighting: validated.weighting,
+              filter: 'Slow'
+            });
+            if (!meterConfigured) {
+              failure = {
+                status: 'error',
+                error_type: 'api_error',
+                message: 'Failed to configure SPL meter',
+                suggestion: 'Check REW SPL meter is available'
+              };
+            }
           }
 
           // Step 5: Start SPL meter
-          const meterStarted = await client.executeSPLMeterCommand(validated.meter_id, 'Start');
-          if (!meterStarted) {
-            await client.executeGeneratorCommand('Stop');
-            return {
-              status: 'error',
-              error_type: 'api_error',
-              message: 'Failed to start SPL meter',
-              suggestion: 'Check REW SPL meter is available'
-            };
+          if (!failure) {
+            const meterStarted = await client.executeSPLMeterCommand(validated.meter_id, 'Start');
+            if (!meterStarted) {
+              failure = {
+                status: 'error',
+                error_type: 'api_error',
+                message: 'Failed to start SPL meter',
+                suggestion: 'Check REW SPL meter is available'
+              };
+            }
           }
 
           // Step 6: Wait 1 second for meter averaging
-          await new Promise(resolve => setTimeout(resolve, 1000));
-        } catch (err) {
-          // Ensure pink noise generator never stays stuck playing after an exception
-          try {
-            await client.executeGeneratorCommand('Stop');
-          } catch {
-            // Ignore secondary cleanup error so original error propagates
+          if (!failure) await new Promise(resolve => setTimeout(resolve, 1000));
+          completed = !failure;
+        } finally {
+          if (!completed) {
+            // The pink noise never stays playing after a failure or an exception
+            try {
+              await client.executeGeneratorCommand('Stop');
+            } catch {
+              // Ignore a secondary cleanup error so the original error propagates
+            }
           }
-          throw err;
         }
+        if (failure) return failure;
 
         return {
           status: 'success',
           data: {
             action: 'start',
             success: true,
-            message: `Calibration started. Pink noise playing, SPL meter reading with ${validated.weighting}-weighting. Wait a few seconds, then use action: check.`,
+            message: `Calibration started. Pink noise playing at ${levelDbfs} dBFS on ${playback.output} until action: stop; SPL meter reading with ${validated.weighting}-weighting. Wait a few seconds, then use action: check.`,
             calibration_status: {
               target_spl: validated.target_spl,
               within_tolerance: false,
               tolerance_db: validated.tolerance_db,
               weighting: validated.weighting
-            }
+            },
+            playback
           }
         };
       }
@@ -255,6 +290,10 @@ export async function executeApiCalibrateSPL(input: ApiCalibrateSPLInput): Promi
     }
 
   } catch (error) {
+    if (error instanceof LevelCapError) {
+      return levelCapErrorResponse(error);
+    }
+
     if (error instanceof z.ZodError) {
       return {
         status: 'error',

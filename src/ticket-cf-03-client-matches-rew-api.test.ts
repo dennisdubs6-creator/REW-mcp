@@ -96,6 +96,18 @@ function connectHandlers() {
 
 const ok = () => HttpResponse.json({ message: 'OK' });
 
+/** What a sweep reads first since ticket cf-17: the level (checked against the cap) and the output. */
+function sweepReadHandlers() {
+  return [
+    http.get(`${BASE}/measure/level`, () => HttpResponse.json({ value: -12.0, unit: 'dBFS' })),
+    http.get(`${BASE}/audio/driver`, () => HttpResponse.json({ driver: 'Java' })),
+    http.get(`${BASE}/audio/java/output-device`, () => HttpResponse.json({ device: 'Test Interface' })),
+    http.get(`${BASE}/audio/java/output-channel`, () => HttpResponse.json({ channel: 'L' })),
+    http.get(`${BASE}/measure/sweep/configuration`, () => HttpResponse.json({ startFrequency: 0, endFrequency: 20000, length: '256k' })),
+    http.get(`${BASE}/audio/samplerate`, () => HttpResponse.json({ value: 48000.0, unit: 'Hz' }))
+  ];
+}
+
 let rew: RewTestServer | undefined;
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
@@ -124,7 +136,8 @@ describe('a Pro-only command REW refuses says a Pro licence is needed', () => {
     [401, '']
   ])('sweep refused with HTTP %s %j', async (status, text) => {
     const r = await connected(
-      http.post(`${BASE}/measure/command`, () => new HttpResponse(text, { status, headers: { 'Content-Type': 'text/plain' } }))
+      http.post(`${BASE}/measure/command`, () => new HttpResponse(text, { status, headers: { 'Content-Type': 'text/plain' } })),
+      ...sweepReadHandlers()
     );
     const out = await r.callOk('rew_api_measure', { action: 'sweep' });
 
@@ -133,7 +146,7 @@ describe('a Pro-only command REW refuses says a Pro licence is needed', () => {
     expect(String(out.message)).toMatch(/Pro upgrade licence/);
     expect(String(out.message)).toContain(`HTTP ${status}`);
     if (text) expect(String(out.message)).toContain(text);
-    expect(sent).toEqual([{ method: 'POST', path: '/measure/command', body: { command: 'SPL', parameters: [] } }]);
+    expect(sent.filter(s => s.method !== 'GET')).toEqual([{ method: 'POST', path: '/measure/command', body: { command: 'SPL', parameters: [] } }]);
   });
 
   it('a sweep sends a command REW 0.9.9 lists in GET /measure/commands', () => {
@@ -149,7 +162,8 @@ describe('a Pro-only command REW refuses says a Pro licence is needed', () => {
     const r = await connected(
       http.post(`${BASE}/measure/notes`, ok),
       http.post(`${BASE}/application/blocking`, ok),
-      http.post(`${BASE}/measure/command`, () => HttpResponse.json({ message: 'A Pro upgrade license is required for this action' }, { status }))
+      http.post(`${BASE}/measure/command`, () => HttpResponse.json({ message: 'A Pro upgrade license is required for this action' }, { status })),
+      ...sweepReadHandlers()
     );
     const started = await r.callOk('rew_api_measurement_session', { action: 'start_session' });
     const out = await r.call('rew_api_measurement_session', {

@@ -168,6 +168,9 @@ export interface REWClientLike {
   }>;
   setGeneratorSignal(signal: string): Promise<boolean>;
   setGeneratorLevel(level: number, unit?: string): Promise<boolean>;
+  getGeneratorLevel(): Promise<unknown>;
+  getAudioDriver?(): Promise<string>;
+  getJavaOutputChannel?(): Promise<string>;
   executeGeneratorCommand(command: string): Promise<boolean>;
   getSPLMeterLevels(meterId: number): Promise<unknown>;
   getInputLevelCommands(): Promise<string[]>;

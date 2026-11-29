@@ -7,6 +7,8 @@ argument-hint: "[target_spl] (default: 85)"
 
 Execute the full studio monitor calibration workflow end-to-end. Parse the optional argument as the target SPL in dB (default to 85 if not provided). Report status to the user after each step before proceeding to the next.
 
+Steps 4 and 5 play sound through the speakers. Before each one, tell the user what will play (pink noise at -20 dBFS in Step 4, a measurement sweep at REW's measurement level in Step 5), ask them to turn the monitor volume down first, and wait for them to agree. The server refuses any level above its cap (-12 dBFS unless `REW_MAX_LEVEL_DBFS` raises it) and any level it cannot read back; if a tool refuses, report its message and do not try to raise the cap yourself. Your client may also ask the user to approve each of these tool calls. Each result's `playback` states the level, output and duration played; report it.
+
 ## Step 1: Connect to REW
 
 Call `rew_api_connect` with default parameters. If the connection fails, tell the user to launch REW with the `-api` flag or enable the API in REW preferences, then stop.

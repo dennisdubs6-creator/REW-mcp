@@ -25,11 +25,14 @@ describe('executeApiMeasurementSession', () => {
     setMeasureNotes: vi.fn(),
     setBlockingMode: vi.fn(),
     listMeasurements: vi.fn(),
-    executeMeasureCommand: vi.fn()
+    executeMeasureCommand: vi.fn(),
+    getMeasureLevel: vi.fn()
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // Every audible action reads back the level REW will play at (ticket cf-17)
+    mockClient.getMeasureLevel.mockResolvedValue({ level: -12, value: -12, unit: 'dBFS' });
     clearAllSessions();
   });
 

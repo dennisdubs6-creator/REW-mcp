@@ -169,6 +169,8 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 | `rew_api_eq` | Global EQ defaults, house curves |
 | `rew_api_groups` | Measurement group management |
 
+The tools that play sound (`rew_api_measure`, `rew_api_generator`, `rew_api_calibrate_spl`, `rew_api_measure_workflow`, `rew_api_measurement_session`) never play above -12 dBFS. Only `REW_MAX_LEVEL_DBFS` in the server's environment changes that cap. Before playing, each one reads back the level set in REW and refuses if it is above the cap or cannot be checked. Every tool carries MCP annotations, so your client's permission prompt can tell a read from a sweep. See [SECURITY.md](SECURITY.md).
+
 ### Prompts & Resources
 
 <details>

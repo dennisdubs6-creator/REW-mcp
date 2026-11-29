@@ -11,6 +11,21 @@ import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
 import { SWEEP_MEASURE_COMMAND, type REWClientLike, type SweepConfig } from '../api/schemas.js';
 import { tuiEventBus } from '../events/index.js';
+import {
+  LevelCapError,
+  MAX_LEVEL_ENV,
+  DEFAULT_MAX_LEVEL_DBFS,
+  assertLevelWithinCap,
+  describeOutput,
+  describeSweepDuration,
+  levelCapDbfs,
+  levelCapErrorResponse,
+  verifyRewLevel,
+  type Playback
+} from './level-cap.js';
+
+/** The pink-noise level calibrate_level starts at, in dBFS. */
+const CALIBRATION_START_DBFS = -20;
 
 // Input schema for workflow
 export const ApiMeasureWorkflowInputSchema = z.object({
@@ -40,7 +55,7 @@ export const ApiMeasureWorkflowInputSchema = z.object({
     name: z.string().optional()
       .describe('Measurement name/notes'),
     level_dbfs: z.number().min(-60).max(0).default(-12)
-      .describe('Output level in dBFS'),
+      .describe(`Output level in dBFS. Refused above the server's cap (${DEFAULT_MAX_LEVEL_DBFS} dBFS unless ${MAX_LEVEL_ENV} raises it)`),
     start_freq_hz: z.number().min(1).default(20)
       .describe('Sweep start frequency'),
     end_freq_hz: z.number().max(48000).default(20000)
@@ -109,6 +124,8 @@ export interface ApiMeasureWorkflowResult {
   };
   measurements?: MeasurementResult[];
   warnings?: string[];
+  /** What the action played (check_levels, calibrate_level, measure, measure_sequence). */
+  playback?: Playback;
 }
 
 /**
@@ -164,6 +181,10 @@ export async function executeApiMeasureWorkflow(
     }
 
   } catch (error) {
+    if (error instanceof LevelCapError) {
+      return levelCapErrorResponse(error);
+    }
+
     if (error instanceof z.ZodError) {
       return {
         status: 'error',
@@ -363,13 +384,31 @@ async function checkLevels(
   client: REWClientLike,
   options?: ApiMeasureWorkflowInput['measurement']
 ): Promise<ToolResponse<ApiMeasureWorkflowResult>> {
-  // Start generator with pink noise for level check
-  await client.setGeneratorSignal('pinknoise');
   const level = options?.level_dbfs ?? -12;
+  assertLevelWithinCap(level, 'level-check level');
+
+  // REW's "Check levels" is a measure command; the level is set for both the
+  // measurement and the generator, and both are read back against the cap.
+  await client.setGeneratorSignal('pinknoise');
   await client.setGeneratorLevel(level, 'dBFS');
-  
-  // Run "Check levels" command
-  const result = await client.executeMeasureCommand('Check levels');
+  await client.setMeasureLevel(level, 'dBFS');
+  const levelDbfs = await verifyRewLevel('measurement', () => client.getMeasureLevel());
+  await verifyRewLevel('generator', () => client.getGeneratorLevel());
+  const playback: Playback = {
+    level_dbfs: levelDbfs,
+    cap_dbfs: levelCapDbfs(),
+    output: await describeOutput(client),
+    duration: "as long as REW's Check levels runs (a few seconds); the generator is stopped afterwards"
+  };
+
+  let result: Awaited<ReturnType<REWClientLike['executeMeasureCommand']>>;
+  try {
+    // Run "Check levels" command
+    result = await client.executeMeasureCommand('Check levels');
+  } finally {
+    // Stop generator, whatever happened
+    await client.executeGeneratorCommand('Stop');
+  }
 
   const clipping = level > -3;
   const tooLow = level < -30;
@@ -382,9 +421,6 @@ async function checkLevels(
   } else if (level > -6) {
     recommendation = 'Level is high - ensure no clipping in your signal chain.';
   }
-
-  // Stop generator
-  await client.executeGeneratorCommand('Stop');
 
   return {
     status: 'success',
@@ -399,7 +435,8 @@ async function checkLevels(
         clipping,
         too_low: tooLow,
         recommendation
-      }
+      },
+      playback
     }
   };
 }
@@ -413,19 +450,26 @@ async function calibrateLevel(
 ): Promise<ToolResponse<ApiMeasureWorkflowResult>> {
   const targetSPL = options?.target_spl_db || 75;
 
+  const cap = levelCapDbfs();
+  assertLevelWithinCap(CALIBRATION_START_DBFS, 'calibration start level');
+
   // Start with pink noise
   await client.setGeneratorSignal('pinknoise');
 
   // Start at -20 dBFS and adjust
-  let currentLevel = -20;
+  let currentLevel = CALIBRATION_START_DBFS;
   await client.setGeneratorLevel(currentLevel, 'dBFS');
-  // REW API generator command is 'Play' (matching rew-client.ts, api-generator.ts, api-calibrate-spl.ts)
-  await client.executeGeneratorCommand('Play');
+  const startLevel = await verifyRewLevel('generator', () => client.getGeneratorLevel());
+  const output = await describeOutput(client);
 
   let recommendation: string;
   let measuredSpl: number | undefined;
+  const playStarted = Date.now();
 
   try {
+    // REW API generator command is 'Play' (matching rew-client.ts, api-generator.ts, api-calibrate-spl.ts)
+    await client.executeGeneratorCommand('Play');
+
     // Wait a moment for levels to stabilize
     await new Promise(resolve => setTimeout(resolve, 1000));
 
@@ -445,12 +489,18 @@ async function calibrateLevel(
       const currentSPL = splLevels.spl;
       measuredSpl = currentSPL;
       const adjustment = targetSPL - currentSPL;
-      const newLevel = Math.max(-60, Math.min(0, currentLevel + adjustment));
+      // Never above the cap: a target the cap does not reach is reported, not chased
+      const wanted = currentLevel + adjustment;
+      const newLevel = Math.max(-60, Math.min(cap, wanted));
 
       await client.setGeneratorLevel(newLevel, 'dBFS');
 
       recommendation = `Adjusted from ${currentLevel} to ${newLevel} dBFS. ` +
-        `Current SPL: ${currentSPL.toFixed(1)} dB, Target: ${targetSPL} dB`;
+        `Current SPL: ${currentSPL.toFixed(1)} dB, Target: ${targetSPL} dB` +
+        (wanted > cap
+          ? `. The target needs about ${wanted.toFixed(1)} dBFS, above this server's cap of ${cap} dBFS ` +
+            `(${MAX_LEVEL_ENV} raises it); raise the monitor gain instead.`
+          : '');
 
       currentLevel = newLevel;
     } else {
@@ -474,6 +524,12 @@ async function calibrateLevel(
         clipping: currentLevel > -3,
         too_low: currentLevel < -30,
         recommendation
+      },
+      playback: {
+        level_dbfs: Math.max(startLevel, currentLevel),
+        cap_dbfs: cap,
+        output,
+        duration: `pink noise for about ${((Date.now() - playStarted) / 1000).toFixed(1)} s, then stopped`
       }
     }
   };
@@ -490,8 +546,9 @@ async function executeMeasurement(
   const beforeMeasurements = await client.listMeasurements();
   const beforeCount = beforeMeasurements?.length || 0;
 
-  // Configure measurement
+  // Configure measurement; a level above the cap is refused before it is sent
   if (options?.level_dbfs !== undefined) {
+    assertLevelWithinCap(options.level_dbfs, 'measurement sweep level');
     await client.setMeasureLevel(options.level_dbfs, 'dBFS');
   }
 
@@ -510,6 +567,14 @@ async function executeMeasurement(
 
   // Ensure blocking mode for synchronous operation
   await client.setBlockingMode(true);
+
+  // Read back the level REW will sweep at and refuse above the cap
+  const playback: Playback = {
+    level_dbfs: await verifyRewLevel('measurement', () => client.getMeasureLevel()),
+    cap_dbfs: levelCapDbfs(),
+    output: await describeOutput(client),
+    duration: await describeSweepDuration(client)
+  };
 
   // Execute measurement
   const startTime = Date.now();
@@ -573,6 +638,7 @@ async function executeMeasurement(
       status: 'success',
       data: {
         action: 'measure',
+        playback,
         success: true,
         message: `Measurement completed in ${duration}ms`,
         measurements: [{
@@ -589,6 +655,7 @@ async function executeMeasurement(
     status: 'success',
     data: {
       action: 'measure',
+      playback,
       success: true,
       message: `Measurement command accepted (${duration}ms)`,
       measurements: [{
@@ -617,6 +684,12 @@ async function executeMeasurementSequence(
   const results: MeasurementResult[] = [];
   const warnings: string[] = [];
 
+  // A level above the cap is refused before anything is sent
+  if (measurementOptions?.level_dbfs !== undefined) {
+    assertLevelWithinCap(measurementOptions.level_dbfs, 'measurement sweep level');
+  }
+  let playback: Playback | undefined;
+
   // Ensure blocking mode
   await client.setBlockingMode(true);
 
@@ -635,6 +708,19 @@ async function executeMeasurementSequence(
     // Set notes
     const notes = meas.notes ? `${meas.name} - ${meas.notes}` : meas.name;
     await client.setMeasureNotes(notes);
+
+    // Read back the level REW will sweep at before every sweep and refuse above the cap
+    const levelDbfs = await verifyRewLevel('measurement', () => client.getMeasureLevel());
+    if (!playback) {
+      playback = {
+        level_dbfs: levelDbfs,
+        cap_dbfs: levelCapDbfs(),
+        output: await describeOutput(client),
+        duration: `up to ${measurements.length} sweeps, each ${await describeSweepDuration(client)}`
+      };
+    } else {
+      playback.level_dbfs = Math.max(playback.level_dbfs, levelDbfs);
+    }
 
     // Execute
     const startTime = Date.now();
@@ -689,7 +775,9 @@ async function executeMeasurementSequence(
       success: successful === measurements.length,
       message: `Completed ${successful}/${measurements.length} measurements`,
       measurements: results,
-      warnings: warnings.length > 0 ? warnings : undefined
+      warnings: warnings.length > 0 ? warnings : undefined,
+      // Only a sweep REW accepted played anything
+      playback: successful > 0 ? playback : undefined
     }
   };
 }

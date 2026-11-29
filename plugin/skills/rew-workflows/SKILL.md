@@ -17,6 +17,10 @@ The REW MCP server exposes tools across six categories. Each tool follows an act
 - **`rew_api_audio`** -- Configure audio devices. Actions: `status`, `list_devices`, `set_input`, `set_output`, `set_sample_rate`. Use to select the measurement microphone and output device before measuring.
 - **`rew_api_check_levels`** -- Read input levels and classify into zones: CLIPPING, HOT, OPTIMAL (-20 to -10 dBFS), LOW, VERY_LOW. Blocks measurement for CLIPPING or VERY_LOW zones. Provides per-channel RMS/peak and L/R mismatch detection (>3 dB triggers warning).
 
+### Sound and the level cap
+
+Every tool that plays sound (`rew_api_measure` sweep/spl, `rew_api_generator` start, `rew_api_calibrate_spl` start, `rew_api_measure_workflow` check_levels/calibrate_level/measure/measure_sequence, `rew_api_measurement_session` measure) refuses any level above the server's cap: -12 dBFS, unless `REW_MAX_LEVEL_DBFS` in the server's environment changes it. Before playing it reads back the level set in REW and refuses if that is above the cap, unreadable or not in dBFS. Tell the user before each such call, and report the `playback` (level, output, duration) it returns. On a `level_cap` refusal, lower the level; never suggest raising the cap unless the user asks how.
+
 ### Calibration
 
 - **`rew_api_calibrate_spl`** -- Semi-automated SPL calibration. Three-phase state machine: `start` (play pink noise at -20 dBFS + start SPL meter with C-weighting Slow), `check` (read current SPL, calculate adjustment from target, generate guidance), `stop` (stop generator and meter). Default target: 85 dB. Tolerance: 1.0 dB.

@@ -40,7 +40,7 @@ This tool provides end-to-end measurement workflow automation. It handles:
       "type": "object",
       "properties": {
         "name": { "type": "string" },
-        "level_dbfs": { "type": "number", "default": -12 },
+        "level_dbfs": { "type": "number", "default": -12, "description": "Refused above the server's cap (-12 dBFS unless REW_MAX_LEVEL_DBFS raises it)" },
         "start_freq_hz": { "type": "number", "default": 20 },
         "end_freq_hz": { "type": "number", "default": 20000 },
         "target_spl_db": { "type": "number" },
@@ -78,16 +78,47 @@ Get current workflow status including device configuration, measurement count, a
 Configure audio devices for measurement. Auto-detects measurement microphones if not specified.
 
 ### check_levels
-Verify signal chain levels before measurement. Generates pink noise and checks for clipping.
+Verify signal chain levels before measurement. Sets `level_dbfs` (default
+-12) as both the measurement and the generator level, reads both back against
+the cap, runs REW's `Check levels`, then stops the generator, also on failure.
 
 ### calibrate_level
-Auto-calibrate output level to achieve target SPL (requires SPL meter running).
+Auto-calibrate output level to achieve target SPL (requires SPL meter
+running). Pink noise starts at -20 dBFS and is never raised above the cap; when
+the target would need more, `recommendation` says so and suggests raising the
+monitor gain instead. The generator is stopped afterwards, also on failure.
 
 ### measure
-Execute a single sweep measurement.
+Execute a single sweep measurement at the level REW reads back.
 
 ### measure_sequence
-Execute multiple measurements in sequence (e.g., Left/Right speakers, multiple positions).
+Execute multiple measurements in sequence (e.g., Left/Right speakers, multiple
+positions). The level is read back against the cap before every sweep.
+
+## Level cap
+
+This tool plays sound through the speakers. The server never plays above its
+level cap: **-12 dBFS**, unless `REW_MAX_LEVEL_DBFS` in the MCP server's
+environment sets another value (a number at or below 0; it is read on every
+call). A `measurement.level_dbfs` above the cap is refused before anything is sent to REW, for `check_levels`, `measure` and `measure_sequence`.
+
+Before any sound starts, the tool reads back the level REW will use
+(`GET /measure/level`, and for `check_levels` and `calibrate_level` also `GET /generator/level`) and refuses to play when it is above the cap, cannot be read, has
+no value, or is in a unit other than dBFS (REW's dBu, dBV and V levels depend
+on the output calibration, so they cannot be compared with a dBFS cap). A
+level set in REW by hand is checked the same way. A refusal has
+`error_type: "level_cap"` (or `"configuration_error"` when
+`REW_MAX_LEVEL_DBFS` is not a number at or below 0) and a message naming the
+cap and the variable; nothing was played.
+
+A result that played something carries `playback`: `level_dbfs` (as REW
+reported it), `cap_dbfs`, `output` (REW's driver, output device and channel,
+as REW reports them) and `duration`.
+
+The tool is annotated `readOnlyHint: false`, `openWorldHint: true`, so an MCP
+client that asks before running a tool that is not read-only asks before this
+one. The client's permission prompt is the confirmation; the server does not
+ask on its own.
 
 ## Complete Workflow Example
 

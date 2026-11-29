@@ -1003,18 +1003,21 @@ export class REWApiClient {
 
   /**
    * Get current measurement level. REW sends a `Value` (`{ value, unit }`);
-   * `level` repeats `value` for callers.
+   * `level` repeats `value` for callers. A missing value is NaN and a missing
+   * unit is "", never a default.
    */
   async getMeasureLevel(): Promise<{ level: number; unit: string; value?: number }> {
     const response = await this.request('GET', '/measure/level');
     if (response.status !== 200) {
       this.handleResponseError(response, 'Measurement level');
     }
-    const raw = response.data as { value?: number; unit?: string };
+    const raw = (response.data ?? {}) as { value?: unknown; unit?: unknown };
+    // Nothing is invented: the level cap (src/tools/level-cap.ts) refuses to
+    // play when the value is not a number or the unit is not dBFS.
     return {
-      ...raw,
-      level: raw.value ?? 0,
-      unit: raw.unit ?? 'dBFS'
+      level: typeof raw.value === 'number' ? raw.value : Number.NaN,
+      unit: typeof raw.unit === 'string' ? raw.unit : '',
+      value: typeof raw.value === 'number' ? raw.value : undefined
     };
   }
 
@@ -1242,6 +1245,18 @@ export class REWApiClient {
   }
 
   /**
+   * Get the Java output channel REW plays on (`OutputChannel`: `{ channel }`,
+   * e.g. "L", "R").
+   */
+  async getJavaOutputChannel(): Promise<string> {
+    const response = await this.request('GET', '/audio/java/output-channel');
+    if (response.status !== 200) {
+      this.handleResponseError(response, 'Java output channel');
+    }
+    return (response.data as { channel?: string })?.channel ?? '';
+  }
+
+  /**
    * Set Java output device
    * API expects: { device: "Device Name" }; REW answers 202
    */
@@ -1323,18 +1338,21 @@ export class REWApiClient {
 
   /**
    * Get generator level. REW sends a `Value` (`{ value, unit }`); `level`
-   * repeats `value` for callers.
+   * repeats `value` for callers. A missing value is NaN and a missing unit is
+   * "", never a default.
    */
   async getGeneratorLevel(): Promise<{ level: number; unit: string; value?: number }> {
     const response = await this.request('GET', '/generator/level');
     if (response.status !== 200) {
       this.handleResponseError(response, 'Generator level');
     }
-    const raw = response.data as { value?: number; unit?: string };
+    const raw = (response.data ?? {}) as { value?: unknown; unit?: unknown };
+    // Nothing is invented: the level cap (src/tools/level-cap.ts) refuses to
+    // play when the value is not a number or the unit is not dBFS.
     return {
-      ...raw,
-      level: raw.value ?? 0,
-      unit: raw.unit ?? 'dBFS'
+      level: typeof raw.value === 'number' ? raw.value : Number.NaN,
+      unit: typeof raw.unit === 'string' ? raw.unit : '',
+      value: typeof raw.value === 'number' ? raw.value : undefined
     };
   }
 
