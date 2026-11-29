@@ -179,6 +179,20 @@ describe('what REW recorded with a measurement', () => {
     expect(without.summary.has_impulse_data).toBe(false);
     expect(without.data_quality.warnings.map((w: ToolJson) => w.type)).toContain('no_impulse_response');
     expect(without.signal_to_noise.status).toBe('not_measured');
+    mockRew.use(http.get(`${REW}/measurements/:id/impulse-response`, () => new HttpResponse(null, { status: 204 })));
+    const noContent = await fetchMeasurement(SUB, { fr });
+    mockRew.resetHandlers();
+    expect(noContent.summary.has_impulse_data).toBe(false);
+  });
+
+  it('a comparison is no more confident than its least confident measurement', async () => {
+    const calibrated = await fetchMeasurement(MAINS, { fr, summary: { micCalPath: 'cal.txt' } });
+    const none = await fetchMeasurement(SUB, { fr, summary: { micCalPath: 'No cal file' } });
+    const out = await rew.callOk('rew_compare_measurements', {
+      measurement_ids: [calibrated.measurement_id, none.measurement_id],
+      comparison_type: 'before_after'
+    });
+    expect(out.analysis_confidence).toBe('medium');
   });
 
   it('keeps the notes, date and timing reference', async () => {
@@ -234,6 +248,8 @@ describe('sub integration and the timing reference', () => {
     expect(analysis.polarity_recommendation.status).toBe('cannot_assess');
     expect(analysis.polarity_recommendation.reason).toMatch(/timing reference/);
     expect(codes(out)).toContain('no_phase_data');
+    expect(out.overall_summary).toMatch(/timing reference/);
+    expect(out.overall_summary).not.toMatch(/without phase data/);
   });
 
   it('is assessed, with the assumption stated, when REW does not say', async () => {

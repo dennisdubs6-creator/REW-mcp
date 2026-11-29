@@ -882,7 +882,10 @@ export class REWApiClient {
       'GET', rewPath`/measurements/${rewPathId('measurement', uuid)}/impulse-response`, undefined, params
     );
 
-    if (response.status !== 200 || !response.data) {
+    if (response.status === 204 || (response.status === 200 && !response.data)) {
+      throw new REWApiError(`REW sent no impulse response for ${uuid}`, 'NOT_FOUND', response.status);
+    }
+    if (response.status !== 200) {
       this.handleResponseError(response, `Impulse response for ${uuid}`);
     }
 

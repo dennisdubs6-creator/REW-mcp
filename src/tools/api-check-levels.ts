@@ -65,7 +65,7 @@ function determineLevelZone(rms: number, peak: number, testSignal: ApiCheckLevel
 /**
  * Generate feedback based on zone
  */
-function generateFeedback(zone: LevelZone, rms: number, targetRms: number): { status: string; recommendation: string; warning?: string } {
+function generateFeedback(zone: LevelZone, rms: number, targetRms: number, testSignal: ApiCheckLevelsResult['test_signal']): { status: string; recommendation: string; warning?: string } {
   switch (zone) {
     case 'CLIPPING':
       return {
@@ -93,9 +93,11 @@ function generateFeedback(zone: LevelZone, rms: number, targetRms: number): { st
 
     case 'NO_TEST_SIGNAL':
       return {
-        status: 'No test signal playing',
+        status: testSignal === 'unknown' ? 'No test signal known to be playing' : 'No test signal playing',
         recommendation:
-          `This is the noise floor (${rms.toFixed(1)} dBFS), not a level to set gain from: leave the mic gain where it is. ` +
+          (testSignal === 'unknown'
+            ? `REW did not say whether its generator is playing, so this quiet reading (${rms.toFixed(1)} dBFS) may be the noise floor. Leave the mic gain where it is. `
+            : `This is the noise floor (${rms.toFixed(1)} dBFS), not a level to set gain from: leave the mic gain where it is. `) +
           'To check gain, play pink noise at your usual monitoring level (rew_api_calibrate_spl start, or the generator in REW) and read the level again while it plays.'
       };
 
@@ -174,10 +176,11 @@ export async function executeApiCheckLevels(input: ApiCheckLevelsInput): Promise
       const zone = determineLevelZone(avgRms, maxPeak, testSignal);
 
       // Generate feedback
-      const feedback = generateFeedback(zone, avgRms, targetRms);
+      const feedback = generateFeedback(zone, avgRms, targetRms, testSignal);
 
       // Check for channel mismatch
-      const mismatchWarning = checkChannelMismatch(levels.rms_levels);
+      // Noise floors of two inputs say nothing about their balance
+      const mismatchWarning = zone === 'NO_TEST_SIGNAL' ? undefined : checkChannelMismatch(levels.rms_levels);
       if (mismatchWarning) {
         feedback.warning = mismatchWarning;
       }

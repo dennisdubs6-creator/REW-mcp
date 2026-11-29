@@ -11,7 +11,7 @@
  * results (`gaps`). Nothing is added that the call does not show.
  */
 
-import type { DetectedNull, GLMEffectiveness, ImpulseResponseData, QFactor, StoredMeasurement } from '../types/index.js';
+import type { ConfidenceLevel, DetectedNull, GLMEffectiveness, ImpulseResponseData, QFactor, StoredMeasurement } from '../types/index.js';
 import type { SignalToNoise } from '../types/signal-to-noise.js';
 import type { NotMeasurable } from '../types/availability.js';
 import type { CauseAssessment } from '../types/causes.js';
@@ -87,6 +87,13 @@ export interface AdviceEvidence {
 
 /** How speaker and listener positions entered a call (see `AdviceEvidence.roomPositions`). */
 export type RoomPositionsEvidence = 'used' | 'not_given' | 'not_used' | 'combined';
+
+const CONFIDENCE_ORDER: ConfidenceLevel[] = ['uncertain', 'low', 'medium', 'high'];
+
+/** The least confident of `levels`. */
+export function lowestConfidence(levels: ConfidenceLevel[]): ConfidenceLevel {
+  return levels.reduce((low, c) => (CONFIDENCE_ORDER.indexOf(c) < CONFIDENCE_ORDER.indexOf(low) ? c : low));
+}
 
 /** A limitation (shorthand for tools building `gaps`). */
 export function limitation(code: LimitationCode, detail: string): ConfidenceLimitation {

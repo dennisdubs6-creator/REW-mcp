@@ -11,7 +11,7 @@ import { tuiEventBus } from '../events/index.js';
 import { bandStats } from '../analysis/band-stats.js';
 import { LR_DEVIATION_DB, LR_RANGE_DIFFERENCE_DB } from '../analysis/rules.js';
 import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
-import { guardrailFields, limitation } from '../interpretation/guardrails.js';
+import { guardrailFields, limitation, lowestConfidence } from '../interpretation/guardrails.js';
 import { CHART_INPUT_DESCRIPTION, measurementCurve, measurementLabel, publishChart } from '../charts/measurement-chart.js';
 import type { ChartReference } from '../charts/chart-store.js';
 import type { StoredMeasurement } from '../types/index.js';
@@ -343,7 +343,7 @@ export async function executeCompare(input: CompareInput): Promise<ToolResponse<
         frequency_band_analysis: p.bands,
         overall_assessment: p.overall
       })),
-      analysis_confidence: refMeasurement.data_quality.confidence,
+      analysis_confidence: lowestConfidence([refMeasurement, ...compared.map(p => p.measurement)].map(m => m.data_quality.confidence)),
       analysis_limitations: guardrails.confidence_limitations.map(l => l.detail),
       ...(validated.chart === true && {
         chart: comparisonChart(refMeasurement, compMeasurement, validated.comparison_type, bandAnalysis, validated.frequency_range_hz)

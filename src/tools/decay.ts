@@ -19,7 +19,7 @@ import type { ToolResponse, ProblematicDecay, ConfidenceLevel, DetectedPeak, Pos
 import type { CannotAssess } from '../types/availability.js';
 import { tuiEventBus } from '../events/index.js';
 import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
-import { guardrailFields, limitation } from '../interpretation/guardrails.js';
+import { guardrailFields, limitation, lowestConfidence } from '../interpretation/guardrails.js';
 import { DEFAULT_TRANSITION_FREQUENCY_HZ } from '../analysis/rules.js';
 
 /**
@@ -182,7 +182,7 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
       : {
           status: 'cannot_assess',
           reason: 'The measurement has no frequency response, so long decays cannot be checked against ' +
-            'response peaks; modal ringing is not reported'
+            'response peaks; a decay at a response peak is not reported as one'
         };
 
     for (const freq of testFrequencies) {
@@ -404,13 +404,6 @@ function decayGaps(
     gaps.push(limitation('no_frequency_response', peakCorrelation.reason));
   }
   return gaps;
-}
-
-const CONFIDENCE_ORDER: ConfidenceLevel[] = ['uncertain', 'low', 'medium', 'high'];
-
-/** The least confident of `levels`. */
-function lowestConfidence(levels: ConfidenceLevel[]): ConfidenceLevel {
-  return levels.reduce((low, c) => (CONFIDENCE_ORDER.indexOf(c) < CONFIDENCE_ORDER.indexOf(low) ? c : low));
 }
 
 function round1(value: number): number {
