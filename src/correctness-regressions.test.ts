@@ -776,10 +776,10 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
 
     it('decodes startFrequency+ppo in EQ predicted response, normalizes { value } levels, and resets connected on failed reconnect', async () => {
       const msw = setupServer(
-        http.get('http://127.0.0.1:4735/measurements/3ab0a79b-0000-4000-8000-0000000000e9/eq/predicted-response', () =>
+        http.get('http://127.0.0.1:4735/measurements/3ab0a79b-0000-4000-8000-0000000000e9/eq/frequency-response', () =>
           HttpResponse.json({
-            startFrequency: 20,
-            pointsPerOctave: 1,
+            startFreq: 20,
+            ppo: 1,
             magnitude: encodeREWFloatArray([80, 79, 78])
           })
         ),
@@ -787,13 +787,13 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
           HttpResponse.json({ value: -18, unit: 'dBFS' })
         ),
         http.get('http://127.0.0.1:4735/doc.json', () =>
-          HttpResponse.json({ info: { version: '5.30.9' } })
+          HttpResponse.json({ swagger: '2.0', info: { version: '0.9.9' }, paths: {} })
         ),
         http.get('http://127.0.0.1:4735/measurements', () =>
           HttpResponse.json([])
         ),
-        http.get('http://127.0.0.1:4735/application', () =>
-          new HttpResponse(null, { status: 404 })
+        http.get('http://127.0.0.1:4735/version', () =>
+          HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' })
         ),
         http.get('http://127.0.0.1:4735/application/blocking', () =>
           new HttpResponse(null, { status: 404 })

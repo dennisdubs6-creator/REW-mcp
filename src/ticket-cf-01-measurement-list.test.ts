@@ -41,7 +41,7 @@ const applicationCalls: string[] = [];
 function rewHandlers(measurementsBody: unknown) {
   return [
     http.get(`${BASE}/doc.json`, () =>
-      HttpResponse.json({ info: { version: '0.9.9', title: 'REW REST API' }, paths: {} })
+      HttpResponse.json({ swagger: '2.0', info: { version: '0.9.9', title: 'REW REST API' }, paths: {} })
     ),
     http.get(`${BASE}/measurements`, () => HttpResponse.json(measurementsBody)),
     http.get(`${BASE}/version`, () => HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' })),

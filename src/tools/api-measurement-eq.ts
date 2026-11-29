@@ -17,7 +17,7 @@ export const ApiMeasurementEQInputSchema = z.object({
     'get_equaliser', 'set_equaliser',
     'get_filters', 'set_filters',
     'get_target', 'set_target',
-    'predicted_response', 'filter_response',
+    'predicted_response',
     'match_target'
   ]).describe('EQ action to perform'),
 
@@ -196,21 +196,6 @@ export async function executeApiMeasurementEQ(input: ApiMeasurementEQInput): Pro
         };
       }
 
-      case 'filter_response': {
-        const response = await client.getEQFilterResponse(uuid);
-
-        return {
-          status: 'success',
-          data: {
-            action: 'filter_response',
-            success: true,
-            message: 'EQ filter response retrieved',
-            measurement_uuid: uuid,
-            response_data: response
-          }
-        };
-      }
-
       case 'match_target': {
         const result = await client.matchTarget(uuid);
 
@@ -220,7 +205,7 @@ export async function executeApiMeasurementEQ(input: ApiMeasurementEQInput): Pro
             action: 'match_target',
             success: result.success,
             message: result.success
-              ? 'Target matching completed'
+              ? `REW accepted "Match target"${result.message ? `: ${result.message}` : ''}`
               : 'Target matching failed',
             measurement_uuid: uuid
           }
@@ -232,7 +217,7 @@ export async function executeApiMeasurementEQ(input: ApiMeasurementEQInput): Pro
           status: 'error',
           error_type: 'validation_error',
           message: `Unknown action: ${validated.action}`,
-          suggestion: 'Use one of: get_equaliser, set_equaliser, get_filters, set_filters, get_target, set_target, predicted_response, filter_response, match_target'
+          suggestion: 'Use one of: get_equaliser, set_equaliser, get_filters, set_filters, get_target, set_target, predicted_response, match_target'
         };
     }
 

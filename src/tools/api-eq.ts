@@ -18,11 +18,20 @@ export const ApiEQInputSchema = z.object({
     'get_house_curve', 'set_house_curve'
   ]).describe('EQ management action to perform'),
 
-  defaults: z.unknown().optional()
-    .describe('EQ defaults configuration (for set_defaults)'),
+  defaults: z.object({
+    equaliser: z.object({ manufacturer: z.string(), model: z.string() }).optional()
+      .describe('Default equaliser, as listed by list_equalisers'),
+    target_settings: z.record(z.unknown()).optional()
+      .describe('Default target settings (REW TargetSettings: shape, cutoffs, slopes); fields left out keep their value'),
+    target_level: z.number().optional()
+      .describe('Default target level in dB'),
+    room_curve_settings: z.record(z.unknown()).optional()
+      .describe('Default room curve settings (REW RoomCurveSettings); fields left out keep their value')
+  }).strict().optional()
+    .describe('EQ defaults to change (for set_defaults); give any of equaliser, target_settings, target_level, room_curve_settings'),
 
-  house_curve: z.unknown().optional()
-    .describe('House curve configuration (for set_house_curve)')
+  house_curve: z.string().optional()
+    .describe('Path of the house curve file (for set_house_curve)')
 });
 
 export type ApiEQInput = z.infer<typeof ApiEQInputSchema>;

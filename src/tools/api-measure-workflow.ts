@@ -364,12 +364,12 @@ async function checkLevels(
   options?: ApiMeasureWorkflowInput['measurement']
 ): Promise<ToolResponse<ApiMeasureWorkflowResult>> {
   // Start generator with pink noise for level check
-  await client.setGeneratorSignal('Pink noise');
+  await client.setGeneratorSignal('pinknoise');
   const level = options?.level_dbfs ?? -12;
   await client.setGeneratorLevel(level, 'dBFS');
   
   // Run "Check levels" command
-  const result = await client.executeMeasureCommand('Check levels') as { success: boolean; status: number };
+  const result = await client.executeMeasureCommand('Check levels');
 
   const clipping = level > -3;
   const tooLow = level < -30;
@@ -414,7 +414,7 @@ async function calibrateLevel(
   const targetSPL = options?.target_spl_db || 75;
 
   // Start with pink noise
-  await client.setGeneratorSignal('Pink noise');
+  await client.setGeneratorSignal('pinknoise');
 
   // Start at -20 dBFS and adjust
   let currentLevel = -20;
@@ -497,8 +497,8 @@ async function executeMeasurement(
 
   // Set sweep config
   const sweepConfig: SweepConfig = {};
-  if (options?.start_freq_hz) sweepConfig.startFreq = options.start_freq_hz;
-  if (options?.end_freq_hz) sweepConfig.endFreq = options.end_freq_hz;
+  if (options?.start_freq_hz) sweepConfig.startFrequency = options.start_freq_hz;
+  if (options?.end_freq_hz) sweepConfig.endFrequency = options.end_freq_hz;
   if (Object.keys(sweepConfig).length > 0) {
     await client.setSweepConfig(sweepConfig);
   }
@@ -513,17 +513,19 @@ async function executeMeasurement(
 
   // Execute measurement
   const startTime = Date.now();
-  const result = await client.executeMeasureCommand('Measure') as { success: boolean; status: number; data?: unknown };
+  const result = await client.executeMeasureCommand('Measure');
+  const proRequired = !result.success && (result.pro_license_required === true || result.status === 401 || result.status === 403);
+  const rewSaid = result.message ? ` REW said: "${result.message}"` : '';
   const duration = Date.now() - startTime;
 
   // Check for Pro license requirement
-  if (!result.success && result.status === 403) {
+  if (proRequired) {
     return {
       status: 'success',
       data: {
         action: 'measure',
         success: false,
-        message: 'Automated sweep measurements require REW Pro license',
+        message: `Automated sweep measurements require REW Pro license (HTTP ${result.status}).${rewSaid}`,
         measurements: [{
           success: false,
           error: 'PRO_LICENSE_REQUIRED'
@@ -539,7 +541,7 @@ async function executeMeasurement(
       data: {
         action: 'measure',
         success: false,
-        message: `Measurement failed: HTTP ${result.status}`,
+        message: `Measurement failed: HTTP ${result.status}.${rewSaid}`,
         measurements: [{
           success: false,
           error: `HTTP ${result.status}`
@@ -636,12 +638,12 @@ async function executeMeasurementSequence(
 
     // Execute
     const startTime = Date.now();
-    const result = await client.executeMeasureCommand('Measure') as { success: boolean; status: number };
+    const result = await client.executeMeasureCommand('Measure');
     const duration = Date.now() - startTime;
 
     if (!result.success) {
-      if (result.status === 403) {
-        warnings.push('REW Pro license required');
+      if (result.pro_license_required === true || result.status === 401 || result.status === 403) {
+        warnings.push(`REW Pro license required (HTTP ${result.status})`);
         results.push({
           success: false,
           name: meas.name,

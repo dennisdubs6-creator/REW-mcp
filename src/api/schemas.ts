@@ -96,14 +96,13 @@ export type MeasurementSummary = z.infer<typeof MeasurementSummarySchema>;
 // Array of measurements
 export const MeasurementArraySchema = z.array(MeasurementInfoSchema);
 
-// Sweep configuration (used in api-measure.ts and api-measure-workflow.ts)
+// Sweep configuration: REW API 0.9.9's `MeasSweepConfiguration`
+// (used in api-measure.ts and api-measure-workflow.ts). `length` is one of
+// REW's length strings, e.g. "256k" (GET /measure/sweep/configuration/sweep-lengths).
 export const SweepConfigSchema = z.object({
-  startFreq: z.number().optional(),
-  endFreq: z.number().optional(),
-  level: z.number().optional(),
-  length: z.number().optional(),
-  sweepType: z.string().optional(),
-  timing: z.string().optional(),
+  startFrequency: z.number().optional(),
+  endFrequency: z.number().optional(),
+  length: z.string().optional(),
   fillSilenceWithDither: z.boolean().optional()
 }).passthrough();
 
@@ -160,7 +159,13 @@ export interface REWClientLike {
   setSweepConfig(config: unknown): Promise<boolean>;
   setMeasureNotes(notes: string): Promise<boolean>;
   getMeasureCommands(): Promise<string[]>;
-  executeMeasureCommand(command: string, parameters?: string[]): Promise<unknown>;
+  executeMeasureCommand(command: string, parameters?: string[]): Promise<{
+    success: boolean;
+    status: number;
+    message?: string;
+    pro_license_required?: boolean;
+    data?: unknown;
+  }>;
   setGeneratorSignal(signal: string): Promise<boolean>;
   setGeneratorLevel(level: number, unit?: string): Promise<boolean>;
   executeGeneratorCommand(command: string): Promise<boolean>;
@@ -172,7 +177,7 @@ export interface REWClientLike {
   getInputLevels(unit?: string): Promise<InputLevels | null>;
   // P1 additions
   getMeasurementCommands?(uuid: string): Promise<string[]>;
-  executeMeasurementCommand?(uuid: string, command: string, parameters?: string[]): Promise<unknown>;
+  executeMeasurementCommand?(uuid: string, command: string, parameters?: Record<string, unknown>): Promise<unknown>;
   getGroupDelay?(uuid: string, options?: unknown): Promise<unknown>;
   getDistortion?(uuid: string): Promise<unknown>;
   getSelectedMeasurement?(): Promise<string | null>;
@@ -180,7 +185,7 @@ export interface REWClientLike {
   getOutputCalibration?(): Promise<unknown>;
   getMeasurementFilters?(uuid: string): Promise<unknown[]>;
   setMeasurementFilters?(uuid: string, filters: unknown[]): Promise<boolean>;
-  matchTarget?(uuid: string): Promise<{ success: boolean }>;
+  matchTarget?(uuid: string): Promise<{ success: boolean; message?: string }>;
   // P2 additions
   listGroups?(): Promise<unknown[]>;
   createGroup?(name: string): Promise<{ id: string }>;
@@ -217,15 +222,6 @@ export const ImpulseResponseSchema = z.object({
 }).passthrough();
 
 export type ImpulseResponseData = z.infer<typeof ImpulseResponseSchema>;
-
-// Waterfall data schema
-export const WaterfallSchema = z.object({
-  frequencies_hz: z.array(z.number()),
-  time_slices_ms: z.array(z.number()),
-  magnitude_db: z.array(z.array(z.number()))
-}).passthrough();
-
-export type WaterfallData = z.infer<typeof WaterfallSchema>;
 
 // RT60 data schema
 export const RT60Schema = z.object({

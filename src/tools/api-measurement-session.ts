@@ -195,12 +195,12 @@ export async function executeApiMeasurementSession(
         // Trigger measurement
         const measureResult = await client.executeMeasureCommand('Measure');
 
-        // Handle 403 status: Pro license required
-        if (measureResult.status === 403) {
+        // REW answers 401 or 403 when the Pro licence is missing
+        if (!measureResult.success && (measureResult.pro_license_required || measureResult.status === 401 || measureResult.status === 403)) {
           return {
             status: 'error',
             error_type: 'license_error',
-            message: 'REW Pro license required for automated measurements',
+            message: `REW Pro license required for automated measurements (HTTP ${measureResult.status})${measureResult.message ? `. REW said: "${measureResult.message}"` : ''}`,
             suggestion: 'Upgrade to REW Pro: https://www.roomeqwizard.com/wizardpurchase.html'
           };
         }

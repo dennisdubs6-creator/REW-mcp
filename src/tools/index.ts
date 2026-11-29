@@ -128,7 +128,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_api_measure',
           title: 'Control REW Measurements',
-          description: 'Control REW measurements via API. Actions: status (get config), sweep (trigger measurement), spl (SPL measurement), cancel, configure. Note: Automated sweep measurements require REW Pro license.',
+          description: 'Control REW measurements via API. Actions: status (get config), sweep (trigger measurement), spl (SPL measurement), cancel, configure, protection, playback_mode, measurement_mode. Sweep length is a REW length string (64k to 4M). Note: Automated sweep measurements require REW Pro license; a refusal says so.',
           inputSchema: zodToJsonSchema(ApiMeasureInputSchema)
         },
         {
@@ -140,13 +140,13 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_api_generator',
           title: 'Control REW Signal Generator',
-          description: 'Control REW signal generator via API. Generate test tones, pink noise, sweeps. Actions: status, start, stop, set_signal, set_level, set_frequency, list_signals.',
+          description: 'Control REW signal generator via API. Generate test tones, pink noise, sweeps. Actions: status, start, stop, set_signal, set_level, set_frequency, list_signals. set_signal takes a REW signal id from list_signals, e.g. pinknoise.',
           inputSchema: zodToJsonSchema(ApiGeneratorInputSchema)
         },
         {
           name: 'rew_api_spl_meter',
           title: 'Control REW SPL Meter',
-          description: 'Control REW SPL meter via API for live level monitoring. Supports A/C/Z weighting, Slow/Fast/Impulse response. Actions: start, stop, read, configure.',
+          description: 'Control REW SPL meter via API for live level monitoring. Supports A/C/Z weighting, Slow/Fast response. Actions: start, stop, read, configure. Meters 2-4 need REW Pro.',
           inputSchema: zodToJsonSchema(ApiSPLMeterInputSchema)
         },
         {
@@ -188,25 +188,25 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_api_measurement_eq',
           title: 'Measurement EQ',
-          description: 'Manage per-measurement EQ settings via API. Actions: get_equaliser, set_equaliser, get_filters, set_filters, get_target, set_target, predicted_response, filter_response, match_target.',
+          description: 'Manage per-measurement EQ settings via API. Actions: get_equaliser, set_equaliser, get_filters, set_filters, get_target, set_target, predicted_response, match_target.',
           inputSchema: zodToJsonSchema(ApiMeasurementEQInputSchema)
         },
         {
           name: 'rew_api_import',
           title: 'Import Measurements',
-          description: 'Import measurement data into REW via API. Actions: frequency_response_file, frequency_response_data, impulse_response_file, impulse_response_data, rta_file, sweep_recording.',
+          description: 'Import measurement data into REW via API. Actions: frequency_response_file, frequency_response_data, impulse_response_file, impulse_response_data, rta_file, sweep_recording (needs stimulus_path and file_path). REW does not return the new measurement\'s UUID.',
           inputSchema: zodToJsonSchema(ApiImportInputSchema)
         },
         {
           name: 'rew_api_eq',
           title: 'EQ Management',
-          description: 'Manage global EQ defaults and settings via API. Actions: list_equalisers, list_manufacturers, get_defaults, set_defaults, get_house_curve, set_house_curve.',
+          description: 'Manage global EQ defaults and settings via API. Actions: list_equalisers, list_manufacturers, get_defaults, set_defaults (equaliser, target_settings, target_level, room_curve_settings), get_house_curve, set_house_curve (a file path).',
           inputSchema: zodToJsonSchema(ApiEQInputSchema)
         },
         {
           name: 'rew_api_groups',
           title: 'Measurement Groups',
-          description: 'Manage measurement groups via API. Actions: list, create, get, update, delete, list_measurements, add_measurement, remove_measurement.',
+          description: 'Manage measurement groups via API. Actions: list, create, get, update, delete, list_measurements, add_measurement. REW 0.9.9 cannot remove a measurement from a group.',
           inputSchema: zodToJsonSchema(ApiGroupsInputSchema)
         },
         {

@@ -22,8 +22,8 @@ export const ApiMeasurementCommandsInputSchema = z.object({
   command: z.string().optional()
     .describe('Command to execute (for execute action)'),
 
-  parameters: z.array(z.string()).optional()
-    .describe('Parameters for the command (for execute action)')
+  parameters: z.record(z.unknown()).optional()
+    .describe('Parameters for the command as an object (for execute action), e.g. { "ppo": 48 } for "Generate waterfall"')
 });
 
 export type ApiMeasurementCommandsInput = z.infer<typeof ApiMeasurementCommandsInputSchema>;

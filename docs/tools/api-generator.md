@@ -58,7 +58,7 @@ Start the signal generator.
 Stop the signal generator.
 
 ### set_signal
-Change the signal type (e.g., "Pink noise", "Sine", "White noise").
+Change the signal. `signal` is one of REW's signal ids from `list_signals` (e.g. `pinknoise`, `sine`, `whitenoise`); use the id, not a display name such as "Pink noise". If REW refuses a signal, the error carries REW's text.
 
 ### set_level
 Set the output level in dBFS.
@@ -68,11 +68,13 @@ Set the frequency for tone signals.
 
 ## Common Signals
 
+REW 0.9.9's ids (`GET /generator/signals`):
+
 - `sine` - Pure sine wave tone
-- `Pink noise` - Pink noise (equal energy per octave)
-- `White noise` - White noise (equal energy per Hz)
+- `pinknoise` - Pink noise (equal energy per octave)
+- `whitenoise` - White noise (equal energy per Hz)
 - `square` - Square wave
-- `sweep` - Log sweep
+- `logsweep` - Log sweep
 
 ## Examples
 
@@ -87,7 +89,7 @@ Set the frequency for tone signals.
 ```json
 {
   "action": "set_signal",
-  "signal": "Pink noise"
+  "signal": "pinknoise"
 }
 ```
 ```json

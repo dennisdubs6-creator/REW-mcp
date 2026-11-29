@@ -177,8 +177,9 @@ describe('MCP Server Integration', () => {
       mswServer.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
           return HttpResponse.json({
-            info: { version: '5.30.9' },
-            openapi: '3.0.0'
+            swagger: '2.0',
+            info: { version: '0.9.9' },
+            paths: {}
           });
         }),
         http.get('http://127.0.0.1:4735/measurements', () => {
@@ -348,8 +349,9 @@ describe('MCP Server Integration', () => {
       mswServer.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
           return HttpResponse.json({
-            info: { version: '5.30.9' },
-            openapi: '3.0.0'
+            swagger: '2.0',
+            info: { version: '0.9.9' },
+            paths: {}
           });
         }),
         http.get('http://127.0.0.1:4735/measurements', () => {
@@ -395,7 +397,7 @@ describe('MCP Server Integration', () => {
       // Setup connection first
       mswServer.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
-          return HttpResponse.json({ info: { version: '5.30.9' }, openapi: '3.0.0' });
+          return HttpResponse.json({ swagger: '2.0', info: { version: '0.9.9' }, paths: {} });
         }),
         http.get('http://127.0.0.1:4735/measurements', () => {
           return HttpResponse.json([{ uuid: 'uuid-1', name: 'Test' }]);
@@ -434,7 +436,7 @@ describe('MCP Server Integration', () => {
     it('should return content as array with text type', async () => {
       mswServer.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
-          return HttpResponse.json({ info: { version: '5.30.9' }, openapi: '3.0.0' });
+          return HttpResponse.json({ swagger: '2.0', info: { version: '0.9.9' }, paths: {} });
         }),
         http.get('http://127.0.0.1:4735/measurements', () => {
           return HttpResponse.json([]);
@@ -461,7 +463,7 @@ describe('MCP Server Integration', () => {
     it('should return valid JSON in text content', async () => {
       mswServer.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
-          return HttpResponse.json({ info: { version: '5.30.9' }, openapi: '3.0.0' });
+          return HttpResponse.json({ swagger: '2.0', info: { version: '0.9.9' }, paths: {} });
         }),
         http.get('http://127.0.0.1:4735/measurements', () => {
           return HttpResponse.json([]);

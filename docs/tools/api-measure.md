@@ -47,8 +47,9 @@ Execute and configure REW measurements remotely. Supports sweep measurements, SP
           "description": "Sweep end frequency in Hz"
         },
         "sweep_length": {
-          "type": "number",
-          "description": "Sweep length in samples"
+          "type": "string",
+          "enum": ["64k", "128k", "256k", "512k", "1M", "2M", "4M"],
+          "description": "Sweep length as REW names it"
         },
         "notes": {
           "type": "string",
@@ -56,7 +57,7 @@ Execute and configure REW measurements remotely. Supports sweep measurements, SP
         },
         "name_prefix": {
           "type": "string",
-          "description": "Prefix for measurement name"
+          "description": "Base name for new measurements (REW measurement naming title)"
         }
       }
     },

@@ -25,6 +25,7 @@ describe('REWApiClient', () => {
       server.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
           return HttpResponse.json({
+            swagger: '2.0',
             info: { version: '0.9.9' },
             paths: {}
           });
@@ -85,7 +86,7 @@ describe('REWApiClient', () => {
     it('should handle partial API availability (measurements endpoint missing)', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
-          return HttpResponse.json({ info: { version: '5.30.9' }, openapi: '3.0.0' });
+          return HttpResponse.json({ swagger: '2.0', info: { version: '0.9.9' }, paths: {} });
         }),
         http.get('http://127.0.0.1:4735/measurements', () => {
           return new HttpResponse(null, { status: 404 });
@@ -295,7 +296,7 @@ describe('REWApiClient', () => {
     it('should get audio driver', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/audio/driver', () => {
-          return HttpResponse.json('CoreAudio');
+          return HttpResponse.json({ driver: 'CoreAudio' });
         })
       );
       const client = new REWApiClient();
@@ -352,7 +353,7 @@ describe('REWApiClient', () => {
     it('should get sample rate', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/audio/samplerate', () => {
-          return HttpResponse.json(48000);
+          return HttpResponse.json({ value: 48000.0, unit: 'Hz' });
         })
       );
       const client = new REWApiClient();
@@ -374,7 +375,7 @@ describe('REWApiClient', () => {
     it('should list available sample rates', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/audio/samplerates', () => {
-          return HttpResponse.json([44100, 48000, 96000]);
+          return HttpResponse.json([44100, 48000, 96000].map(value => ({ value, unit: 'Hz' })));
         })
       );
       const client = new REWApiClient();
@@ -384,28 +385,6 @@ describe('REWApiClient', () => {
   });
 
   describe('Measurement data retrieval', () => {
-    it('should get waterfall data', async () => {
-      server.use(
-        http.get('http://127.0.0.1:4735/measurements/3ab0a79b-0000-4000-8000-000000000002/waterfall', () => {
-          const freqBase64 = encodeREWFloatArray([20, 50, 100]);
-          const magSlice1 = encodeREWFloatArray([80, 75, 70]);
-          const magSlice2 = encodeREWFloatArray([78, 73, 68]);
-          const magSlice3 = encodeREWFloatArray([76, 71, 66]);
-          return HttpResponse.json({
-            frequencies: freqBase64,
-            timeSlices: [0, 100, 200],
-            magnitude: [magSlice1, magSlice2, magSlice3]
-          });
-        })
-      );
-      const client = new REWApiClient();
-      const waterfall = await client.getWaterfallData('3ab0a79b-0000-4000-8000-000000000002');
-      expect(waterfall.frequencies_hz).toEqual([20, 50, 100]);
-      expect(waterfall.time_slices_ms).toEqual([0, 100, 200]);
-      expect(waterfall.magnitude_db).toHaveLength(3);
-      expect(waterfall.magnitude_db[0]).toHaveLength(3);
-    });
-
     it('should get RT60 data', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/measurements/3ab0a79b-0000-4000-8000-000000000002/rt60', () => {
@@ -779,7 +758,7 @@ describe('REWApiClient', () => {
     it('should get measure level', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/measure/level', () => {
-          return HttpResponse.json({ level: -12, unit: 'dBFS' });
+          return HttpResponse.json({ value: -12, unit: 'dBFS' });
         })
       );
       const client = new REWApiClient();
@@ -803,27 +782,28 @@ describe('REWApiClient', () => {
       server.use(
         http.get('http://127.0.0.1:4735/measure/sweep/configuration', () => {
           return HttpResponse.json({
-            startFreq: 20,
-            endFreq: 20000,
-            length: 256,
+            startFrequency: 20,
+            endFrequency: 20000,
+            length: '256k',
             fillSilenceWithDither: false
           });
         })
       );
       const client = new REWApiClient();
       const config = await client.getSweepConfig();
-      expect(config.startFreq).toBe(20);
-      expect(config.endFreq).toBe(20000);
+      expect(config.startFrequency).toBe(20);
+      expect(config.endFrequency).toBe(20000);
+      expect(config.length).toBe('256k');
     });
 
     it('should set sweep config', async () => {
       server.use(
-        http.post('http://127.0.0.1:4735/measure/sweep/configuration', () => {
-          return HttpResponse.json({ status: 200 });
+        http.put('http://127.0.0.1:4735/measure/sweep/configuration', () => {
+          return HttpResponse.json({ message: 'OK' });
         })
       );
       const client = new REWApiClient();
-      const result = await client.setSweepConfig({ startFreq: 10, endFreq: 24000 });
+      const result = await client.setSweepConfig({ startFrequency: 10, endFrequency: 24000 });
       expect(result).toBe(true);
     });
   });
@@ -831,22 +811,13 @@ describe('REWApiClient', () => {
   describe('Generator methods', () => {
     it('should get generator status', async () => {
       server.use(
-        http.get('http://127.0.0.1:4735/generator/signal', () => {
-          return HttpResponse.json('pinknoise');
-        }),
-        http.get('http://127.0.0.1:4735/generator/level', () => {
-          return HttpResponse.json({ value: -18, unit: 'dBFS' });
-        }),
-        http.get('http://127.0.0.1:4735/generator/commands', () => {
-          return HttpResponse.json(['Play', 'Stop']);
+        http.get('http://127.0.0.1:4735/generator/status', () => {
+          return HttpResponse.json({ enabled: true, playing: false, signal: 'pinknoise', level: -18, levelUnit: 'dBFS' });
         })
       );
       const client = new REWApiClient();
       const status = await client.getGeneratorStatus();
-      expect(status.signal).toBe('pinknoise');
-      expect(status.level).toBe(-18);
-      expect(status.level_unit).toBe('dBFS');
-      expect(status.available_commands).toEqual(['Play', 'Stop']);
+      expect(status).toEqual({ enabled: true, playing: false, signal: 'pinknoise', level: -18, level_unit: 'dBFS' });
     });
 
     it('should get available generator signals', async () => {
@@ -860,10 +831,11 @@ describe('REWApiClient', () => {
       expect(signals).toEqual(['pinknoise', 'whitenoise', 'sine']);
     });
 
-    it('should set generator signal using PUT', async () => {
+    it('should set generator signal using POST', async () => {
       server.use(
-        http.put('http://127.0.0.1:4735/generator/signal', () => {
-          return HttpResponse.json({ status: 200 });
+        http.post('http://127.0.0.1:4735/generator/signal', async ({ request }) => {
+          expect(await request.json()).toEqual({ signal: 'pinknoise' });
+          return HttpResponse.json({ message: 'OK' });
         })
       );
       const client = new REWApiClient();
@@ -874,7 +846,7 @@ describe('REWApiClient', () => {
     it('should get generator level', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/generator/level', () => {
-          return HttpResponse.json({ level: -18, unit: 'dBFS' });
+          return HttpResponse.json({ value: -18, unit: 'dBFS' });
         })
       );
       const client = new REWApiClient();
@@ -910,11 +882,15 @@ describe('REWApiClient', () => {
       server.use(
         http.get('http://127.0.0.1:4735/spl-meter/1/levels', () => {
           return HttpResponse.json({
+            meterNumber: 1,
+            splWeighting: 'A',
+            leqWeighting: 'A',
+            selWeighting: 'A',
+            filter: 'Slow',
             spl: 75.5,
             leq: 74.2,
             sel: 73.8,
-            weighting: 'A',
-            filter: 'None'
+            elapsedTime: 3.0
           });
         })
       );
@@ -926,8 +902,8 @@ describe('REWApiClient', () => {
 
     it('should set SPL meter config', async () => {
       server.use(
-        http.post('http://127.0.0.1:4735/spl-meter/1/configuration', () => {
-          return HttpResponse.json({ status: 200 });
+        http.put('http://127.0.0.1:4735/spl-meter/1/configuration', () => {
+          return HttpResponse.json({ message: 'OK' });
         })
       );
       const client = new REWApiClient();
@@ -975,9 +951,11 @@ describe('REWApiClient', () => {
     it('should return healthy status when API available', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
+          // REW serves Swagger 2.0 with the API version in info.version
           return HttpResponse.json({
-            info: { version: '5.30.9' },
-            openapi: '3.0.0'
+            swagger: '2.0',
+            info: { version: '0.9.9', title: 'REW REST API' },
+            paths: {}
           });
         })
       );
@@ -985,7 +963,7 @@ describe('REWApiClient', () => {
       const health = await client.healthCheck();
       expect(health.server_responding).toBe(true);
       expect(health.openapi_available).toBe(true);
-      expect(health.api_version).toBe('5.30.9');
+      expect(health.api_version).toBe('0.9.9');
     });
 
     it('should return error when server not responding', async () => {
@@ -1034,11 +1012,10 @@ describe('REWApiClient', () => {
   describe('Additional audio methods', () => {
     it('should get audio status', async () => {
       server.use(
-        http.get('http://127.0.0.1:4735/audio', () => {
+        http.get('http://127.0.0.1:4735/audio/status', () => {
           return HttpResponse.json({
             enabled: true,
-            ready: true,
-            driver: 'CoreAudio'
+            ready: true
           });
         })
       );
@@ -1062,7 +1039,7 @@ describe('REWApiClient', () => {
     it('should get current Java input device', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/audio/java/input-device', () => {
-          return HttpResponse.json('Built-in Microphone');
+          return HttpResponse.json({ device: 'Built-in Microphone' });
         })
       );
       const client = new REWApiClient();
@@ -1073,7 +1050,7 @@ describe('REWApiClient', () => {
     it('should get current Java output device', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/audio/java/output-device', () => {
-          return HttpResponse.json('Built-in Output');
+          return HttpResponse.json({ device: 'Built-in Output' });
         })
       );
       const client = new REWApiClient();
@@ -1086,7 +1063,7 @@ describe('REWApiClient', () => {
     it('should get generator signal', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/generator/signal', () => {
-          return HttpResponse.json('pinknoise');
+          return HttpResponse.json({ signal: 'pinknoise' });
         })
       );
       const client = new REWApiClient();
@@ -1097,7 +1074,7 @@ describe('REWApiClient', () => {
     it('should get generator frequency', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/generator/frequency', () => {
-          return HttpResponse.json(1000);
+          return HttpResponse.json({ value: 1000.0, unit: 'Hz' });
         })
       );
       const client = new REWApiClient();
@@ -1144,9 +1121,9 @@ describe('REWApiClient', () => {
       server.use(
         http.get('http://127.0.0.1:4735/measure/naming', () => {
           return HttpResponse.json({
-            prefix: 'Measurement',
-            includeDate: true,
-            includeTime: false
+            title: 'Measurement',
+            namingOption: 'Add date/time',
+            nextNumber: 1
           });
         })
       );
@@ -1157,12 +1134,12 @@ describe('REWApiClient', () => {
 
     it('should set measure naming', async () => {
       server.use(
-        http.post('http://127.0.0.1:4735/measure/naming', () => {
-          return HttpResponse.json({ status: 200 });
+        http.put('http://127.0.0.1:4735/measure/naming', () => {
+          return HttpResponse.json({ message: 'OK' });
         })
       );
       const client = new REWApiClient();
-      const result = await client.setMeasureNaming({ prefix: 'Test' });
+      const result = await client.setMeasureNaming({ title: 'Test' });
       expect(result).toBe(true);
     });
 
@@ -1237,7 +1214,7 @@ describe('REWApiClient', () => {
     it('should disconnect and clear state', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
-          return HttpResponse.json({ info: { version: '5.30.9' }, openapi: '3.0.0' });
+          return HttpResponse.json({ swagger: '2.0', info: { version: '0.9.9' }, paths: {} });
         }),
         http.get('http://127.0.0.1:4735/measurements', () => {
           return HttpResponse.json({});
@@ -1261,12 +1238,12 @@ describe('REWApiClient', () => {
     it('should get input level commands', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/input-levels/commands', () => {
-          return HttpResponse.json(['start', 'stop']);
+          return HttpResponse.json(['Start', 'Stop']);
         })
       );
       const client = new REWApiClient();
       const commands = await client.getInputLevelCommands();
-      expect(commands).toEqual(['start', 'stop']);
+      expect(commands).toEqual(['Start', 'Stop']);
     });
 
     it('should return empty array when input level commands fail', async () => {
@@ -1283,8 +1260,7 @@ describe('REWApiClient', () => {
     it('should start input level monitoring', async () => {
       server.use(
         http.post('http://127.0.0.1:4735/input-levels/command', async ({ request }) => {
-          const body = await request.json() as { command: string };
-          expect(body.command).toBe('start');
+          expect(await request.json()).toEqual({ command: 'Start', parameters: [] });
           return HttpResponse.json({ success: true });
         })
       );
@@ -1307,8 +1283,7 @@ describe('REWApiClient', () => {
     it('should stop input level monitoring', async () => {
       server.use(
         http.post('http://127.0.0.1:4735/input-levels/command', async ({ request }) => {
-          const body = await request.json() as { command: string };
-          expect(body.command).toBe('stop');
+          expect(await request.json()).toEqual({ command: 'Stop', parameters: [] });
           return HttpResponse.json({ success: true });
         })
       );

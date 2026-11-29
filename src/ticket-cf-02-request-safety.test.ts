@@ -60,7 +60,7 @@ function at(base: string, path: string): RegExp {
 function connectHandlers(base = BASE) {
   return [
     http.get(at(base, '/doc.json'), () =>
-      HttpResponse.json({ info: { version: '0.9.9', title: 'REW REST API' }, paths: {} })
+      HttpResponse.json({ swagger: '2.0', info: { version: '0.9.9', title: 'REW REST API' }, paths: {} })
     ),
     http.get(at(base, '/measurements'), () => HttpResponse.json({})),
     http.get(at(base, '/version'), () => HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' })),
@@ -108,7 +108,7 @@ describe('ids in tool inputs', () => {
 
   it.each(BAD_IDS)('rejects group_id %j for every group action without a request', async (bad) => {
     const r = await connected();
-    for (const action of ['get', 'update', 'delete', 'list_measurements', 'add_measurement', 'remove_measurement']) {
+    for (const action of ['get', 'update', 'delete', 'list_measurements', 'add_measurement']) {
       const out = await r.call('rew_api_groups', {
         action,
         group_id: bad,
@@ -134,7 +134,7 @@ describe('ids in tool inputs', () => {
       ['rew_api_measurement_commands', { action: 'execute', measurement_uuid: bad, command: 'Smooth' }],
       ['rew_api_measurement_eq', { action: 'set_filters', measurement_uuid: bad, filters: [] }],
       ['rew_api_measurement_eq', { action: 'match_target', measurement_uuid: bad }],
-      ['rew_api_groups', { action: 'remove_measurement', group_id: GROUP_UUID, measurement_uuid: bad }]
+      ['rew_api_groups', { action: 'add_measurement', group_id: GROUP_UUID, measurement_uuid: bad }]
     ];
     for (const [tool, args] of calls) {
       const out = await r.call(tool, args);
@@ -147,12 +147,12 @@ describe('ids in tool inputs', () => {
 
   it('a valid UUID and a valid index reach the expected paths', async () => {
     const r = await connected();
-    await r.call('rew_api_groups', { action: 'remove_measurement', group_id: GROUP_UUID, measurement_uuid: MEASUREMENT_UUID });
+    await r.call('rew_api_groups', { action: 'list_measurements', group_id: GROUP_UUID });
     await r.call('rew_api_measurement_commands', { action: 'list_commands', measurement_uuid: '3' });
 
-    expect(sent).toContain(`DELETE ${BASE}/groups/${GROUP_UUID}/measurements/${MEASUREMENT_UUID}`);
+    expect(sent).toContain(`GET ${BASE}/groups/${GROUP_UUID}/measurements`);
     expect(sent).toContain(`GET ${BASE}/measurements/3/commands`);
-    expect(sent.every(s => s.startsWith(`GET ${BASE}/`) || s.startsWith(`DELETE ${BASE}/`))).toBe(true);
+    expect(sent.every(s => s.startsWith(`GET ${BASE}/`))).toBe(true);
   });
 
   it('upper-case UUIDs are accepted', async () => {
@@ -175,17 +175,15 @@ describe('the client validates every id it puts in a path, whoever calls it', ()
     await expectRejected(client.getGroup(bad));
     await expectRejected(client.updateGroup(bad, {}));
     await expectRejected(client.addMeasurementToGroup(bad, MEASUREMENT_UUID));
-    await expectRejected(client.removeMeasurementFromGroup(GROUP_UUID, bad));
     await expectRejected(client.getMeasurement(bad));
     await expectRejected(client.getFrequencyResponse(bad));
     await expectRejected(client.getImpulseResponse(bad));
-    await expectRejected(client.getWaterfallData(bad));
     await expectRejected(client.getRT60(bad));
     await expectRejected(client.executeMeasurementCommand(bad, 'Smooth'));
     await expectRejected(client.setMeasurementFilters(bad, []));
     await expectRejected(client.setIRWindows(bad, {}));
     await expectRejected(client.matchTarget(bad));
-    await expectRejected(client.getMeasurementGroups(bad));
+    await expectRejected(client.getEQPredictedResponse(bad));
     expect(sent).toEqual([]);
   });
 

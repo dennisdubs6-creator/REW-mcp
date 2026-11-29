@@ -159,7 +159,7 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 | `rew_api_measure_workflow` | Orchestrated setup + level check + calibration + measurement |
 | `rew_api_measurement_session` | Stateful L/R/Sub measurement sequence |
 | `rew_api_generator` | Signal generator: pink noise, sweeps, tones |
-| `rew_api_spl_meter` | Live SPL metering (A/C/Z weighting, Slow/Fast/Impulse) |
+| `rew_api_spl_meter` | Live SPL metering (A/C/Z weighting, Slow/Fast) |
 | `rew_api_rta` | Real-time analyzer control and capture |
 | `rew_api_list_measurements` | List loaded measurements |
 | `rew_api_get_measurement` | Fetch a measurement by UUID and store it for the analysis tools (which then accept that UUID) |

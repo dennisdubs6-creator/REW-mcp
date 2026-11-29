@@ -49,8 +49,8 @@ const queue = [LEFT_UUID, RIGHT_UUID];
 let taken: string[] = [];
 
 const mockRew = setupServer(
-  http.get(`${REW}/doc.json`, () => HttpResponse.json({ info: { version: '5.40' }, openapi: '3.0.0', paths: {} })),
-  http.get(`${REW}/application`, () => HttpResponse.json({ version: '5.40', proFeatures: true })),
+  http.get(`${REW}/doc.json`, () => HttpResponse.json({ swagger: '2.0', info: { version: '0.9.9' }, paths: {} })),
+  http.get(`${REW}/version`, () => HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' })),
   http.get(`${REW}/application/blocking`, () => HttpResponse.json(false)),
   http.post(`${REW}/application/blocking`, () => new HttpResponse(null, { status: 200 })),
   http.post(`${REW}/measure/notes`, () => new HttpResponse(null, { status: 200 })),

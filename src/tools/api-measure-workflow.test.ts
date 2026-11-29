@@ -457,7 +457,7 @@ describe('executeApiMeasureWorkflow', () => {
         action: 'check_levels'
       });
 
-      expect(mockClient.setGeneratorSignal).toHaveBeenCalledWith('Pink noise');
+      expect(mockClient.setGeneratorSignal).toHaveBeenCalledWith('pinknoise');
       expect(mockClient.setGeneratorLevel).toHaveBeenCalledWith(-12, 'dBFS');
       expect(mockClient.executeMeasureCommand).toHaveBeenCalledWith('Check levels');
       expect(mockClient.executeGeneratorCommand).toHaveBeenCalledWith('Stop');
@@ -572,7 +572,7 @@ describe('executeApiMeasureWorkflow', () => {
 
       const result = await promise;
 
-      expect(mockClient.setGeneratorSignal).toHaveBeenCalledWith('Pink noise');
+      expect(mockClient.setGeneratorSignal).toHaveBeenCalledWith('pinknoise');
       expect(mockClient.setGeneratorLevel).toHaveBeenCalledWith(-20, 'dBFS');
       expect(mockClient.executeGeneratorCommand).toHaveBeenCalledWith('Play');
       expect(mockClient.getSPLMeterLevels).toHaveBeenCalledWith(1);
@@ -750,8 +750,8 @@ describe('executeApiMeasureWorkflow', () => {
       });
 
       expect(mockClient.setSweepConfig).toHaveBeenCalledWith({
-        startFreq: 10,
-        endFreq: 24000
+        startFrequency: 10,
+        endFrequency: 24000
       });
     });
 
@@ -948,7 +948,7 @@ describe('executeApiMeasureWorkflow', () => {
       expect(mockClient.executeMeasureCommand).toHaveBeenCalledTimes(1);
       expect(result.data?.measurements).toHaveLength(1);
       expect(result.data?.measurements?.[0].error).toBe('PRO_LICENSE_REQUIRED');
-      expect(result.data?.warnings).toContain('REW Pro license required');
+      expect(result.data?.warnings).toContain('REW Pro license required (HTTP 403)');
     });
 
     it('should return array of MeasurementResult with UUIDs', async () => {

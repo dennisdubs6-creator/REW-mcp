@@ -16,7 +16,7 @@ export const ApiGeneratorInputSchema = z.object({
     .describe('Generator action to perform'),
   
   signal: z.string().optional()
-    .describe('Signal type (for set_signal). Common: "Pink noise", "White noise", "Sine", "Sweep"'),
+    .describe('REW signal id (for set_signal), as listed by list_signals, e.g. "pinknoise", "whitenoise", "sine", "logsweep"'),
   
   level_db: z.number().min(-60).max(0).optional()
     .describe('Output level in dBFS (for set_level)'),
@@ -61,9 +61,10 @@ export async function executeApiGenerator(input: ApiGeneratorInput): Promise<Too
 
     switch (validated.action) {
       case 'status': {
-        const [composedStatus, frequency] = await Promise.all([
+        const [generatorStatus, frequency, commands] = await Promise.all([
           client.getGeneratorStatus(),
-          client.getGeneratorFrequency()
+          client.getGeneratorFrequency(),
+          client.getGeneratorCommands()
         ]);
 
         return {
@@ -71,15 +72,15 @@ export async function executeApiGenerator(input: ApiGeneratorInput): Promise<Too
           data: {
             action: 'status',
             success: true,
-            message: `Generator signal: ${composedStatus.signal}`,
+            message: `Generator signal: ${generatorStatus.signal}${generatorStatus.playing ? ' (playing)' : ''}`,
             generator_status: {
-              enabled: true,
-              playing: composedStatus.available_commands?.includes('Stop') ?? false,
-              signal: composedStatus.signal,
-              level_db: composedStatus.level,
-              frequency_hz: frequency ?? undefined
+              enabled: generatorStatus.enabled,
+              playing: generatorStatus.playing,
+              signal: generatorStatus.signal,
+              level_db: generatorStatus.level,
+              frequency_hz: frequency
             },
-            available_commands: composedStatus.available_commands
+            available_commands: commands
           }
         };
       }

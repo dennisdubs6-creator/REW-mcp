@@ -51,7 +51,7 @@ Every analysis, optimization and GLM interpretation output (the tools above and 
 - **`rew_ingest_measurement`** -- Parse REW text export (frequency response or impulse response) into internal store. Requires `speaker_id` (L/R/Sub/etc.) and `condition` metadata.
 - **`rew_api_get_measurement`** -- Fetch a measurement from REW by `measurement_uuid` (not index -- indices shift) and load it into the server's store (`metadata: { speaker_id, condition }`). Analysis and optimisation tools can only read measurements loaded this way or with `rew_ingest_measurement`; afterwards they accept either the REW UUID or the returned `measurement_id`.
 - **`rew_api_list_measurements`** -- List all measurements in the connected REW instance.
-- **`rew_api_import`** -- Import measurement data into REW. Actions: `frequency_response_file`, `frequency_response_data`, `impulse_response_file`, `impulse_response_data`, `rta_file`, `sweep_recording`.
+- **`rew_api_import`** -- Import measurement data into REW. Actions: `frequency_response_file`, `frequency_response_data`, `impulse_response_file`, `impulse_response_data`, `rta_file`, `sweep_recording` (needs `stimulus_path` and `file_path`). REW does not return the new measurement's UUID.
 
 ### GLM Integration
 
@@ -60,12 +60,12 @@ Every analysis, optimization and GLM interpretation output (the tools above and 
 ### Advanced
 
 - **`rew_average_measurements`** -- Spatial averaging from multiple positions. Methods: `rms` (incoherent, recommended for spatial averaging), `db`, `vector` (coherent, requires phase), `rms_phase`, `db_phase`.
-- **`rew_api_spl_meter`** -- SPL meter control. Actions: `start`, `stop`, `read`, `configure`. Supports A/C/Z weighting, Slow/Fast/Impulse response.
+- **`rew_api_spl_meter`** -- SPL meter control. Actions: `start`, `stop`, `read`, `configure`. Supports A/C/Z weighting, Slow/Fast response.
 - **`rew_api_rta`** -- Real-time analyzer. Actions: `start`, `stop`, `capture`, `reset`, `configure`, `read_levels`, `read_captured`, `read_distortion`.
-- **`rew_api_eq`** -- Global EQ management. Actions: `list_equalisers`, `list_manufacturers`, `get_defaults`, `set_defaults`, `get_house_curve`, `set_house_curve`.
-- **`rew_api_measurement_eq`** -- Per-measurement EQ. Actions: `get_equaliser`, `set_equaliser`, `get_filters`, `set_filters`, `get_target`, `set_target`, `predicted_response`, `filter_response`, `match_target`.
+- **`rew_api_eq`** -- Global EQ management. Actions: `list_equalisers`, `list_manufacturers`, `get_defaults`, `set_defaults` (`equaliser`, `target_settings`, `target_level`, `room_curve_settings`), `get_house_curve`, `set_house_curve` (a file path).
+- **`rew_api_measurement_eq`** -- Per-measurement EQ. Actions: `get_equaliser`, `set_equaliser`, `get_filters`, `set_filters`, `get_target`, `set_target`, `predicted_response`, `match_target`.
 - **`rew_api_measurement_commands`** -- Per-measurement commands. Actions: `list_commands`, `execute`.
-- **`rew_api_groups`** -- Measurement group management. Actions: `list`, `create`, `get`, `update`, `delete`, `list_measurements`, `add_measurement`, `remove_measurement`.
+- **`rew_api_groups`** -- Measurement group management. Actions: `list`, `create`, `get`, `update`, `delete`, `list_measurements`, `add_measurement`. REW 0.9.9 cannot remove a measurement from a group.
 
 ## Workflow Sequences
 

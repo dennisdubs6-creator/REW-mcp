@@ -24,12 +24,12 @@ export const ApiMeasureInputSchema = z.object({
       .describe('Sweep start frequency in Hz'),
     end_freq_hz: z.number().min(100).max(48000).optional()
       .describe('Sweep end frequency in Hz'),
-    sweep_length: z.number().optional()
-      .describe('Sweep length in samples'),
+    sweep_length: z.enum(['64k', '128k', '256k', '512k', '1M', '2M', '4M']).optional()
+      .describe('Sweep length as REW names it ("64k" … "4M" samples)'),
     notes: z.string().optional()
       .describe('Notes to attach to the measurement'),
     name_prefix: z.string().optional()
-      .describe('Prefix for measurement name')
+      .describe('Base name for new measurements (REW measurement naming title)')
   }).optional()
     .describe('Measurement configuration options'),
 
@@ -51,7 +51,7 @@ export interface ApiMeasureResult {
     level_unit?: string;
     sweep_start_hz?: number;
     sweep_end_hz?: number;
-    sweep_length?: number;
+    sweep_length?: string;
   };
   available_commands?: string[];
   pro_license_required?: boolean;
@@ -95,8 +95,8 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
             current_config: {
               level_db: level?.level,
               level_unit: level?.unit,
-              sweep_start_hz: sweepConfig?.startFreq,
-              sweep_end_hz: sweepConfig?.endFreq,
+              sweep_start_hz: sweepConfig?.startFrequency,
+              sweep_end_hz: sweepConfig?.endFrequency,
               sweep_length: sweepConfig?.length
             },
             available_commands: commands
@@ -128,8 +128,8 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
         // Set sweep config if any freq params provided
         if (config.start_freq_hz !== undefined || config.end_freq_hz !== undefined || config.sweep_length !== undefined) {
           const sweepConfig: SweepConfig = {};
-          if (config.start_freq_hz !== undefined) sweepConfig.startFreq = config.start_freq_hz;
-          if (config.end_freq_hz !== undefined) sweepConfig.endFreq = config.end_freq_hz;
+          if (config.start_freq_hz !== undefined) sweepConfig.startFrequency = config.start_freq_hz;
+          if (config.end_freq_hz !== undefined) sweepConfig.endFrequency = config.end_freq_hz;
           if (config.sweep_length !== undefined) sweepConfig.length = config.sweep_length;
 
           const sweepSet = await client.setSweepConfig(sweepConfig);
@@ -146,7 +146,7 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
 
         // Set naming prefix if provided
         if (config.name_prefix !== undefined && typeof client.setMeasureNaming === 'function') {
-          const namingSet = await client.setMeasureNaming({ prefix: config.name_prefix });
+          const namingSet = await client.setMeasureNaming({ title: config.name_prefix });
           if (!namingSet) allSucceeded = false;
           results.push(`Name prefix: ${namingSet ? 'set' : 'failed'}`);
         }
@@ -173,8 +173,8 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
             validated.config.sweep_length !== undefined
           ) {
             const sweepConfig: SweepConfig = {};
-            if (validated.config.start_freq_hz !== undefined) sweepConfig.startFreq = validated.config.start_freq_hz;
-            if (validated.config.end_freq_hz !== undefined) sweepConfig.endFreq = validated.config.end_freq_hz;
+            if (validated.config.start_freq_hz !== undefined) sweepConfig.startFrequency = validated.config.start_freq_hz;
+            if (validated.config.end_freq_hz !== undefined) sweepConfig.endFrequency = validated.config.end_freq_hz;
             if (validated.config.sweep_length !== undefined) sweepConfig.length = validated.config.sweep_length;
             await client.setSweepConfig(sweepConfig);
           }
@@ -182,7 +182,7 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
             await client.setMeasureNotes(validated.config.notes);
           }
           if (validated.config.name_prefix !== undefined && typeof client.setMeasureNaming === 'function') {
-            await client.setMeasureNaming({ prefix: validated.config.name_prefix });
+            await client.setMeasureNaming({ title: validated.config.name_prefix });
           }
         }
 
@@ -190,19 +190,16 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
         const result = await client.executeMeasureCommand('Measure');
 
         if (!result.success) {
-          // Check if it's a pro license issue
-          const isPro = result.status === 403 || 
-            (typeof result.data === 'string' && result.data.toLowerCase().includes('pro'));
-
+          const said = result.message ? ` REW said: "${result.message}"` : '';
           return {
             status: 'success',
             data: {
               action: 'sweep',
               success: false,
-              message: isPro 
-                ? 'Automated sweep measurements require REW Pro license'
-                : `Measurement command failed: HTTP ${result.status}`,
-              pro_license_required: isPro
+              message: result.pro_license_required
+                ? `Automated sweep measurements need a REW Pro upgrade licence; REW refused with HTTP ${result.status}.${said}`
+                : `Measurement command failed: HTTP ${result.status}.${said}`,
+              pro_license_required: result.pro_license_required
             }
           };
         }
@@ -228,9 +225,9 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
           data: {
             action: 'spl',
             success: result.success,
-            message: result.success 
+            message: result.success
               ? 'SPL measurement started'
-              : `SPL measurement failed: HTTP ${result.status}`
+              : `SPL measurement failed: HTTP ${result.status}${result.message ? `. REW said: "${result.message}"` : ''}`
           }
         };
       }

@@ -59,8 +59,10 @@ describe('executeApiGenerator', () => {
         signal: 'Pink noise',
         level: -18,
         level_unit: 'dBFS',
-        available_commands: ['Play', 'Stop'],
+        enabled: true,
+        playing: true,
       });
+      mockClient.getGeneratorCommands.mockResolvedValue(['Play', 'Stop']);
       mockClient.getGeneratorFrequency.mockResolvedValue(1000);
 
       const result = await executeApiGenerator({ action: 'status' });
@@ -80,8 +82,10 @@ describe('executeApiGenerator', () => {
         signal: 'Sine',
         level: -12,
         level_unit: 'dBFS',
-        available_commands: ['Play'],
+        enabled: true,
+        playing: false,
       });
+      mockClient.getGeneratorCommands.mockResolvedValue(['Play', 'Stop']);
       mockClient.getGeneratorFrequency.mockResolvedValue(500);
 
       const result = await executeApiGenerator({ action: 'status' });
@@ -95,9 +99,11 @@ describe('executeApiGenerator', () => {
         signal: 'unknown',
         level: 0,
         level_unit: 'dBFS',
-        available_commands: [],
+        enabled: false,
+        playing: false,
       });
-      mockClient.getGeneratorFrequency.mockResolvedValue(null);
+      mockClient.getGeneratorCommands.mockResolvedValue([]);
+      mockClient.getGeneratorFrequency.mockResolvedValue(undefined);
 
       const result = await executeApiGenerator({ action: 'status' });
 
@@ -106,13 +112,15 @@ describe('executeApiGenerator', () => {
       expect(result.data?.generator_status?.signal).toBe('unknown');
     });
 
-    it('should use signal from composed getGeneratorStatus', async () => {
+    it('should use signal from GET /generator/status', async () => {
       mockClient.getGeneratorStatus.mockResolvedValue({
         signal: 'Pink noise',
         level: -18,
         level_unit: 'dBFS',
-        available_commands: ['Play', 'Stop'],
+        enabled: true,
+        playing: true,
       });
+      mockClient.getGeneratorCommands.mockResolvedValue(['Play', 'Stop']);
       mockClient.getGeneratorFrequency.mockResolvedValue(1000);
 
       const result = await executeApiGenerator({ action: 'status' });
@@ -120,13 +128,15 @@ describe('executeApiGenerator', () => {
       expect(result.data?.generator_status?.signal).toBe('Pink noise');
     });
 
-    it('should use level from composed getGeneratorStatus', async () => {
+    it('should use level from GET /generator/status', async () => {
       mockClient.getGeneratorStatus.mockResolvedValue({
         signal: 'Pink noise',
         level: -15,
         level_unit: 'dBFS',
-        available_commands: ['Play', 'Stop'],
+        enabled: true,
+        playing: true,
       });
+      mockClient.getGeneratorCommands.mockResolvedValue(['Play', 'Stop']);
       mockClient.getGeneratorFrequency.mockResolvedValue(1000);
 
       const result = await executeApiGenerator({ action: 'status' });
