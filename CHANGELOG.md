@@ -24,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Guided manual capture** (`rew_api_capture`), which works with free REW: the
+  user presses Measure, the server finds the new measurement, the user says
+  which speaker played, and a left and right that are one speaker measured twice
+  are refused.
+- **One-call checkup** (`rew_checkup`): response, decay, reflections, left
+  against right and sub in one short list.
+- Session profiles `stereo_sub`, `stereo` and `mono`, and measuring a channel
+  again, in both session tools.
 - `rew_api_get_measurement` returns and stores `rew_record`: REW's title, date,
   notes, mic calibration and timing reference.
 - Limitations `no_mic_calibration` and `timing_reference_unknown`.

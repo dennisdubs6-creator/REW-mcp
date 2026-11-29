@@ -28,12 +28,14 @@ REW MCP Server lets an LLM control Room EQ Wizard, analyze your measurements, an
 
 ### Key capabilities
 
-- **Guided calibration** — Mic gain staging, SPL calibration to 85 dB reference, L/R/Sub measurement sessions
+- **Guided calibration** — Mic gain staging, SPL calibration to 85 dB reference, measurement sessions for L/R/Sub, L/R or one speaker
+- **One-call checkup** — Response, decay, reflections and left against right in one short ranked list
 - **Plain language analysis** — Peaks, nulls, room modes, decay, reflections and L/R symmetry; peaks and nulls come with the possible causes the data supports and what to try, and values that cannot be computed are reported as not measured
 - **Room geometry (optional)** — Give the room's dimensions with a unit, and optionally where the speakers and the listening position are; nulls are then checked against the boundary nulls those positions predict, room-mode matches use the modes both positions couple to, and early reflections are matched to the surfaces that predict their delay
 - **GLM context** — For Genelec GLM users (when you say GLM is in use, or give a pre/post pair): what GLM corrected and what it cannot
 - **Placement optimization** — One change at a time, measure after each, and a verdict per feature: improved, unchanged (under 1 dB, or twice the measured repeatability), worsened, or moved
-- **27 MCP tools** — Offline analysis plus control of REW's API: measurements, signal generator, SPL meter, RTA, EQ, and more
+- **Works with free REW** — You press Measure in REW; the server finds the sweep, asks which speaker played, and checks it. REW Pro is needed only for sweeps the assistant starts itself
+- **29 MCP tools** — Offline analysis plus control of REW's API: measurements, signal generator, SPL meter, RTA, EQ, and more
 
 ---
 
@@ -44,6 +46,7 @@ REW MCP Server lets an LLM control Room EQ Wizard, analyze your measurements, an
 - **Node.js 20+**
 - **[Room EQ Wizard](https://www.roomeqwizard.com)** running with API enabled (`-api` flag or Preferences)
 - **Measurement microphone** (calibrated preferred — UMIK-1, UMIK-2, etc.)
+- **REW Pro** only if you want the assistant to start sweeps itself. Without it you press Measure in REW and `rew_api_capture` picks the sweep up; every analysis works the same
 
 ### Install
 
@@ -93,7 +96,8 @@ Environment variables, set in the server's environment (the `env` object of the 
 You:    "Help me calibrate my studio monitors"
 
 Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
-        → measures Left, Right, Sub → analyzes the room → finds issues:
+        → asks you to press Measure for Left, then Right (or sweeps itself
+          with REW Pro) → checks the room → finds issues:
 
         1. 13.6 dB null at 87 Hz: possibly a room mode or speaker-boundary
            interference; don't boost it with EQ, try a different speaker
@@ -116,6 +120,7 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 
 | Tool | What it does |
 |------|-------------|
+| `rew_checkup` | Start here: response, decay, reflections, left against right and sub in one short list, most severe first, with what could not be assessed |
 | `rew_analyze_room` | Full-room analysis with prioritized, fixability-ranked recommendations |
 | `rew_analyze_room_modes` | Detect peaks, nulls, and correlate with theoretical room modes |
 | `rew_analyze_decay` | Decay time (T60 from a T30 or T20 fit, 20–500 Hz) from the impulse response, cut off at the measured noise floor; "not measurable" where the dynamic range is too short. Long decays are checked against response peaks when the measurement has a frequency response |
@@ -137,7 +142,8 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 | `rew_api_calibrate_spl` | Semi-automated SPL calibration to target level |
 | `rew_api_measure` | Trigger sweeps, SPL readings, or configure measurement |
 | `rew_api_measure_workflow` | Orchestrated setup + level check + calibration + measurement |
-| `rew_api_measurement_session` | Stateful L/R/Sub measurement sequence |
+| `rew_api_capture` | Guided capture of a sweep you start in REW (free REW): finds the new measurement, you say which speaker played, nothing is guessed |
+| `rew_api_measurement_session` | Stateful L/R/Sub, L/R or one-speaker sequence of sweeps it starts itself (REW Pro) |
 | `rew_api_generator` | Signal generator: pink noise, sweeps, tones |
 | `rew_api_spl_meter` | Live SPL metering (A/C/Z weighting, Slow/Fast) |
 | `rew_api_rta` | Real-time analyzer control and capture |

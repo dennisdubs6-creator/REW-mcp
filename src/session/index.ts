@@ -7,6 +7,8 @@
 export {
   SessionState,
   SessionMeasurement,
+  PendingCapture,
+  recordMeasurement,
   createSession,
   getSession,
   updateSession,
@@ -17,7 +19,11 @@ export {
 
 export {
   SequenceStep,
-  validTransitions,
+  SessionChannel,
+  SessionProfile,
+  PROFILE_CHANNELS,
+  nextChannel,
+  stepFor,
   validateTransition,
   getNextStep,
   getStepGuidance,

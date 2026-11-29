@@ -109,6 +109,7 @@ async function oneResultPerTool(): Promise<Record<string, CallToolResult>> {
     target_frequency_hz: 80,
     target_category: 'sbir'
   });
+  results.rew_checkup = await raw('rew_checkup', { left_measurement_id: ids.before, right_measurement_id: right, room_dimensions });
   return results;
 }
 
@@ -121,7 +122,7 @@ function textOf(result: CallToolResult): string {
 describe('analysis tools return structured content with a declared schema', () => {
   it('each analysis tool declares an object outputSchema; the live REW tools declare none', async () => {
     const tools = await listTools();
-    expect(ANALYSIS_TOOLS).toHaveLength(10);
+    expect(ANALYSIS_TOOLS).toHaveLength(11);
     for (const name of ANALYSIS_TOOLS) {
       expect(tools.get(name)?.outputSchema?.type, name).toBe('object');
     }

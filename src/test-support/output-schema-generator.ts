@@ -39,6 +39,7 @@ export const OUTPUT_TYPE_SOURCES: readonly OutputTypeSource[] = [
   { tool: 'rew_average_measurements', file: 'src/tools/averaging.ts', typeName: 'AveragingToolResult' },
   { tool: 'rew_analyze_room', file: 'src/tools/analyze-room.ts', typeName: 'AnalyzeRoomResult' },
   { tool: 'rew_compare_to_target', file: 'src/tools/target-compare.ts', typeName: 'TargetCompareToolResult' },
+  { tool: 'rew_checkup', file: 'src/tools/checkup.ts', typeName: 'CheckupResult' },
   { tool: 'rew_optimize_room', file: 'src/tools/optimize-room.ts', typeName: 'OptimizeRoomResult' }
 ];
 

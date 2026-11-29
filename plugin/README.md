@@ -15,7 +15,7 @@ A companion plugin for audio engineers using the [REW MCP server](../README.md).
 - REW MCP server installed and configured ([setup guide](../README.md#-getting-started))
 - [Room EQ Wizard](https://www.roomeqwizard.com) running with `-api` flag
 - Measurement microphone (calibrated preferred)
-- REW Pro license for automated sweep measurements
+- REW Pro license only for sweeps the assistant starts itself; without it you press Measure in REW and the assistant picks the sweep up
 
 ## Installation
 

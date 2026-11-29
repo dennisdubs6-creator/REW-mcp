@@ -30,6 +30,7 @@ const STEP_LABELS: Record<SequenceStep, string> = {
   measuring_left: 'Left',
   measuring_right: 'Right',
   measuring_sub: 'Sub',
+  measuring_mono: 'Speaker',
   complete: 'Done',
 };
 

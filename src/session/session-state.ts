@@ -6,15 +6,24 @@
  */
 
 import { randomUUID } from 'crypto';
+import { stepFor, type SequenceStep, type SessionChannel, type SessionProfile } from './sequence-state-machine.js';
 
 /**
  * Individual measurement within a session
  */
 export interface SessionMeasurement {
   uuid?: string;              // REW measurement UUID, assigned after measurement
+  measurement_id?: string;    // Store ID, when the measurement was also fetched into the server
   name: string;               // Auto-generated name (e.g., "Left Speaker")
-  channel: 'left' | 'right' | 'sub';
+  channel: SessionChannel;
   timestamp: number;          // Unix timestamp (ms)
+}
+
+/** A manual measurement the session is waiting for. */
+export interface PendingCapture {
+  channel: SessionChannel;    // The channel the user was asked to measure
+  known_uuids: string[];      // REW's measurements when the wait was set up; anything else is new
+  armed_at: number;           // Unix timestamp (ms)
 }
 
 /**
@@ -23,10 +32,12 @@ export interface SessionMeasurement {
 export interface SessionState {
   session_id: string;                   // UUID
   created_at: number;                   // Unix timestamp (ms)
-  sequence_step: 'idle' | 'measuring_left' | 'measuring_right' | 'measuring_sub' | 'complete';
+  profile: SessionProfile;              // Which channels the session measures
+  sequence_step: SequenceStep;
   measurements: SessionMeasurement[];
   target_spl?: number;                  // Optional, from calibration (dB SPL)
   notes?: string;                       // User description
+  pending_capture?: PendingCapture;     // Set while waiting for a manual measurement
 }
 
 /**
@@ -38,12 +49,14 @@ const activeSessions = new Map<string, SessionState>();
  * Create a new measurement session
  *
  * @param notes - Optional user description of the session
+ * @param profile - Which channels it measures (default: left, right and sub)
  * @returns Newly created session state
  */
-export function createSession(notes?: string): SessionState {
+export function createSession(notes?: string, profile: SessionProfile = 'stereo_sub'): SessionState {
   const session: SessionState = {
     session_id: randomUUID(),
     created_at: Date.now(),
+    profile,
     sequence_step: 'idle',
     measurements: [],
     notes
@@ -99,6 +112,20 @@ export function updateSession(
 
   activeSessions.set(sessionId, updated);
   return updated;
+}
+
+/**
+ * Record a channel's measurement and move the session to the step it is now
+ * at. A channel measured before is replaced (a retry); REW keeps the old one.
+ */
+export function recordMeasurement(sessionId: string, measurement: SessionMeasurement): SessionState {
+  const session = getSession(sessionId);
+  const measurements = [...session.measurements.filter(m => m.channel !== measurement.channel), measurement];
+  return updateSession(sessionId, {
+    measurements,
+    sequence_step: stepFor(session.profile, measurements.map(m => m.channel)),
+    pending_capture: undefined
+  });
 }
 
 /**
