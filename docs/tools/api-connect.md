@@ -61,9 +61,9 @@ Alternatively, launch REW from terminal with the `-api` flag:
 
 Returns connection status:
 - `status` - "connected" or "error"
-- `rew_version` - REW version string
-- `measurements_available` - Number of measurements in REW
-- `api_capabilities` - Pro features, blocking mode availability
+- `rew_version` - REW version string from `GET /version` (e.g. `"5.40 Beta 153"`); absent if REW does not answer it
+- `measurements_available` - Number of measurements in REW. Both the keyed object REW 5.40 (API 0.9.9) returns from `GET /measurements` and the array older versions return are counted. Any other response fails the connection with a message saying what was received.
+- `api_capabilities` - Pro features, blocking mode availability. REW's API does not report the licence, so `pro_features` is always `false`; a Pro-only command answers with a licence error instead.
 - `error_message` - Why the connection failed (on `status: "error"`)
 - `diagnostics` - Connection diagnostics (see below)
 

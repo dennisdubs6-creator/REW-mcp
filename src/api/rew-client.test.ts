@@ -25,18 +25,18 @@ describe('REWApiClient', () => {
       server.use(
         http.get('http://127.0.0.1:4735/doc.json', () => {
           return HttpResponse.json({
-            info: { version: '5.30.9' },
-            openapi: '3.0.0',
+            info: { version: '0.9.9' },
             paths: {}
           });
         }),
+        // REW 0.9.9 shape: an object keyed by measurement index
         http.get('http://127.0.0.1:4735/measurements', () => {
-          return HttpResponse.json([
-            { uuid: 'test-1', name: 'Left', type: 'SPL' }
-          ]);
+          return HttpResponse.json({
+            '1': { title: 'Example sweep', notes: 'example note', date: '2026-01-02T10:00:00Z', uuid: 'test-1' }
+          });
         }),
-        http.get('http://127.0.0.1:4735/application', () => {
-          return HttpResponse.json({ version: '5.30.9', proFeatures: true });
+        http.get('http://127.0.0.1:4735/version', () => {
+          return HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' });
         }),
         http.get('http://127.0.0.1:4735/application/blocking', () => {
           return new HttpResponse(null, { status: 200 });
@@ -47,9 +47,10 @@ describe('REWApiClient', () => {
       const status = await client.connect();
 
       expect(status.connected).toBe(true);
-      expect(status.rew_version).toBe('5.30.9');
+      expect(status.rew_version).toBe('5.40 Beta 153');
       expect(status.measurements_available).toBe(1);
-      expect(status.api_capabilities.pro_features).toBe(true);
+      // REW 0.9.9 reports no licence information
+      expect(status.api_capabilities.pro_features).toBe(false);
     });
 
     it('should return error status when REW not running (connection refused)', async () => {
@@ -103,10 +104,10 @@ describe('REWApiClient', () => {
     it('should return measurement list when successful', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/measurements', () => {
-          return HttpResponse.json([
-            { uuid: 'uuid-1', name: 'Left Main', type: 'SPL', index: 0 },
-            { uuid: 'uuid-2', name: 'Right Main', type: 'SPL', index: 1 }
-          ]);
+          return HttpResponse.json({
+            '1': { title: 'Left Main', notes: '', date: '2026-01-02T10:00:00Z', uuid: 'uuid-1' },
+            '2': { title: 'Right Main', notes: '', date: '2026-01-02T10:05:00Z', uuid: 'uuid-2' }
+          });
         })
       );
 
@@ -116,12 +117,13 @@ describe('REWApiClient', () => {
       expect(measurements).toHaveLength(2);
       expect(measurements[0].uuid).toBe('uuid-1');
       expect(measurements[0].name).toBe('Left Main');
+      expect(measurements[0].index).toBe(1);
     });
 
     it('should return empty array when no measurements exist', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/measurements', () => {
-          return HttpResponse.json([]);
+          return HttpResponse.json({});
         })
       );
 
@@ -132,7 +134,7 @@ describe('REWApiClient', () => {
       expect(Array.isArray(measurements)).toBe(true);
     });
 
-    it('should return empty array on network error (graceful degradation)', async () => {
+    it('should throw on network error rather than report no measurements', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/measurements', () => {
           return HttpResponse.error();
@@ -140,9 +142,7 @@ describe('REWApiClient', () => {
       );
 
       const client = new REWApiClient();
-      const measurements = await client.listMeasurements();
-
-      expect(measurements).toHaveLength(0);
+      await expect(client.listMeasurements()).rejects.toMatchObject({ code: 'CONNECTION_REFUSED' });
     });
   });
 
@@ -150,12 +150,13 @@ describe('REWApiClient', () => {
     it('should return measurement data when found', async () => {
       server.use(
         http.get('http://127.0.0.1:4735/measurements/:uuid', ({ params }) => {
+          // REW 0.9.9 MeasurementSummary: `title`, no `name`
           return HttpResponse.json({
+            title: 'Left Main',
+            notes: 'Test measurement',
+            date: '2026-01-21T10:00:00Z',
             uuid: params.uuid,
-            name: 'Left Main',
-            sampleRate: 48000,
-            startTime: '2026-01-21T10:00:00Z',
-            notes: 'Test measurement'
+            sampleRate: 48000
           });
         })
       );
@@ -489,9 +490,8 @@ describe('REWApiClient', () => {
         })
       );
       const client = new REWApiClient();
-      // Client handles JSON parse errors by returning empty array (graceful degradation)
-      const measurements = await client.listMeasurements();
-      expect(measurements).toEqual([]);
+      // An unreadable body is an error, not an empty list
+      await expect(client.listMeasurements()).rejects.toBeInstanceOf(REWApiError);
     });
 
     it('should handle empty measurement list gracefully', async () => {
@@ -1240,10 +1240,10 @@ describe('REWApiClient', () => {
           return HttpResponse.json({ info: { version: '5.30.9' }, openapi: '3.0.0' });
         }),
         http.get('http://127.0.0.1:4735/measurements', () => {
-          return HttpResponse.json([]);
+          return HttpResponse.json({});
         }),
-        http.get('http://127.0.0.1:4735/application', () => {
-          return new HttpResponse(null, { status: 404 });
+        http.get('http://127.0.0.1:4735/version', () => {
+          return HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' });
         }),
         http.get('http://127.0.0.1:4735/application/blocking', () => {
           return new HttpResponse(null, { status: 404 });

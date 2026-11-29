@@ -47,6 +47,27 @@ export const MeasurementInfoSchema = z.object({
 
 export type MeasurementInfo = z.infer<typeof MeasurementInfoSchema>;
 
+/**
+ * One entry of `GET /measurements` as REW sends it. REW 0.9.9 sends a
+ * `MeasurementSummary` (`title`, `uuid`, `date`, `notes`, …) keyed by index;
+ * older versions sent an array with `name`. Every field is optional here and
+ * the client maps the entry to {@link MeasurementInfo}.
+ */
+export const MeasurementSummarySchema = z.object({
+  uuid: z.string().optional(),
+  id: z.string().optional(),
+  name: z.string().optional(),
+  title: z.string().optional(),
+  index: z.number().optional(),
+  type: z.string().optional(),
+  has_ir: z.boolean().optional(),
+  has_fr: z.boolean().optional(),
+  hasImpulse: z.boolean().optional(),
+  hasFrequencyResponse: z.boolean().optional()
+}).passthrough();
+
+export type MeasurementSummary = z.infer<typeof MeasurementSummarySchema>;
+
 // Array of measurements
 export const MeasurementArraySchema = z.array(MeasurementInfoSchema);
 

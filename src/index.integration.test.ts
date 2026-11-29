@@ -184,8 +184,8 @@ describe('MCP Server Integration', () => {
         http.get('http://127.0.0.1:4735/measurements', () => {
           return HttpResponse.json([]);
         }),
-        http.get('http://127.0.0.1:4735/application', () => {
-          return new HttpResponse(null, { status: 404 });
+        http.get('http://127.0.0.1:4735/version', () => {
+          return HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' });
         }),
         http.get('http://127.0.0.1:4735/application/blocking', () => {
           return new HttpResponse(null, { status: 404 });
@@ -353,13 +353,14 @@ describe('MCP Server Integration', () => {
           });
         }),
         http.get('http://127.0.0.1:4735/measurements', () => {
-          return HttpResponse.json([
-            { uuid: 'uuid-1', name: 'Left Main', type: 'SPL', index: 0 },
-            { uuid: 'uuid-2', name: 'Right Main', type: 'SPL', index: 1 }
-          ]);
+          // REW 0.9.9 shape: an object keyed by measurement index
+          return HttpResponse.json({
+            '1': { title: 'Left Main', notes: '', date: '2026-01-02T10:00:00Z', uuid: 'uuid-1' },
+            '2': { title: 'Right Main', notes: '', date: '2026-01-02T10:05:00Z', uuid: 'uuid-2' }
+          });
         }),
-        http.get('http://127.0.0.1:4735/application', () => {
-          return HttpResponse.json({ version: '5.30.9', proFeatures: false });
+        http.get('http://127.0.0.1:4735/version', () => {
+          return HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' });
         }),
         http.get('http://127.0.0.1:4735/application/blocking', () => {
           return new HttpResponse(null, { status: 200 });
@@ -399,8 +400,8 @@ describe('MCP Server Integration', () => {
         http.get('http://127.0.0.1:4735/measurements', () => {
           return HttpResponse.json([{ uuid: 'uuid-1', name: 'Test' }]);
         }),
-        http.get('http://127.0.0.1:4735/application', () => {
-          return new HttpResponse(null, { status: 404 });
+        http.get('http://127.0.0.1:4735/version', () => {
+          return HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' });
         }),
         http.get('http://127.0.0.1:4735/application/blocking', () => {
           return new HttpResponse(null, { status: 404 });
@@ -438,8 +439,8 @@ describe('MCP Server Integration', () => {
         http.get('http://127.0.0.1:4735/measurements', () => {
           return HttpResponse.json([]);
         }),
-        http.get('http://127.0.0.1:4735/application', () => {
-          return new HttpResponse(null, { status: 404 });
+        http.get('http://127.0.0.1:4735/version', () => {
+          return HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' });
         }),
         http.get('http://127.0.0.1:4735/application/blocking', () => {
           return new HttpResponse(null, { status: 404 });
@@ -465,8 +466,8 @@ describe('MCP Server Integration', () => {
         http.get('http://127.0.0.1:4735/measurements', () => {
           return HttpResponse.json([]);
         }),
-        http.get('http://127.0.0.1:4735/application', () => {
-          return new HttpResponse(null, { status: 404 });
+        http.get('http://127.0.0.1:4735/version', () => {
+          return HttpResponse.json({ message: '5.40 Beta 153 API 0.9.9' });
         }),
         http.get('http://127.0.0.1:4735/application/blocking', () => {
           return new HttpResponse(null, { status: 404 });

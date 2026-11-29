@@ -9,7 +9,8 @@ import { decodeREWFloatArray } from './base64-decoder.js';
 import type { FrequencyResponseData, ImpulseResponseData, GroupDelayData, DistortionData } from '../types/index.js';
 import { REWApiError } from './rew-api-error.js';
 import {
-  MeasurementInfoSchema,
+  MeasurementSummarySchema,
+  type MeasurementSummary,
   InputCalibrationSchema,
   ImpulseResponseSchema,
   WaterfallSchema,
@@ -91,6 +92,88 @@ interface REWApiResponse {
   status: number;
   data?: unknown;
   error?: string;
+}
+
+/** Short description of an unrecognised response body, for error messages. */
+function describeReceived(data: unknown): string {
+  if (data === null) return 'null';
+  if (typeof data === 'string') {
+    return `the text ${JSON.stringify(data.length > 120 ? `${data.slice(0, 120)}…` : data)}`;
+  }
+  if (typeof data !== 'object') return `${typeof data} ${JSON.stringify(data)}`;
+  const keys = Object.keys(data);
+  const shown = keys.slice(0, 5).map(k => JSON.stringify(k)).join(', ');
+  return `an object with keys ${shown}${keys.length > 5 ? `, … (${keys.length} keys)` : ''}`;
+}
+
+function toMeasurementInfo(entry: MeasurementSummary, fallbackIndex: number, fallbackUuid: string): MeasurementInfo {
+  return {
+    uuid: entry.uuid || entry.id || fallbackUuid,
+    name: entry.name || entry.title || `Measurement ${fallbackIndex}`,
+    index: entry.index ?? fallbackIndex,
+    type: entry.type || 'unknown',
+    has_ir: entry.has_ir ?? (entry.hasImpulse !== false),
+    has_fr: entry.has_fr ?? (entry.hasFrequencyResponse !== false)
+  };
+}
+
+/**
+ * Parse the body of `GET /measurements`.
+ *
+ * REW 0.9.9 returns an object keyed by measurement index
+ * (`{"1": {"title": …, "uuid": …}}`); older versions return an array. The
+ * keyed form is returned in index order. Any other body throws
+ * `INVALID_RESPONSE` naming what was received; it is never read as an empty list.
+ */
+export function parseMeasurementList(data: unknown): MeasurementInfo[] {
+  const invalid = (): never => {
+    throw new REWApiError(
+      `Unrecognised response from GET /measurements: expected an array or an object keyed by measurement index, received ${describeReceived(data)}`,
+      'INVALID_RESPONSE',
+      200
+    );
+  };
+
+  if (Array.isArray(data)) {
+    return data.map((m: unknown, index: number) => {
+      const parsed = MeasurementSummarySchema.safeParse(m);
+      if (!parsed.success) {
+        // Malformed entry: keep what can be read, claim no data
+        const raw = (typeof m === 'object' && m !== null ? m : {}) as Record<string, unknown>;
+        return {
+          uuid: String(raw.uuid ?? raw.id ?? `measurement-${index}`),
+          name: String(raw.name ?? raw.title ?? `Measurement ${index + 1}`),
+          index,
+          type: 'unknown',
+          has_ir: false,
+          has_fr: false
+        };
+      }
+      return toMeasurementInfo({ ...parsed.data, index: parsed.data.index ?? index }, index + 1, `measurement_${index}`);
+    });
+  }
+
+  if (typeof data !== 'object' || data === null) {
+    return invalid();
+  }
+
+  const entries = Object.entries(data as Record<string, unknown>);
+  const measurements = entries.map(([key, value]) => {
+    const parsed = MeasurementSummarySchema.safeParse(value);
+    if (!/^[1-9]\d*$/.test(key) || !parsed.success) {
+      return invalid();
+    }
+    const index = Number(key);
+    return toMeasurementInfo({ ...parsed.data, index }, index, key);
+  });
+  return measurements.sort((a, b) => a.index - b.index);
+}
+
+/** REW version from `GET /version` (`{"message": "5.40 Beta 153 API 0.9.9"}`), without the API part. */
+function parseRewVersion(data: unknown): string | undefined {
+  const message = (data as Record<string, unknown> | undefined)?.message;
+  if (typeof message !== 'string' || message.trim() === '') return undefined;
+  return message.replace(/\s+API\s+\S+\s*$/, '').trim();
 }
 
 /**
@@ -292,12 +375,7 @@ export class REWApiClient {
         };
       }
 
-      // Extract API version from OpenAPI spec
-      const apiVersion = (healthCheck.data as Record<string, unknown>)?.info ?
-        ((healthCheck.data as Record<string, unknown>).info as Record<string, unknown>).version as string :
-        undefined;
-
-      // Verify we can access measurements endpoint (this is more reliable than /application)
+      // Verify we can access measurements endpoint
       const measurementsResponse = await this.request('GET', '/measurements');
       
       if (measurementsResponse.status === 404) {
@@ -318,15 +396,23 @@ export class REWApiClient {
         };
       }
 
-      const measurementCount = Array.isArray(measurementsResponse.data) 
-        ? measurementsResponse.data.length 
-        : 0;
+      let measurementCount: number;
+      try {
+        measurementCount = parseMeasurementList(measurementsResponse.data).length;
+      } catch (error) {
+        return {
+          connected: false,
+          measurements_available: 0,
+          api_capabilities: { pro_features: false, blocking_mode: false },
+          error_message: error instanceof Error ? error.message : 'Unrecognised response from GET /measurements'
+        };
+      }
 
-      // Try to get application info (optional - may not exist in all versions)
-      const appResponse = await this.request('GET', '/application');
-      const appData = appResponse.data as Record<string, unknown> | undefined;
-      const rewVersion = appResponse.status === 200 ? (appData?.version as string) : apiVersion;
-      const hasProFeatures = appResponse.status === 200 ? ((appData?.proFeatures as boolean) || false) : false;
+      // REW reports its version as {"message": "5.40 Beta 153 API 0.9.9"}.
+      // Nothing in REW 0.9.9's API reports whether a Pro licence is present.
+      const versionResponse = await this.request('GET', '/version');
+      const rewVersion = versionResponse.status === 200 ? parseRewVersion(versionResponse.data) : undefined;
+      const hasProFeatures = false;
 
       // Check for blocking mode capability (optional)
       const blockingResponse = await this.request('GET', '/application/blocking');
@@ -426,32 +512,11 @@ export class REWApiClient {
   async listMeasurements(): Promise<MeasurementInfo[]> {
     const response = await this.request('GET', '/measurements');
 
-    if (response.status !== 200 || !Array.isArray(response.data)) {
-      return [];
+    if (response.status !== 200) {
+      this.handleResponseError(response, 'Measurement list');
     }
 
-    return response.data.map((m: unknown, index: number) => {
-      const parsed = MeasurementInfoSchema.safeParse(m);
-      if (!parsed.success) {
-        // Fallback for malformed data
-        return {
-          uuid: String((m as Record<string, unknown>)?.uuid ?? (m as Record<string, unknown>)?.id ?? `measurement-${index}`),
-          name: String((m as Record<string, unknown>)?.name ?? `Measurement ${index + 1}`),
-          index,
-          type: 'unknown',
-          has_ir: false,
-          has_fr: false
-        };
-      }
-      return {
-        uuid: parsed.data.uuid || parsed.data.id || `measurement_${index}`,
-        name: parsed.data.name || `Measurement ${index + 1}`,
-        index: parsed.data.index ?? index,
-        type: parsed.data.type || 'unknown',
-        has_ir: parsed.data.has_ir ?? (parsed.data.hasImpulse !== false),
-        has_fr: parsed.data.has_fr ?? (parsed.data.hasFrequencyResponse !== false)
-      };
-    });
+    return parseMeasurementList(response.data);
   }
 
   /**
@@ -468,7 +533,7 @@ export class REWApiClient {
 
     return {
       uuid: (data.uuid as string) || uuid,
-      name: (data.name as string) || 'Unknown',
+      name: (data.name as string) || (data.title as string) || 'Unknown',
       metadata: {
         sample_rate_hz: data.sampleRate as number | undefined,
         start_time: data.startTime as string | undefined,

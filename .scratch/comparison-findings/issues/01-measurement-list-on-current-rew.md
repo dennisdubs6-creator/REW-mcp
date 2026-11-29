@@ -6,7 +6,7 @@ See `.scratch/comparison-findings/spec.md`: "Problem Statement" group 1 and "Tes
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Where:**
 - `src/api/rew-client.ts`: `connect` (around `:321-330`) and `listMeasurements` (`:425-455`).
@@ -14,14 +14,14 @@ See `.scratch/comparison-findings/spec.md`: "Problem Statement" group 1 and "Tes
 - `src/api/rew-client.test.ts`: the mocks.
 - `src/tools/api-connect.ts`, `src/tools/api-list-measurements.ts`.
 
-- [ ] Given the object REW 0.9.9 returns from `GET /measurements`, keyed by index (`{"1": {"title": …, "uuid": …, "date": …, "notes": …}}`), the list has one entry per measurement, with its `uuid`, its index from the key, and its `title` as the name.
-- [ ] The array form older REW versions return is still accepted.
-- [ ] A 200 response that is neither form is an error that says what was received. It is not an empty list.
-- [ ] Connect reports the measurement count from either form.
-- [ ] Connect takes REW's version from `GET /version` and no longer calls `GET /application`.
-- [ ] `getMeasurement` uses `title` for the name when REW gives no `name`, so a fetched measurement is not called "Unknown".
-- [ ] The mocks use the shapes REW 0.9.9 returns, with made-up titles and notes.
-- [ ] The full suite and lint pass.
+- [x] Given the object REW 0.9.9 returns from `GET /measurements`, keyed by index (`{"1": {"title": …, "uuid": …, "date": …, "notes": …}}`), the list has one entry per measurement, with its `uuid`, its index from the key, and its `title` as the name.
+- [x] The array form older REW versions return is still accepted.
+- [x] A 200 response that is neither form is an error that says what was received. It is not an empty list.
+- [x] Connect reports the measurement count from either form.
+- [x] Connect takes REW's version from `GET /version` and no longer calls `GET /application`.
+- [x] `getMeasurement` uses `title` for the name when REW gives no `name`, so a fetched measurement is not called "Unknown".
+- [x] The mocks use the shapes REW 0.9.9 returns, with made-up titles and notes.
+- [x] The full suite and lint pass.
 
 ## Comments
 
