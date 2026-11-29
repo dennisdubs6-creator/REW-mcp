@@ -184,9 +184,26 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
           "acceptance_note": { "type": "string" }
         },
         "required": ["glm_calibration_quality", "system_readiness"]
+      },
+      "human_judgment_required": {
+        "type": "boolean",
+        "const": true,
+        "description": "Always true: the output is advice for a person to weigh, never a decision (docs/guardrails.md)"
+      },
+      "confidence_limitations": {
+        "type": "array",
+        "description": "What was missing or weak in this call (low resolution, one position, missing inputs, values not measurable), derived from its inputs and results; see docs/guardrails.md",
+        "items": {
+          "type": "object",
+          "properties": {
+            "code": { "type": "string" },
+            "detail": { "type": "string" }
+          },
+          "required": ["code", "detail"]
+        }
       }
     },
-    "required": ["interpretation_type", "analysis_confidence"]
+    "required": ["interpretation_type", "analysis_confidence", "human_judgment_required", "confidence_limitations"]
   }
 }
 ```
@@ -295,7 +312,18 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
     "system_readiness": "ready_with_caveats",
     "primary_recommendation": "Consider speaker or listening position adjustment to address 80 Hz null",
     "acceptance_note": "Current state is acceptable for most work. The 80 Hz null may affect bass accuracy in that specific frequency region."
-  }
+  },
+  "human_judgment_required": true,
+  "confidence_limitations": [
+    {
+      "code": "single_measurement_position",
+      "detail": "Based on one microphone position (meas_L_post_glm): below the transition frequency the response changes from seat to seat, so what holds here may not hold a short distance away. A spatial average of several positions (rew_average_measurements) shows what is consistent."
+    },
+    {
+      "code": "causes_not_confirmed",
+      "detail": "No cause is confirmed for 1 of 1 peak(s)/null(s): every candidate is graded only 'possible' (no tool takes speaker-to-boundary distances). Treat the causes as hypotheses to test by changing one thing and re-measuring."
+    }
+  ]
 }
 ```
 

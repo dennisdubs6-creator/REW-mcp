@@ -10,6 +10,8 @@ import type { ToolResponse, FrequencyBandAnalysis, ComparisonType, AssessmentVer
 import { tuiEventBus } from '../events/index.js';
 import { bandStats } from '../analysis/band-stats.js';
 import { LR_DEVIATION_DB, LR_RANGE_DIFFERENCE_DB } from '../analysis/rules.js';
+import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
+import { guardrailFields, limitation } from '../interpretation/guardrails.js';
 
 // Input schema
 export const CompareInputSchema = z.object({
@@ -24,7 +26,7 @@ export const CompareInputSchema = z.object({
 
 export type CompareInput = z.infer<typeof CompareInputSchema>;
 
-export interface CompareResult {
+export interface CompareResult extends GuardrailFields {
   comparison_id: string;
   comparison_type: ComparisonType;
   measurements_compared: Array<{
@@ -44,6 +46,7 @@ export interface CompareResult {
     };
   };
   analysis_confidence: ConfidenceLevel;
+  /** The `detail` of each `confidence_limitations` entry (kept for existing clients). */
   analysis_limitations: string[];
 }
 
@@ -181,6 +184,7 @@ export async function executeCompare(input: CompareInput): Promise<ToolResponse<
     
     const freqRange = validated.frequency_range_hz;
     const bandAnalysis: FrequencyBandAnalysis[] = [];
+    const bandsWithoutData: string[] = [];
     
     for (const band of bands) {
       // Skip if outside requested range
@@ -193,6 +197,7 @@ export async function executeCompare(input: CompareInput): Promise<ToolResponse<
 
       // Skip bands where either measurement has no data points
       if (refStats.count === 0 || compStats.count === 0) {
+        bandsWithoutData.push(`${band.name} (${band.range[0]}-${band.range[1]} Hz)`);
         continue;
       }
       
@@ -248,18 +253,26 @@ export async function executeCompare(input: CompareInput): Promise<ToolResponse<
       timestamp: new Date().toISOString()
     });
 
-    const limitations = [
-      ...refMeasurement.data_quality.warnings.map(w => w.message),
-      ...compMeasurement.data_quality.warnings.map(w => w.message)
-    ];
+    const gaps: ConfidenceLimitation[] = [];
     if (validated.measurement_ids.length > 2) {
-      limitations.push(
+      gaps.push(limitation(
+        'partial_comparison',
         `Band-by-band delta evaluated primary pair (${refMeasurement.id} vs ${compMeasurement.id}); ${validated.measurement_ids.length - 2} additional measurement(s) listed for context.`
-      );
+      ));
     }
     if (bandAnalysis.length === 0) {
-      limitations.push('No overlapping frequency bands contained data in both measurements within the requested range.');
+      gaps.push(limitation('partial_comparison', 'No overlapping frequency bands contained data in both measurements within the requested range.'));
+    } else if (bandsWithoutData.length > 0) {
+      gaps.push(limitation(
+        'partial_range',
+        `Not compared, for lack of data in both measurements: ${bandsWithoutData.join(', ')}.`
+      ));
     }
+    const guardrails = guardrailFields({
+      frequencyResponses: [refMeasurement, compMeasurement],
+      listeningPosition: compMeasurement,
+      gaps
+    });
 
     const result: CompareResult = {
       comparison_id: comparisonId,
@@ -277,7 +290,8 @@ export async function executeCompare(input: CompareInput): Promise<ToolResponse<
         }
       },
       analysis_confidence: refMeasurement.data_quality.confidence,
-      analysis_limitations: limitations
+      analysis_limitations: guardrails.confidence_limitations.map(l => l.detail),
+      ...guardrails
     };
     
     tuiEventBus.emit('analysis:comparison_complete', {

@@ -77,6 +77,22 @@ Returns deviation analysis:
 - `worst_deviations` - `frequency_hz`, `deviation_db`, `type` (`peak`/`null`); up to 5 distinct features (one entry per contiguous run deviating at least 1 dB in the same direction, at its most extreme point), largest first
 - `overall_grade` - excellent/good/acceptable/needs_work/poor
 - `recommendations` - Suggested improvements
+- `human_judgment_required` - Always `true` (docs/guardrails.md)
+- `confidence_limitations` - `{ code, detail }` entries for what was missing or weak in this call: low resolution, one microphone position, `alignment_fallback` (no measurement points in `alignment_range_hz`, so the whole measurement was used), `partial_range` (the measurement covers less of `evaluation_range_hz` than asked, by more than a sixth of an octave at either end). Derived from the call; an averaged, high-resolution measurement covering the range gives an empty list.
+
+Example (a 12 points-per-octave subwoofer measurement, 20-190 Hz, against the default ranges):
+
+```json
+{
+  "human_judgment_required": true,
+  "confidence_limitations": [
+    { "code": "low_frequency_resolution", "detail": "sub_meas: Peaks may be missed: the measurement has 12 points per octave, below the 24 needed to resolve narrow peaks and nulls; some may be absent or shallower than they are. Re-export from REW at a higher resolution (e.g. 1/48 octave)." },
+    { "code": "single_measurement_position", "detail": "Based on one microphone position (sub_meas): below the transition frequency the response changes from seat to seat, so what holds here may not hold a short distance away. A spatial average of several positions (rew_average_measurements) shows what is consistent." },
+    { "code": "alignment_fallback", "detail": "The measurement has no points in the alignment band 500-2000 Hz, so its level was aligned on the whole measurement instead; above/below-target readings then depend on its overall balance. Choose an alignment_range_hz inside the measured range." },
+    { "code": "partial_range", "detail": "Only 20-190 Hz of the requested 20-20000 Hz evaluation range is measured; the grade covers that part only." }
+  ]
+}
+```
 
 If no measurement point falls inside `evaluation_range_hz` (a range outside
 the measurement, or min above max), there is nothing to grade: the tool returns

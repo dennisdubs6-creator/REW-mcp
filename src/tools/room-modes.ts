@@ -20,6 +20,8 @@ import { nullAsIssue, peakAsIssue } from '../interpretation/peaks-nulls-interpre
 import { DETECTION_THRESHOLDS, FREQUENCY_RANGES } from '../analysis/rules.js';
 import type { ToolResponse, DetectedPeak, DetectedNull, TheoreticalMode } from '../types/index.js';
 import type { IssueList } from '../types/issues.js';
+import type { GuardrailFields } from '../types/guardrails.js';
+import { guardrailFields } from '../interpretation/guardrails.js';
 import { RoomDimensionsInputSchema, roomDimensionsInMetres } from './room-dimensions.js';
 
 // Input schema
@@ -38,7 +40,7 @@ export const RoomModesInputSchema = z.object({
 
 export type RoomModesInput = z.infer<typeof RoomModesInputSchema>;
 
-export interface RoomModesResult {
+export interface RoomModesResult extends GuardrailFields {
   measurement_id: string;
   analysis_type: 'room_mode_analysis';
   analysis_confidence: string;
@@ -194,7 +196,14 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
         glm_addressable_issues: glmAddressable,
         placement_sensitive_issues: placementSensitive,
         recommended_priority: recommendations
-      }
+      },
+      ...guardrailFields({
+        frequencyResponses: [measurement],
+        listeningPosition: measurement,
+        roomDimensionsGiven: dimensionsM !== undefined,
+        causes: [...correlatedPeaks, ...nulls].map(f => f.causes),
+        features: detected.list.issues
+      })
     };
     
     return {

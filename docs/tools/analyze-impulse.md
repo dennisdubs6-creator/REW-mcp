@@ -172,9 +172,26 @@ Analyzes the impulse response of a stored measurement to detect early reflection
           }
         },
         "required": ["reflection_quality"]
+      },
+      "human_judgment_required": {
+        "type": "boolean",
+        "const": true,
+        "description": "Always true: the output is advice for a person to weigh, never a decision (docs/guardrails.md)"
+      },
+      "confidence_limitations": {
+        "type": "array",
+        "description": "What was missing or weak in this call (low resolution, one position, missing inputs, values not measurable), derived from its inputs and results; see docs/guardrails.md",
+        "items": {
+          "type": "object",
+          "properties": {
+            "code": { "type": "string" },
+            "detail": { "type": "string" }
+          },
+          "required": ["code", "detail"]
+        }
       }
     },
-    "required": ["measurement_id", "analysis_type", "analysis_confidence"]
+    "required": ["measurement_id", "analysis_type", "analysis_confidence", "human_judgment_required", "confidence_limitations"]
   }
 }
 ```
@@ -315,7 +332,14 @@ IR is normalised
         "impact": "Reduce comb filtering and improve clarity"
       }
     ]
-  }
+  },
+  "human_judgment_required": true,
+  "confidence_limitations": [
+    {
+      "code": "reflection_source_unconfirmed",
+      "detail": "Each reflection's likely_source is estimated from its path length alone (no room geometry or speaker and listener positions are inputs), so the surface is a guess to confirm, for example with a mirror at the reflection point, before treating it."
+    }
+  ]
 }
 ```
 

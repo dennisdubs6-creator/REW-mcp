@@ -4,9 +4,9 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Each advice-producing tool's output includes human_judgment_required: true
-- [ ] Each includes a confidence-limitations list that reflects the inputs that were missing or weak
-- [ ] A test covers every advice-producing tool
-- [ ] Full suite and lint pass
+- [x] Each advice-producing tool's output includes human_judgment_required: true
+- [x] Each includes a confidence-limitations list that reflects the inputs that were missing or weak
+- [x] A test covers every advice-producing tool
+- [x] Full suite and lint pass

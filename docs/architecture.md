@@ -28,7 +28,7 @@ Signal-processing and acoustics algorithms for averaging, decay, peaks and nulls
 
 ### `src/interpretation/`
 
-Plain-language interpretation and prioritization layers that convert raw metrics into user-facing guidance.
+Plain-language interpretation and prioritization layers that convert raw metrics into user-facing guidance. `guardrails.ts` builds the `human_judgment_required` and `confidence_limitations` fields every advice-producing tool output carries (docs/guardrails.md).
 
 ### `src/optimization/`
 

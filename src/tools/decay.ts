@@ -13,10 +13,13 @@ import {
   classifyDecaySeverity,
   detectIssues
 } from '../analysis/index.js';
+import { DECAY_CONFIDENCE_RANGE_DB } from '../analysis/decay.js';
 import type { DecayMethod, NoiseFloorEstimate } from '../analysis/index.js';
 import type { ToolResponse, ProblematicDecay, ConfidenceLevel, DetectedPeak } from '../types/index.js';
 import type { CannotAssess } from '../types/availability.js';
 import { tuiEventBus } from '../events/index.js';
+import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
+import { guardrailFields, limitation } from '../interpretation/guardrails.js';
 
 // Input schema
 export const DecayInputSchema = z.object({
@@ -54,7 +57,7 @@ export type DecayFinding = Omit<ProblematicDecay, 'correlated_peak'> & DecayQual
   correlated_peak?: CorrelatedPeak;
 };
 
-export interface DecayResult {
+export interface DecayResult extends GuardrailFields {
   measurement_id: string;
   analysis_type: 'decay_analysis';
   analysis_confidence: ConfidenceLevel;
@@ -280,6 +283,8 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
         note: p.likely_cause
       }));
     
+    const noiseFloor = roundNoiseFloor(analyzeDecayCurve(measurement.impulse_response).noise_floor);
+
     const result: DecayResult = {
       measurement_id: validated.measurement_id,
       analysis_type: 'decay_analysis',
@@ -289,7 +294,7 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
         source: 'impulse_response',
         mode: 'schroeder_integration_truncated_at_noise_floor'
       },
-      noise_floor: roundNoiseFloor(analyzeDecayCurve(measurement.impulse_response).noise_floor),
+      noise_floor: noiseFloor,
       peak_correlation: peakCorrelation,
       problematic_frequencies: problematic,
       acceptable_frequencies: acceptable,
@@ -301,7 +306,12 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
         dominant_problem: problematic.length > 0 ? problematic[0].likely_cause : undefined,
         average_bass_t60_seconds: avgBassT60
       },
-      recommendations
+      recommendations,
+      ...guardrailFields({
+        impulseResponses: [measurement],
+        listeningPosition: measurement,
+        gaps: decayGaps(testFrequencies.length, notMeasurable, [...problematic, ...acceptable], noiseFloor, peakCorrelation)
+      })
     };
     
     tuiEventBus.emit('analysis:decay_complete', {
@@ -329,6 +339,43 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
       message: error instanceof Error ? error.message : 'Unknown error'
     };
   }
+}
+
+/** What the decay analysis could not measure, or measured with little decay above the noise floor. */
+function decayGaps(
+  analysedCount: number,
+  notMeasurable: DecayResult['not_measurable_frequencies'],
+  measured: Array<{ frequency_hz: number } & DecayQuality>,
+  noiseFloor: NoiseFloorEstimate,
+  peakCorrelation: DecayResult['peak_correlation']
+): ConfidenceLimitation[] {
+  const gaps: ConfidenceLimitation[] = [];
+  const hzList = (freqs: number[]): string => freqs.map(f => `${f.toFixed(0)} Hz`).join(', ');
+
+  if (notMeasurable.length > 0) {
+    gaps.push(limitation(
+      'decay_not_measurable',
+      `No decay time at ${notMeasurable.length} of ${analysedCount} analysed frequencies ` +
+        `(${hzList(notMeasurable.map(n => n.frequency_hz))}); for example: ${notMeasurable[0].reason}`
+    ));
+  }
+  const weak = measured
+    .filter(m => m.confidence === 'low' || m.confidence === 'uncertain')
+    .sort((a, b) => a.frequency_hz - b.frequency_hz);
+  if (weak.length > 0) {
+    gaps.push(limitation(
+      'decay_low_confidence',
+      `Decay at ${hzList(weak.map(w => w.frequency_hz))} rests on less than ${DECAY_CONFIDENCE_RANGE_DB.medium} dB of usable ` +
+        'decay above the noise floor (T20, low confidence); a louder sweep or a quieter room gives more usable range.'
+    ));
+  }
+  if (noiseFloor.status === 'not_measurable') {
+    gaps.push(limitation('noise_floor_not_found', `Noise floor: ${noiseFloor.reason}`));
+  }
+  if (peakCorrelation.status === 'cannot_assess') {
+    gaps.push(limitation('no_frequency_response', peakCorrelation.reason));
+  }
+  return gaps;
 }
 
 const CONFIDENCE_ORDER: ConfidenceLevel[] = ['uncertain', 'low', 'medium', 'high'];

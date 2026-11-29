@@ -37,9 +37,18 @@ import type { CauseAssessment } from '../types/causes.js';
 import type { DetectedIssue } from '../types/issues.js';
 import { worstSeverity } from '../analysis/rules.js';
 import { analyzeSubIntegration } from '../analysis/sub-integration.js';
-import type { Severity } from '../types/index.js';
+import type { Severity, StoredMeasurement } from '../types/index.js';
 import type { IssueList } from '../types/issues.js';
 import { RoomDimensionsInputSchema, roomDimensionsInMetres } from './room-dimensions.js';
+import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
+import {
+  guardrailFields,
+  glmEffectivenessLimitations,
+  glmPostOnlyLimitation,
+  lrNotAnalysedLimitation,
+  subNotAnalysedLimitation
+} from '../interpretation/guardrails.js';
+import type { SubIntegrationAnalysis } from '../analysis/sub-integration.js';
 
 // Input schema
 export const AnalyzeRoomInputSchema = z.object({
@@ -54,7 +63,7 @@ export const AnalyzeRoomInputSchema = z.object({
 
 export type AnalyzeRoomInput = z.infer<typeof AnalyzeRoomInputSchema>;
 
-export interface AnalyzeRoomResult {
+export interface AnalyzeRoomResult extends GuardrailFields {
   overall_summary: string;
   overall_severity: 'significant' | 'moderate' | 'minor' | 'negligible';
   /** The shared issue list (same as every other analysis tool reports). */
@@ -129,6 +138,10 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
 
     const analysisSections: AnalyzeRoomResult['analysis_sections'] = {};
     const allIssues: IssueInput[] = [];
+    // Inputs and results the confidence limitations are derived from
+    const analysedMeasurements: StoredMeasurement[] = [primaryMeasurement];
+    const gaps: ConfidenceLimitation[] = [];
+    let subAnalysisForLimits: SubIntegrationAnalysis | undefined;
 
     // 1. Peaks and Nulls Analysis (always run on primary measurement)
     const detected = detectIssues(primaryMeasurement.frequency_response);
@@ -182,6 +195,8 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
         subMeasurement.frequency_response
       );
 
+      analysedMeasurements.push(subMeasurement);
+      subAnalysisForLimits = subAnalysis;
       const subIntegrationInterpretation = interpretSubIntegration(subAnalysis);
 
       analysisSections.sub_integration = {
@@ -193,6 +208,8 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
 
       // Collect issues from sub integration recommendations (none when phase cannot be assessed)
       allIssues.push(...subIntegrationInterpretation.recommendations.map(fromInterpretation));
+    } else {
+      gaps.push(subNotAnalysedLimitation());
     }
 
     // 4. L/R Symmetry Analysis (if both L and R measurements provided)
@@ -216,6 +233,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
         };
       }
 
+      analysedMeasurements.push(leftMeasurement, rightMeasurement);
       const lrSymmetryInterpretation = interpretLRSymmetry(
         leftMeasurement.frequency_response,
         rightMeasurement.frequency_response
@@ -230,6 +248,8 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
 
       // Collect issues from L/R symmetry recommendations
       allIssues.push(...lrSymmetryInterpretation.recommendations.map(fromInterpretation));
+    } else {
+      gaps.push(lrNotAnalysedLimitation(validated.left_measurement_id, validated.right_measurement_id));
     }
 
     // 5. GLM Comparison Analysis - only for a GLM user: full comparison given a
@@ -245,7 +265,9 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
         };
       }
 
+      analysedMeasurements.push(preMeasurement);
       const glmComparison = compareGLMCalibration(preMeasurement, primaryMeasurement);
+      gaps.push(...glmEffectivenessLimitations(glmComparison.effectiveness));
 
       analysisSections.glm_comparison = {
         summary: generateGLMSummary(glmComparison),
@@ -266,6 +288,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     } else if (validated.glm_in_use === true) {
       // Post-only heuristic mode
       const glmHeuristic = analyzePostOnly(primaryMeasurement);
+      gaps.push(glmPostOnlyLimitation());
 
       analysisSections.glm_comparison = {
         summary: generateGLMSummary(glmHeuristic),
@@ -312,7 +335,16 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       overall_severity: overallSeverity,
       detected_issues: detected.list,
       top_recommendations: topRecommendations,
-      analysis_sections: analysisSections
+      analysis_sections: analysisSections,
+      ...guardrailFields({
+        frequencyResponses: analysedMeasurements,
+        listeningPosition: primaryMeasurement,
+        roomDimensionsGiven: dimensionsM !== undefined,
+        causes: [...peaksNullsInterpretation.data.peaks, ...peaksNullsInterpretation.data.nulls].map(f => f.causes),
+        features: detected.list.issues,
+        subIntegration: subAnalysisForLimits,
+        gaps
+      })
     };
 
     tuiEventBus.emit('analysis:room_complete', {

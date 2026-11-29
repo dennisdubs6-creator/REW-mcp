@@ -68,7 +68,9 @@ function createMockMeasurement(
       peak_deviation_db: variance > 0 ? variance : 0,
       worst_null_db: variance < 0 ? variance : 0
     },
-    source: 'api'
+    source: 'api',
+    data_quality: { confidence: 'high', warnings: [] },
+    parsed_file_metadata: {}
   };
 }
 

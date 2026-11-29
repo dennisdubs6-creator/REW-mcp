@@ -219,8 +219,25 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
         },
         "required": ["total_peaks_detected", "total_nulls_detected"]
       },
+      "human_judgment_required": {
+        "type": "boolean",
+        "const": true,
+        "description": "Always true: the output is advice for a person to weigh, never a decision (docs/guardrails.md)"
+      },
+      "confidence_limitations": {
+        "type": "array",
+        "description": "What was missing or weak in this call (low resolution, one position, missing inputs, values not measurable), derived from its inputs and results; see docs/guardrails.md",
+        "items": {
+          "type": "object",
+          "properties": {
+            "code": { "type": "string" },
+            "detail": { "type": "string" }
+          },
+          "required": ["code", "detail"]
+        }
+      }
     },
-    "required": ["measurement_id", "analysis_type", "analysis_confidence"]
+    "required": ["measurement_id", "analysis_type", "analysis_confidence", "human_judgment_required", "confidence_limitations"]
   }
 }
 ```
@@ -447,7 +464,22 @@ Axial modes are typically strongest and most problematic.
         "reasoning": "The cause of the null at 82 Hz is not determined from this measurement alone. Possible causes: ..."
       }
     ]
-  }
+  },
+  "human_judgment_required": true,
+  "confidence_limitations": [
+    {
+      "code": "single_measurement_position",
+      "detail": "Based on one microphone position (meas_L_pre_glm): below the transition frequency the response changes from seat to seat, so what holds here may not hold a short distance away. A spatial average of several positions (rew_average_measurements) shows what is consistent."
+    },
+    {
+      "code": "causes_not_confirmed",
+      "detail": "No cause is confirmed for 3 of 4 peak(s)/null(s): every candidate is graded only 'possible' (no tool takes speaker-to-boundary distances). Treat the causes as hypotheses to test by changing one thing and re-measuring."
+    },
+    {
+      "code": "mode_correlation_not_informative",
+      "detail": "Room-mode correlation is not informative for 1 peak(s)/null(s): the room's modes are so dense there that a match is likely by chance."
+    }
+  ]
 }
 ```
 

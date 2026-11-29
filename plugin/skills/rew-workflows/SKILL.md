@@ -44,6 +44,8 @@ The REW MCP server exposes tools across six categories. Each tool follows an act
   - `validate_adjustment` -- Compare pre/post measurement at a target frequency to classify what happened to the same feature: improved, unchanged (under 1 dB), worsened, or moved (same depth, different frequency: re-measure and reassess). Only improved means move on.
   - `check_progress` -- Evaluate zone-based success criteria (smoothness 40-200 Hz, L/R balance, sub integration); with `pre_measurement_id`, also lists `feature_changes` (each earlier peak/null's outcome). Returns `should_stop` when every measured criterion is in the "good" zone; criteria without the measurements they need are `not_measured` and excluded.
 
+Every analysis, optimization and GLM interpretation output (the tools above and `rew_interpret_with_glm_context`) carries `human_judgment_required: true` and `confidence_limitations`: `{ code, detail }` entries for what was missing or weak in that call (low resolution, one microphone position, no room dimensions, causes graded only possible, no phase data, criteria not measured, values not measurable). Relay them with the advice, and offer the missing input when one would remove a limitation.
+
 ### Data
 
 - **`rew_ingest_measurement`** -- Parse REW text export (frequency response or impulse response) into internal store. Requires `speaker_id` (L/R/Sub/etc.) and `condition` metadata.

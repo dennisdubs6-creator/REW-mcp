@@ -117,7 +117,16 @@ This document provides example LLM interaction patterns and expected MCP server 
     "summary": { "bands_improved": 2, "bands_regressed": 0, "bands_unchanged": 4 }
   },
   "analysis_confidence": "high",
-  "analysis_limitations": []
+  "analysis_limitations": [
+    "Based on one microphone position (l_post_glm): below the transition frequency the response changes from seat to seat, so what holds here may not hold a short distance away. A spatial average of several positions (rew_average_measurements) shows what is consistent."
+  ],
+  "human_judgment_required": true,
+  "confidence_limitations": [
+    {
+      "code": "single_measurement_position",
+      "detail": "Based on one microphone position (l_post_glm): below the transition frequency the response changes from seat to seat, so what holds here may not hold a short distance away. A spatial average of several positions (rew_average_measurements) shows what is consistent."
+    }
+  ]
 }
 ```
 
@@ -134,7 +143,7 @@ This document provides example LLM interaction patterns and expected MCP server 
 
 **Response**:
 
-Abridged (`glm_behavior_notes`, `detected_issues` and each beyond-scope issue's `recommended_solutions` omitted):
+Abridged (`glm_behavior_notes`, `detected_issues` and each beyond-scope issue's `recommended_solutions` and `causes` omitted):
 
 ```json
 {
@@ -179,7 +188,18 @@ Abridged (`glm_behavior_notes`, `detected_issues` and each beyond-scope issue's 
     ],
     "system_readiness": "needs_attention",
     "primary_recommendation": "Reposition speakers or listening position to reduce deep nulls, which GLM does not boost"
-  }
+  },
+  "human_judgment_required": true,
+  "confidence_limitations": [
+    {
+      "code": "single_measurement_position",
+      "detail": "Based on one microphone position (l_post_glm): below the transition frequency the response changes from seat to seat, so what holds here may not hold a short distance away. A spatial average of several positions (rew_average_measurements) shows what is consistent."
+    },
+    {
+      "code": "causes_not_confirmed",
+      "detail": "No cause is confirmed for 1 of 1 peak(s)/null(s): every candidate is graded only 'possible' (no tool takes speaker-to-boundary distances). Treat the causes as hypotheses to test by changing one thing and re-measuring."
+    }
+  ]
 }
 ```
 
@@ -264,7 +284,27 @@ Abridged (`glm_behavior_notes`, `detected_issues` and each beyond-scope issue's 
       "q_factor": 9.1,
       "severity": "significant",
       "glm_addressable": false,
-      "suggested_resolution": "..."
+      "mode_correlation_assessment": {
+        "status": "no_mode_nearby",
+        "tolerance_percent": 3,
+        "candidate_modes_in_octave": 10,
+        "explanation": "No axial or low-order tangential room mode within ±3% of 82.0 Hz."
+      },
+      "causes": {
+        "transition_frequency_hz": 152.8,
+        "transition_basis": "schroeder",
+        "region": "below_transition",
+        "candidates": [
+          {
+            "cause": "sbir",
+            "grade": "possible",
+            "evidence": "A boundary about 3.4 ft (1.05 m) from the speaker would produce a null at 82 Hz (quarter-wave cancellation); no speaker-to-boundary distances were given, so this cannot be confirmed.",
+            "quarter_wave_distance": { "metres": 1.05, "feet": 3.43 }
+          }
+        ],
+        "speaker_move_may_not_move_it": false,
+        "explanation": "The cause of the null at 82 Hz is not determined from this measurement alone. Possible causes: speaker-boundary interference (a boundary about 3.4 ft / 1.05 m from the speaker would produce a null here)."
+      }
     }
   ],
   "theoretical_room_modes": [
@@ -291,11 +331,33 @@ Abridged (`glm_behavior_notes`, `detected_issues` and each beyond-scope issue's 
     "glm_addressable_issues": 2,
     "placement_sensitive_issues": 1,
     "recommended_priority": [
-      { "priority": 1, "issue": "Null at 82.0 Hz (12.4 dB deep)", "action": "...", "reasoning": "Deep nulls cannot be corrected by EQ - require physical changes" }
+      {
+        "priority": 1,
+        "issue": "Null at 82.0 Hz (12.4 dB deep)",
+        "action": "Try changing the speaker's distance from nearby walls and the floor, then re-measure to see whether the 82 Hz null moves or gets shallower; possible causes are speaker-boundary interference. Do not boost it with EQ.",
+        "reasoning": "The cause of the null at 82 Hz is not determined from this measurement alone. Possible causes: speaker-boundary interference (a boundary about 3.4 ft / 1.05 m from the speaker would produce a null here)."
+      }
     ]
-  }
+  },
+  "human_judgment_required": true,
+  "confidence_limitations": [
+    {
+      "code": "single_measurement_position",
+      "detail": "Based on one microphone position (l_pre_glm): below the transition frequency the response changes from seat to seat, so what holds here may not hold a short distance away. A spatial average of several positions (rew_average_measurements) shows what is consistent."
+    },
+    {
+      "code": "causes_not_confirmed",
+      "detail": "No cause is confirmed for 3 of 3 peak(s)/null(s): every candidate is graded only 'possible' (no tool takes speaker-to-boundary distances). Treat the causes as hypotheses to test by changing one thing and re-measuring."
+    },
+    {
+      "code": "mode_correlation_not_informative",
+      "detail": "Room-mode correlation is not informative for 2 peak(s)/null(s): the room's modes are so dense there that a match is likely by chance."
+    }
+  ]
 }
 ```
+
+Each peak and null carries `causes`: a list of candidate causes, each graded `likely` or `possible` from the evidence given, never one asserted cause (docs/analysis-rules.md, "Cause attribution"). The peaks' `causes` are omitted above. With room dimensions the transition frequency is the room's Schroeder frequency; without them it is 300 Hz and `confidence_limitations` says so.
 
 ---
 
@@ -361,7 +423,16 @@ The response has the same shape as any comparison: per-band level and range chan
     "summary": { "bands_improved": 1, "bands_regressed": 1, "bands_unchanged": 4 }
   },
   "analysis_confidence": "high",
-  "analysis_limitations": []
+  "analysis_limitations": [
+    "Based on one microphone position (l_placement_b): below the transition frequency the response changes from seat to seat, so what holds here may not hold a short distance away. A spatial average of several positions (rew_average_measurements) shows what is consistent."
+  ],
+  "human_judgment_required": true,
+  "confidence_limitations": [
+    {
+      "code": "single_measurement_position",
+      "detail": "Based on one microphone position (l_placement_b): below the transition frequency the response changes from seat to seat, so what holds here may not hold a short distance away. A spatial average of several positions (rew_average_measurements) shows what is consistent."
+    }
+  ]
 }
 ```
 
@@ -473,7 +544,14 @@ Illustrative values for a response with two strong early reflections (the second
         "impact": "Reduce comb filtering and improve clarity"
       }
     ]
-  }
+  },
+  "human_judgment_required": true,
+  "confidence_limitations": [
+    {
+      "code": "reflection_source_unconfirmed",
+      "detail": "Each reflection's likely_source is estimated from its path length alone (no room geometry or speaker and listener positions are inputs), so the surface is a guess to confirm, for example with a mirror at the reflection point, before treating it."
+    }
+  ]
 }
 ```
 
@@ -573,6 +651,17 @@ Illustrative values; abridged (cause and GLM text fields such as `likely_cause`,
       "expected_improvement": "Reduce T60 from 0.72s to ~0.40s",
       "confidence": "high"
     }
+  ],
+  "human_judgment_required": true,
+  "confidence_limitations": [
+    {
+      "code": "single_measurement_position",
+      "detail": "Based on one microphone position (l_with_ir): below the transition frequency the response changes from seat to seat, so what holds here may not hold a short distance away. A spatial average of several positions (rew_average_measurements) shows what is consistent."
+    },
+    {
+      "code": "decay_not_measurable",
+      "detail": "No decay time at 1 of 12 analysed frequencies (32 Hz); for example: Only 18.2 dB of decay above the noise floor at 32 Hz; T20 needs 25 dB and T30 35 dB"
+    }
   ]
 }
 ```
@@ -581,7 +670,14 @@ Illustrative values; abridged (cause and GLM text fields such as `likely_cause`,
 
 ## Response Structure Summary
 
-A successful tool call returns the tool's result object as JSON text (the shapes above). Analysis tools carry `analysis_type` and `analysis_confidence`, and most carry a `recommendations` or `summary` block; there is no common envelope beyond that. A failed call is marked `isError: true` and returns:
+A successful tool call returns the tool's result object as JSON text (the shapes above). Analysis tools carry `analysis_type` and `analysis_confidence`, and most carry a `recommendations` or `summary` block.
+
+Every advice-producing tool (`rew_analyze_room`, `rew_optimize_room` in all three actions, `rew_analyze_room_modes`, `rew_analyze_decay`, `rew_analyze_impulse`, `rew_interpret_with_glm_context`, `rew_compare_to_target`, `rew_compare_measurements`) also carries two guardrail fields (docs/guardrails.md):
+
+- `human_judgment_required: true`: the output is advice for a person to weigh, never a decision;
+- `confidence_limitations`: `{ code, detail }` entries for what was missing or weak in this call (resolution below 24 points per octave, one microphone position, no room dimensions, causes graded only `possible`, no phase data, criteria not measured, an assumed sample rate, decay not measurable, GLM post-only heuristics, and so on). They are derived from the call, not a fixed list: a fully specified call lists few or none, a sparse one more. Relay them with the advice.
+
+A failed call is marked `isError: true` and returns:
 
 ```json
 {

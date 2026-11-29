@@ -23,6 +23,7 @@ import {
 import {
   validateAdjustment,
   VALIDATION_CATEGORIES,
+  type ValidationCategory,
   type ValidationResult,
   type ValidationNotMeasurable,
   type TargetIssue
@@ -33,11 +34,19 @@ import {
 } from '../optimization/success-criteria.js';
 import type { ToolResponse, StoredMeasurement } from '../types/index.js';
 import type { CannotAssess } from '../types/availability.js';
+import type { CauseAssessment } from '../types/causes.js';
 import type { IssueList } from '../types/issues.js';
 import type { FeatureChange, FeatureNotCompared } from '../types/feature-matching.js';
 import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
 import type { PlacementRecommendation } from '../optimization/types.js';
 import { RoomDimensionsInputSchema, roomDimensionsInMetres } from './room-dimensions.js';
+import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
+import {
+  guardrailFields,
+  limitation,
+  lrNotAnalysedLimitation,
+  subNotAnalysedLimitation
+} from '../interpretation/guardrails.js';
 
 // ============================================================================
 // Input Schema
@@ -77,7 +86,7 @@ export type OptimizeRoomInput = z.infer<typeof OptimizeRoomInputSchema>;
 // Output Types
 // ============================================================================
 
-export interface GetRecommendationResult {
+export interface GetRecommendationResult extends GuardrailFields {
   recommendation: PlacementRecommendation;
   priority_rank: number;
   total_issues: number;
@@ -90,9 +99,9 @@ export interface GetRecommendationResult {
   next_steps: string;
 }
 
-export type ValidateAdjustmentResult = ValidationResult | ValidationNotMeasurable;
+export type ValidateAdjustmentResult = (ValidationResult | ValidationNotMeasurable) & GuardrailFields;
 
-export interface CheckProgressResult extends SuccessCriteriaResult {
+export interface CheckProgressResult extends SuccessCriteriaResult, GuardrailFields {
   /** The shared peak/null issue list for the measurement. */
   detected_issues: IssueList;
   /**
@@ -175,6 +184,10 @@ async function getRecommendation(
   if (!measurement) return measurementNotFound(input.measurement_id);
 
   const allIssues: IssueInput[] = [];
+  // Inputs and results the confidence limitations are derived from
+  const analysedMeasurements: StoredMeasurement[] = [measurement];
+  const gaps: ConfidenceLimitation[] = [];
+  const featureCauses: CauseAssessment[] = [];
 
   // 1. Detect peaks and nulls (shared issue list; each keeps its own severity)
   const detected = detectIssues(measurement.frequency_response);
@@ -190,6 +203,7 @@ async function getRecommendation(
   ];
   features.forEach(feature => {
     const causes = assessCauses(feature, dimensionsM);
+    featureCauses.push(causes);
     const advice = adviseOnFeature(feature, causes);
     allIssues.push({
       issue: advice.finding,
@@ -210,6 +224,7 @@ async function getRecommendation(
 
     if (!leftMeasurement) return measurementNotFound(input.left_measurement_id, 'Left measurement');
     if (!rightMeasurement) return measurementNotFound(input.right_measurement_id, 'Right measurement');
+    analysedMeasurements.push(leftMeasurement, rightMeasurement);
 
     // Calculate L/R deviation (shared implementation and bands)
     const left = leftMeasurement.frequency_response;
@@ -239,6 +254,8 @@ async function getRecommendation(
         category: 'lr_symmetry'
       });
     }
+  } else {
+    gaps.push(lrNotAnalysedLimitation(input.left_measurement_id, input.right_measurement_id));
   }
 
   // 3. Sub integration analysis (if provided)
@@ -247,6 +264,7 @@ async function getRecommendation(
   if (input.sub_measurement_id) {
     const subMeasurement = measurementStore.get(input.sub_measurement_id);
     if (!subMeasurement) return measurementNotFound(input.sub_measurement_id, 'Sub measurement');
+    analysedMeasurements.push(subMeasurement);
 
     subAnalysisResult = analyzeSubIntegration(
       measurement.frequency_response,
@@ -280,7 +298,19 @@ async function getRecommendation(
         frequency_hz: crossoverHz
       });
     }
+  } else {
+    gaps.push(subNotAnalysedLimitation());
   }
+
+  const guardrails = guardrailFields({
+    frequencyResponses: analysedMeasurements,
+    listeningPosition: measurement,
+    roomDimensionsGiven: dimensionsM !== undefined,
+    causes: featureCauses,
+    features: detected.list.issues,
+    subIntegration: subAnalysisResult,
+    gaps
+  });
 
   // If no issues detected
   if (allIssues.length === 0) {
@@ -302,7 +332,8 @@ async function getRecommendation(
         detected_issues: detected.list,
         lr_deviation_db: lrDeviationDb,
         sub_integration: subNotAssessed,
-        next_steps: 'Run check_progress to confirm you have reached target. Consider fine-tuning if desired.'
+        next_steps: 'Run check_progress to confirm you have reached target. Consider fine-tuning if desired.',
+        ...guardrails
       }
     };
   }
@@ -346,7 +377,8 @@ async function getRecommendation(
       detected_issues: detected.list,
       lr_deviation_db: lrDeviationDb,
       sub_integration: subNotAssessed,
-      next_steps: 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.'
+      next_steps: 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.',
+      ...guardrails
     }
   };
 }
@@ -409,9 +441,23 @@ async function validateAdjustmentAction(
 
   tuiEventBus.emit('optimization:validated', validationResult);
 
+  const gaps: ConfidenceLimitation[] = [];
+  if (validationResult.improvement_type === 'not_measurable') {
+    gaps.push(limitation('not_measurable', `${validationResult.metric_name}: ${validationResult.reason}`));
+  }
+  const proxy = proxyMetricLimitation(input.target_category);
+  if (proxy) gaps.push(proxy);
+
   return {
     status: 'success',
-    data: validationResult
+    data: {
+      ...validationResult,
+      ...guardrailFields({
+        frequencyResponses: [preMeasurement, postMeasurement],
+        listeningPosition: postMeasurement,
+        gaps
+      })
+    }
   };
 }
 
@@ -475,16 +521,68 @@ async function checkProgressAction(
   const featureComparison = preMeasurement
     ? compareFeatures(preMeasurement.frequency_response, measurement.frequency_response)
     : undefined;
+  const detected = detectIssues(measurement.frequency_response).list;
+
+  const gaps: ConfidenceLimitation[] = criteriaNotMeasured(result);
+  if (featureComparison && featureComparison.not_compared.length > 0) {
+    const list = featureComparison.not_compared
+      .map(f => `${f.kind} at ${f.before.frequency_hz.toFixed(0)} Hz`)
+      .join(', ');
+    gaps.push(limitation(
+      'features_not_compared',
+      `${featureComparison.not_compared.length} pre-measurement feature(s) could not be compared (${list}): ` +
+        `${featureComparison.not_compared[0].reason}`
+    ));
+  }
 
   return {
     status: 'success',
     data: {
       ...result,
-      detected_issues: detectIssues(measurement.frequency_response).list,
+      detected_issues: detected,
       ...(featureComparison && {
         feature_changes: featureComparison.changes,
         features_not_compared: featureComparison.not_compared
+      }),
+      ...guardrailFields({
+        frequencyResponses: [measurement, leftMeasurement, rightMeasurement, subMeasurement, preMeasurement],
+        listeningPosition: measurement,
+        features: detected.issues,
+        gaps
       })
     }
   };
+}
+
+// ============================================================================
+// Confidence limitations
+// ============================================================================
+
+/** Each progress criterion left out of the verdict, with its reason. */
+function criteriaNotMeasured(result: SuccessCriteriaResult): ConfidenceLimitation[] {
+  return result.criteria_not_measured.map(name => {
+    const criterion = result[name];
+    const reason = criterion.zone === 'not_measured' ? criterion.reason : '';
+    return limitation('criterion_not_measured', `${name} was not measured and is left out of overall_zone and should_stop: ${reason}`);
+  });
+}
+
+/** Band-range validation categories stand in for an analysis the validation does not run. */
+function proxyMetricLimitation(category: ValidationCategory | undefined): ConfidenceLimitation | undefined {
+  switch (category) {
+    case 'sub_integration':
+      return limitation(
+        'proxy_metric',
+        `Validated as the ${FREQUENCY_RANGES.crossover[0]}-${FREQUENCY_RANGES.crossover[1]} Hz band range of each measurement, ` +
+          'not a mains-plus-sub phase analysis; check sub integration with check_progress and a sub measurement.'
+      );
+    case 'lr_symmetry':
+      return limitation(
+        'proxy_metric',
+        `Validated as the ${FREQUENCY_RANGES.bass[0]}-${FREQUENCY_RANGES.bass[1]} Hz band range of each measurement, ` +
+          'not a left/right comparison; check balance with check_progress and both channel measurements.'
+      );
+    default:
+      return undefined;
+  }
 }

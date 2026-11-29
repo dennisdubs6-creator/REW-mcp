@@ -1,0 +1,262 @@
+/**
+ * Guardrail fields for advice-producing tool outputs
+ *
+ * The one place `human_judgment_required` and `confidence_limitations` are
+ * built (docs/guardrails.md). Each limitation is derived from what this call
+ * was given or could not compute: the measurements' resolution, sample rate
+ * and data-quality warnings, whether room dimensions were given, how the
+ * candidate causes were graded, which Q factors could not be measured,
+ * whether sub phase could be assessed, plus the gaps a tool found in its own
+ * results (`gaps`). Nothing is added that the call does not show.
+ */
+
+import type { GLMEffectiveness, ImpulseResponseData, QFactor, StoredMeasurement } from '../types/index.js';
+import type { NotMeasurable } from '../types/availability.js';
+import type { CauseAssessment } from '../types/causes.js';
+import type { ConfidenceLimitation, GuardrailFields, LimitationCode } from '../types/guardrails.js';
+import type { SubIntegrationAnalysis } from '../analysis/sub-integration.js';
+import { lowResolutionWarning, pointsPerOctave } from '../analysis/peaks-nulls.js';
+import { DEFAULT_TRANSITION_FREQUENCY_HZ, MIN_POINTS_PER_OCTAVE_FOR_PEAKS } from '../analysis/rules.js';
+
+/** Sample rate below which reflection timing is uncertain (docs/guardrails.md, "Minimum Data Requirements"). */
+export const MIN_IMPULSE_SAMPLE_RATE_HZ = 44100;
+
+/** `parsed_file_metadata.source_description` prefix of a measurement stored by `rew_average_measurements`. */
+const SPATIAL_AVERAGE_PREFIX = 'Spatial average of ';
+
+/** Source description for a spatial average of `ids` (set by `rew_average_measurements`). */
+export function spatialAverageDescription(ids: string[]): string {
+  return `${SPATIAL_AVERAGE_PREFIX}${ids.join(', ')}`;
+}
+
+/** True for a measurement stored by `rew_average_measurements`. */
+export function isSpatialAverage(measurement: StoredMeasurement): boolean {
+  return measurement.parsed_file_metadata.source_description?.startsWith(SPATIAL_AVERAGE_PREFIX) === true;
+}
+
+/** Ingest warnings about frequency-response data reported as `measurement_data_quality`. */
+const FREQUENCY_RESPONSE_WARNINGS = new Set(['insufficient_data', 'low_resolution', 'limited_bass_range', 'non_monotonic']);
+/** Ingest warnings about impulse-response data reported as `measurement_data_quality`. */
+const IMPULSE_RESPONSE_WARNINGS = new Set(['short_ir', 'response_length_mismatch', 'invalid_peak_index']);
+
+/** What one advice-producing call rested on. Every field is optional; give what the tool used. */
+export interface AdviceEvidence {
+  /** Measurements whose frequency response the advice reads (resolution, data quality). */
+  frequencyResponses?: Array<StoredMeasurement | undefined>;
+  /** Measurements whose impulse response the advice reads (sample rate, data quality). */
+  impulseResponses?: Array<StoredMeasurement | undefined>;
+  /**
+   * The measurement that stands for the listening position, when the advice
+   * is about the room's response there. A single position (not a spatial
+   * average) is a limitation.
+   */
+  listeningPosition?: StoredMeasurement;
+  /** Whether room dimensions were given. Leave undefined for tools that take none. */
+  roomDimensionsGiven?: boolean;
+  /** Candidate-cause assessments of the reported peaks and nulls. */
+  causes?: Array<CauseAssessment | undefined>;
+  /** The reported peaks and nulls (for undetermined Q). */
+  features?: Array<{ kind: 'peak' | 'null'; frequency_hz: number; q_factor: QFactor }>;
+  /** Sub integration analysis, when a sub measurement was analysed. */
+  subIntegration?: SubIntegrationAnalysis;
+  /** Gaps the tool found in its own results (not measured, not measurable, fallbacks). */
+  gaps?: ConfidenceLimitation[];
+}
+
+/** A limitation (shorthand for tools building `gaps`). */
+export function limitation(code: LimitationCode, detail: string): ConfidenceLimitation {
+  return { code, detail };
+}
+
+/** L/R symmetry skipped: neither channel, or only one, was given. */
+export function lrNotAnalysedLimitation(leftId: string | undefined, rightId: string | undefined): ConfidenceLimitation {
+  if (!leftId && !rightId) {
+    return limitation('not_analysed', 'L/R symmetry was not analysed: no left_measurement_id and right_measurement_id were given.');
+  }
+  const given = leftId ? 'left' : 'right';
+  const missing = leftId ? 'right_measurement_id' : 'left_measurement_id';
+  return limitation('not_analysed', `L/R symmetry was not analysed: only the ${given} measurement was given; it also needs ${missing}.`);
+}
+
+/** Sub integration skipped: no sub measurement was given. */
+export function subNotAnalysedLimitation(): ConfidenceLimitation {
+  return limitation('not_analysed', 'Sub integration was not analysed: no sub_measurement_id was given.');
+}
+
+/** GLM interpreted from the post-GLM measurement alone (post-only heuristics). */
+export function glmPostOnlyLimitation(): ConfidenceLimitation {
+  return limitation(
+    'glm_post_only',
+    'No pre-GLM measurement: what GLM corrected cannot be told from the post-GLM measurement alone, so no correction ' +
+      'is credited to GLM and its effectiveness is not scored. Give the pre-GLM measurement for the pre/post comparison.'
+  );
+}
+
+/** A GLM effectiveness score that could not be computed from a pre/post pair. */
+export function glmEffectivenessLimitations(effectiveness: GLMEffectiveness | NotMeasurable): ConfidenceLimitation[] {
+  return 'status' in effectiveness
+    ? [limitation('not_measurable', `GLM effectiveness: ${effectiveness.reason}`)]
+    : [];
+}
+
+/**
+ * `human_judgment_required: true` plus the confidence limitations derived from
+ * `evidence`, in a fixed order (measurement data, inputs, analysis, tool gaps)
+ * with duplicates removed.
+ */
+export function guardrailFields(evidence: AdviceEvidence): GuardrailFields {
+  const limitations: ConfidenceLimitation[] = [
+    ...distinct(evidence.frequencyResponses).flatMap(frequencyResponseLimitations),
+    ...distinct(evidence.impulseResponses).flatMap(impulseResponseLimitations),
+    ...positionLimitations(evidence.listeningPosition),
+    ...roomDimensionLimitations(evidence.roomDimensionsGiven),
+    ...causeLimitations(evidence.causes, evidence.roomDimensionsGiven),
+    ...qLimitations(evidence.features),
+    ...subIntegrationLimitations(evidence.subIntegration),
+    ...(evidence.gaps ?? [])
+  ];
+
+  const seen = new Set<string>();
+  const confidence_limitations = limitations.filter(l => {
+    const key = `${l.code}\u0000${l.detail}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+
+  return { human_judgment_required: true, confidence_limitations };
+}
+
+/** Measurements once each, by id, skipping absent ones. */
+function distinct(measurements: Array<StoredMeasurement | undefined> | undefined): StoredMeasurement[] {
+  const byId = new Map<string, StoredMeasurement>();
+  for (const m of measurements ?? []) {
+    if (m && !byId.has(m.id)) byId.set(m.id, m);
+  }
+  return [...byId.values()];
+}
+
+function frequencyResponseLimitations(m: StoredMeasurement): ConfidenceLimitation[] {
+  const fr = m.frequency_response;
+  if (fr.frequencies_hz.length === 0) return [];
+  const out: ConfidenceLimitation[] = [];
+
+  const ppo = fr.points_per_octave ?? pointsPerOctave(fr.frequencies_hz);
+  if (ppo < MIN_POINTS_PER_OCTAVE_FOR_PEAKS) {
+    out.push(limitation('low_frequency_resolution', `${m.id}: ${lowResolutionWarning(ppo)}`));
+  }
+  for (const w of m.data_quality.warnings) {
+    if (FREQUENCY_RESPONSE_WARNINGS.has(w.type) && w.severity !== 'info') {
+      out.push(limitation('measurement_data_quality', `${m.id}: ${w.message}`));
+    }
+  }
+  return out;
+}
+
+function impulseResponseLimitations(m: StoredMeasurement): ConfidenceLimitation[] {
+  const ir: ImpulseResponseData | undefined = m.impulse_response;
+  if (!ir) return [];
+  const out: ConfidenceLimitation[] = [];
+
+  if (ir.sample_rate_source === 'assumed') {
+    out.push(limitation(
+      'sample_rate_assumed',
+      `${m.id}: the export header gives no sample rate, so ${ir.sample_rate_hz} Hz was assumed; ` +
+        'times, decay and reflection delays are wrong if the measurement used another rate. Re-export from REW with the header.'
+    ));
+  }
+  if (ir.sample_rate_hz < MIN_IMPULSE_SAMPLE_RATE_HZ) {
+    out.push(limitation(
+      'low_sample_rate',
+      `${m.id}: sampled at ${ir.sample_rate_hz} Hz, below ${MIN_IMPULSE_SAMPLE_RATE_HZ} Hz; reflection timing is uncertain.`
+    ));
+  }
+  for (const w of m.data_quality.warnings) {
+    if (IMPULSE_RESPONSE_WARNINGS.has(w.type) && w.severity !== 'info') {
+      out.push(limitation('measurement_data_quality', `${m.id}: ${w.message}`));
+    }
+  }
+  return out;
+}
+
+function positionLimitations(m: StoredMeasurement | undefined): ConfidenceLimitation[] {
+  if (!m || isSpatialAverage(m)) return [];
+  const remedy = m.frequency_response.frequencies_hz.length > 0
+    ? 'A spatial average of several positions (rew_average_measurements) shows what is consistent.'
+    : 'Measure a few positions around the seat to see what is consistent.';
+  return [limitation(
+    'single_measurement_position',
+    `Based on one microphone position (${m.id}): below the transition frequency the response changes from seat to seat, ` +
+      `so what holds here may not hold a short distance away. ${remedy}`
+  )];
+}
+
+function roomDimensionLimitations(given: boolean | undefined): ConfidenceLimitation[] {
+  if (given !== false) return [];
+  return [limitation(
+    'room_dimensions_not_given',
+    `Room dimensions were not given: causes are graded against the default ${DEFAULT_TRANSITION_FREQUENCY_HZ} Hz transition ` +
+      "frequency, not the room's Schroeder frequency, and no peak or null is checked against computed room modes. " +
+      'Pass room_dimensions { length, width, height, unit } to add them.'
+  )];
+}
+
+function causeLimitations(
+  causes: Array<CauseAssessment | undefined> | undefined,
+  roomDimensionsGiven: boolean | undefined
+): ConfidenceLimitation[] {
+  const assessed = (causes ?? []).filter((c): c is CauseAssessment => c !== undefined);
+  if (assessed.length === 0) return [];
+  const out: ConfidenceLimitation[] = [];
+
+  const unconfirmed = assessed.filter(c => !c.candidates.some(candidate => candidate.grade === 'likely'));
+  if (unconfirmed.length > 0) {
+    const missing = ['no tool takes speaker-to-boundary distances'];
+    if (roomDimensionsGiven === false) missing.push('room dimensions were not given');
+    out.push(limitation(
+      'causes_not_confirmed',
+      `No cause is confirmed for ${unconfirmed.length} of ${assessed.length} peak(s)/null(s): every candidate is graded only ` +
+        `'possible' (${missing.join('; ')}). Treat the causes as hypotheses to test by changing one thing and re-measuring.`
+    ));
+  }
+
+  const notInformative = assessed.filter(c =>
+    c.candidates.some(candidate => candidate.mode?.correlation === 'not_informative')
+  ).length;
+  if (notInformative > 0) {
+    out.push(limitation(
+      'mode_correlation_not_informative',
+      `Room-mode correlation is not informative for ${notInformative} peak(s)/null(s): the room's modes are so dense there ` +
+        'that a match is likely by chance.'
+    ));
+  }
+  return out;
+}
+
+function qLimitations(
+  features: Array<{ kind: 'peak' | 'null'; frequency_hz: number; q_factor: QFactor }> | undefined
+): ConfidenceLimitation[] {
+  const undetermined = (features ?? []).filter(f => f.q_factor === 'undetermined');
+  if (undetermined.length === 0) return [];
+  const list = undetermined.map(f => `${f.kind} at ${f.frequency_hz.toFixed(0)} Hz`).join(', ');
+  return [limitation(
+    'q_undetermined',
+    `Q could not be measured for ${undetermined.length} feature(s) (${list}): a half-depth point lies outside the data ` +
+      "or the feature's flank, so the bandwidth is unknown."
+  )];
+}
+
+function subIntegrationLimitations(analysis: SubIntegrationAnalysis | undefined): ConfidenceLimitation[] {
+  if (!analysis) return [];
+  const timing = analysis.timing_recommendations;
+  if (timing.status === 'cannot_assess') {
+    return [limitation('no_phase_data', `Sub integration: ${timing.reason}`)];
+  }
+  if (timing.status === 'ambiguous') {
+    return [limitation(
+      'sub_delay_ambiguous',
+      `Sub integration: ${timing.reason} No single delay or polarity is recommended; verify the alternatives with a combined measurement.`
+    )];
+  }
+  return [];
+}

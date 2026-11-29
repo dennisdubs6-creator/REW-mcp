@@ -61,6 +61,8 @@ All physical changes (speaker placement, acoustic treatment, EQ settings) are ex
 
 ### 3. Never Claim Certainty About Causes
 
+> **As implemented**, a cause is never a single `cause` field: each peak and null carries `causes.candidates[]`, each with a `cause`, an evidence `grade` (`likely` or `possible`) and the `evidence` it rests on. The candidate list is the `alternatives` below (docs/analysis-rules.md, "Cause attribution").
+
 ❌ **Prohibited**:
 ```json
 {
@@ -108,20 +110,52 @@ All physical changes (speaker placement, acoustic treatment, EQ settings) are ex
 
 ### 1. Always Disclose Confidence Level
 
-Every analysis result must include a confidence indicator:
+Every analysis result must include a confidence indicator. Every advice-producing tool output also carries the human-judgment flag and its confidence limitations:
 
 ```json
 {
   "analysis_confidence": "high | medium | low | uncertain",
-  "confidence_factors": [
-    "Sufficient data points",
-    "Clear pattern in measurements"
-  ],
+  "human_judgment_required": true,
   "confidence_limitations": [
-    "Only single measurement position analyzed"
+    {
+      "code": "single_measurement_position",
+      "detail": "Based on one microphone position (l_pre_glm): below the transition frequency the response changes from seat to seat, so what holds here may not hold a short distance away. A spatial average of several positions (rew_average_measurements) shows what is consistent."
+    }
   ]
 }
 ```
+
+#### Confidence limitations (implemented)
+
+`confidence_limitations` is a list of `{ code, detail }`: a stable `code` a client can act on, and a `detail` saying what was missing or weak and what it means for this result. One helper builds it (`guardrailFields` in `src/interpretation/guardrails.ts`; the codes are `LimitationCode` in `src/types/guardrails.ts`). Each entry is **derived from what the call was given or could not compute**, never a fixed list: a fully specified call (high resolution, a spatial average, room dimensions, every optional measurement, phase data) lists few or none; a sparse call lists more.
+
+| Code | When |
+|------|------|
+| `low_frequency_resolution` | A measurement has fewer than 24 points per octave (peaks may be missed) |
+| `measurement_data_quality` | An ingest data-quality warning (few points, data starts above 50 Hz, short or truncated IR, ...) |
+| `sample_rate_assumed` | The IR export header gave no sample rate; 48 kHz was assumed |
+| `low_sample_rate` | The IR is sampled below 44.1 kHz (reflection timing uncertain) |
+| `single_measurement_position` | The advice rests on one microphone position, not a spatial average from `rew_average_measurements` |
+| `room_dimensions_not_given` | A tool that takes `room_dimensions` was called without them: default 300 Hz transition frequency, no room-mode candidates |
+| `causes_not_confirmed` | Every candidate cause of a peak or null is graded only `possible` |
+| `mode_correlation_not_informative` | Room modes are so dense near a feature that a match is likely by chance |
+| `q_undetermined` | A feature's Q could not be measured |
+| `not_analysed` | A section was skipped because its input was not given (L/R symmetry, sub integration) |
+| `no_phase_data` | Sub phase, polarity and delay cannot be assessed |
+| `sub_delay_ambiguous` | The sub delay could be off by whole cycles |
+| `criterion_not_measured` | A progress criterion had no measurement and is left out of the verdict |
+| `features_not_compared` | A pre-measurement feature could not be read in the current measurement |
+| `not_measurable` | A requested value could not be computed (a validation, the GLM effectiveness score) |
+| `decay_not_measurable`, `decay_low_confidence`, `noise_floor_not_found` | Decay times missing, resting on T20 (less than 35 dB usable decay), or no noise floor found |
+| `no_frequency_response` | Decay could not be checked against response peaks |
+| `glm_post_only` | GLM interpreted from the post-GLM measurement alone |
+| `band_limited_reflection_search`, `reflection_source_unconfirmed` | Early arrivals of a band-limited IR cannot be separated; reflecting surfaces are guessed from path length |
+| `proxy_metric` | A band-range validation stands in for an analysis it does not run |
+| `partial_comparison`, `partial_range`, `alignment_fallback` | Only part of what was asked was compared or covered; the target alignment band held no data |
+
+**Advice-producing tools** (every one carries both fields, enforced by `src/ticket-15-guardrail-fields.test.ts`, which also fails when a newly registered tool is not classified): `rew_analyze_room`, `rew_optimize_room` (all three actions), `rew_analyze_room_modes`, `rew_analyze_decay`, `rew_analyze_impulse`, `rew_interpret_with_glm_context`, `rew_compare_to_target`, `rew_compare_measurements`. Not advice: `rew_ingest_measurement` (parses and stores; its warnings feed the limitations above), `rew_average_measurements` (builds a derived measurement) and the live `rew_api_*` tools (REW control and data transfer; `rew_api_check_levels` and `rew_api_calibrate_spl` guide measurement set-up, not the room).
+
+> **Not implemented:** `confidence_factors` (the reasons for confidence) is not emitted. The limitations above are the disclosed half of this requirement.
 
 ### 2. Always Disclose Data Quality Issues
 
@@ -145,6 +179,8 @@ If input data has quality problems:
 ```
 
 ### 3. Always Disclose Assumptions
+
+> **Not implemented as a separate field.** No tool emits an `assumptions` list. The assumptions that change a result are reported as confidence limitations instead: an assumed 48 kHz sample rate (`sample_rate_assumed`), the default 300 Hz transition frequency without room dimensions (`room_dimensions_not_given`). Others (speed of sound 343 m/s, RT60 0.3 s for the Schroeder frequency) are fixed and stated in docs/analysis-rules.md, not per output.
 
 When analysis depends on assumptions:
 
@@ -360,3 +396,5 @@ Every recommendation must be framed as a suggestion for human consideration:
 ```
 
 The `human_judgment_required: true` flag must always be present for any actionable recommendation.
+
+> **As implemented:** `human_judgment_required: true` is a top-level field of every advice-producing tool output (see "Confidence limitations" above), not a field of each recommendation. **Not implemented:** `trade_offs` and `reversibility` are not emitted on recommendations; recommendations carry `expected_improvement` / `expected_impact` and `confidence` only. Adding them needs content per recommendation type that the analysis does not yet produce, so none is invented.

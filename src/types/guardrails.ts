@@ -1,0 +1,79 @@
+/**
+ * Guardrail fields every advice-producing tool output carries
+ * (docs/guardrails.md, "Human-in-the-Loop Principle" and "Required Disclosures").
+ */
+
+/**
+ * What was missing or weak for one call. Stable identifiers, so a client can
+ * act on them; the `detail` says what it means for this result.
+ *
+ * - `low_frequency_resolution`: fewer than 24 points per octave, peaks may be missed;
+ * - `measurement_data_quality`: a data-quality warning raised at ingest;
+ * - `sample_rate_assumed`: no sample rate in the IR export header, 48 kHz assumed;
+ * - `low_sample_rate`: IR sampled below 44.1 kHz, reflection timing uncertain;
+ * - `single_measurement_position`: one microphone position, not a spatial average;
+ * - `room_dimensions_not_given`: default transition frequency, no room-mode candidates;
+ * - `causes_not_confirmed`: every candidate cause of a feature is graded only `possible`;
+ * - `mode_correlation_not_informative`: modes so dense that a match is likely by chance;
+ * - `q_undetermined`: a feature's half-depth points lie outside the data;
+ * - `not_analysed`: a section was skipped because its input was not given;
+ * - `no_phase_data`: phase, polarity and delay statements cannot be made;
+ * - `sub_delay_ambiguous`: the sub delay could be off by whole cycles;
+ * - `criterion_not_measured`: a progress criterion had no measurement;
+ * - `features_not_compared`: a before-feature could not be read in the after-measurement;
+ * - `not_measurable`: a requested value could not be computed;
+ * - `decay_not_measurable`: no decay time at some analysed frequencies;
+ * - `decay_low_confidence`: decay times resting on T20 / little usable decay;
+ * - `noise_floor_not_found`: no stationary noise floor at the end of the IR;
+ * - `no_frequency_response`: the measurement has no frequency response to correlate with;
+ * - `glm_post_only`: GLM interpreted from the post-GLM measurement alone;
+ * - `band_limited_reflection_search`: early arrivals of a band-limited IR cannot be separated;
+ * - `reflection_source_unconfirmed`: reflecting surfaces guessed from path length alone;
+ * - `proxy_metric`: the change was validated on a stand-in metric;
+ * - `partial_comparison`: only part of what was given was compared;
+ * - `alignment_fallback`: the target alignment band held no measurement points;
+ * - `partial_range`: the requested range extends beyond the measured data.
+ */
+export type LimitationCode =
+  | 'low_frequency_resolution'
+  | 'measurement_data_quality'
+  | 'sample_rate_assumed'
+  | 'low_sample_rate'
+  | 'single_measurement_position'
+  | 'room_dimensions_not_given'
+  | 'causes_not_confirmed'
+  | 'mode_correlation_not_informative'
+  | 'q_undetermined'
+  | 'not_analysed'
+  | 'no_phase_data'
+  | 'sub_delay_ambiguous'
+  | 'criterion_not_measured'
+  | 'features_not_compared'
+  | 'not_measurable'
+  | 'decay_not_measurable'
+  | 'decay_low_confidence'
+  | 'noise_floor_not_found'
+  | 'no_frequency_response'
+  | 'glm_post_only'
+  | 'band_limited_reflection_search'
+  | 'reflection_source_unconfirmed'
+  | 'proxy_metric'
+  | 'partial_comparison'
+  | 'alignment_fallback'
+  | 'partial_range';
+
+export interface ConfidenceLimitation {
+  code: LimitationCode;
+  /** What was missing or weak, and what it means for this result. */
+  detail: string;
+}
+
+/**
+ * The two fields on every advice-producing tool output. The limitations are
+ * derived from this call's inputs and results, never a fixed list: a fully
+ * specified call has few, a sparse one more.
+ */
+export interface GuardrailFields {
+  human_judgment_required: true;
+  confidence_limitations: ConfidenceLimitation[];
+}

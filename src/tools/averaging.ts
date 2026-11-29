@@ -11,6 +11,7 @@ import { measurementStore, measurementNotFound } from '../store/measurement.js';
 import { averageMeasurements, AveragingMethod } from '../analysis/averaging.js';
 import { calculateQuickStats } from '../analysis/peaks-nulls.js';
 import type { StoredMeasurement, ToolResponse, FrequencyResponseData } from '../types/index.js';
+import { spatialAverageDescription } from '../interpretation/guardrails.js';
 
 // Input schema
 export const AveragingInputSchema = z.object({
@@ -140,7 +141,7 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
         quick_stats,
         data_quality: result.data_quality,
         parsed_file_metadata: {
-          source_description: `Spatial average of ${measurements.map(m => m.id).join(', ')}`
+          source_description: spatialAverageDescription(measurements.map(m => m.id))
         }
       };
 

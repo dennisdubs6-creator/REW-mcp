@@ -16,6 +16,8 @@ import {
 } from '../analysis/index.js';
 import { reflectionSearch, type ReflectionSearch } from '../analysis/reflections.js';
 import type { ToolResponse, EarlyReflection, ClarityMetrics, ConfidenceLevel } from '../types/index.js';
+import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
+import { guardrailFields, limitation } from '../interpretation/guardrails.js';
 
 // Input schema
 export const ImpulseInputSchema = z.object({
@@ -28,7 +30,7 @@ export const ImpulseInputSchema = z.object({
 
 export type ImpulseInput = z.infer<typeof ImpulseInputSchema>;
 
-export interface ImpulseResult {
+export interface ImpulseResult extends GuardrailFields {
   measurement_id: string;
   analysis_type: 'impulse_response_analysis';
   analysis_confidence: ConfidenceLevel;
@@ -73,6 +75,21 @@ export interface ImpulseResult {
       impact: string;
     }>;
   };
+}
+
+/** What the reflection analysis could not separate or confirm. */
+function impulseGaps(bandLimitedNote: string | undefined, reflectionCount: number): ConfidenceLimitation[] {
+  const gaps: ConfidenceLimitation[] = [];
+  if (bandLimitedNote) gaps.push(limitation('band_limited_reflection_search', bandLimitedNote));
+  if (reflectionCount > 0) {
+    gaps.push(limitation(
+      'reflection_source_unconfirmed',
+      `Each reflection's likely_source is estimated from its path length alone (no room geometry or speaker and ` +
+        'listener positions are inputs), so the surface is a guess to confirm, for example with a mirror at the ' +
+        'reflection point, before treating it.'
+    ));
+  }
+  return gaps;
 }
 
 /**
@@ -265,7 +282,12 @@ export async function executeImpulse(input: ImpulseInput): Promise<ToolResponse<
         primary_issues: primaryIssues,
         reflection_quality: reflectionQuality,
         recommended_priority: recommendations
-      }
+      },
+      // No single-position limitation: reflections belong to the position measured, which is what the advice is about
+      ...guardrailFields({
+        impulseResponses: [measurement],
+        gaps: impulseGaps(searchNote, enhancedReflections.length)
+      })
     };
     
     return {

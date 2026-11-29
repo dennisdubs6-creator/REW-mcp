@@ -106,10 +106,28 @@ Compares two or more measurements to identify improvements, regressions, and unc
       },
       "analysis_limitations": {
         "type": "array",
-        "items": { "type": "string" }
+        "items": { "type": "string" },
+        "description": "The detail of each confidence_limitations entry, kept for existing clients"
+      },
+      "human_judgment_required": {
+        "type": "boolean",
+        "const": true,
+        "description": "Always true: the output is advice for a person to weigh, never a decision (docs/guardrails.md)"
+      },
+      "confidence_limitations": {
+        "type": "array",
+        "description": "What was missing or weak in this call (low resolution, one position, missing inputs, values not measurable), derived from its inputs and results; see docs/guardrails.md",
+        "items": {
+          "type": "object",
+          "properties": {
+            "code": { "type": "string" },
+            "detail": { "type": "string" }
+          },
+          "required": ["code", "detail"]
+        }
       }
     },
-    "required": ["comparison_type", "analysis_confidence"]
+    "required": ["comparison_type", "analysis_confidence", "human_judgment_required", "confidence_limitations"]
   }
 }
 ```
@@ -194,7 +212,16 @@ peak and null of the earlier measurement, use
   },
   
   "analysis_confidence": "high",
-  "analysis_limitations": []
+  "analysis_limitations": [
+    "Based on one microphone position (l_post_glm): below the transition frequency the response changes from seat to seat, so what holds here may not hold a short distance away. A spatial average of several positions (rew_average_measurements) shows what is consistent."
+  ],
+  "human_judgment_required": true,
+  "confidence_limitations": [
+    {
+      "code": "single_measurement_position",
+      "detail": "Based on one microphone position (l_post_glm): below the transition frequency the response changes from seat to seat, so what holds here may not hold a short distance away. A spatial average of several positions (rew_average_measurements) shows what is consistent."
+    }
+  ]
 }
 ```
 

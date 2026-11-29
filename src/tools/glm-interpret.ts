@@ -28,6 +28,12 @@ import type {
 } from '../types/index.js';
 import type { NotMeasurable } from '../types/availability.js';
 import type { IssueList } from '../types/issues.js';
+import type { GuardrailFields } from '../types/guardrails.js';
+import {
+  glmEffectivenessLimitations,
+  glmPostOnlyLimitation,
+  guardrailFields
+} from '../interpretation/guardrails.js';
 
 // Input schema. The tool computes everything from stored measurements, so it
 // takes measurement IDs only; unknown keys (such as the removed
@@ -50,7 +56,7 @@ export const GLMInterpretInputSchema = z.object({
 
 export type GLMInterpretInput = z.input<typeof GLMInterpretInputSchema>;
 
-export interface GLMInterpretResult {
+export interface GLMInterpretResult extends GuardrailFields {
   interpretation_type: 'pre_post_glm_comparison' | 'single_measurement';
   glm_version: 'glm3' | 'glm4' | 'unknown';
   analysis_confidence: ConfidenceLevel;
@@ -113,7 +119,7 @@ export async function executeGLMInterpret(input: GLMInterpretInput): Promise<Too
       const glmComparison = compareGLMCalibration(preMeasurement, postMeasurement);
       return {
         status: 'success',
-        data: buildGLMInterpretResult(glmComparison, postMeasurement, validated.glm_version, 'pre_post_glm_comparison')
+        data: buildGLMInterpretResult(glmComparison, postMeasurement, validated.glm_version, 'pre_post_glm_comparison', preMeasurement)
       };
     }
 
@@ -133,7 +139,7 @@ export async function executeGLMInterpret(input: GLMInterpretInput): Promise<Too
         const glmComparison = compareGLMCalibration(preMeasurement, measurement);
         return {
           status: 'success',
-          data: buildGLMInterpretResult(glmComparison, measurement, validated.glm_version, 'pre_post_glm_comparison')
+          data: buildGLMInterpretResult(glmComparison, measurement, validated.glm_version, 'pre_post_glm_comparison', preMeasurement)
         };
       }
 
@@ -187,7 +193,8 @@ function buildGLMInterpretResult(
   glmData: GLMComparisonResult,
   postMeasurement: StoredMeasurement,
   glmVersion: 'glm3' | 'glm4' | 'unknown',
-  interpretationType: 'pre_post_glm_comparison' | 'single_measurement'
+  interpretationType: 'pre_post_glm_comparison' | 'single_measurement',
+  preMeasurement?: StoredMeasurement
 ): GLMInterpretResult {
   // quick_stats.variance_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
   const bassRange = postMeasurement.quick_stats.variance_20_200hz_db;
@@ -264,6 +271,15 @@ function buildGLMInterpretResult(
           ? 'Reposition speakers or listening position to reduce deep nulls, which GLM does not boost'
           : 'Consider speaker repositioning or acoustic treatment for the remaining bass range',
       acceptance_note: 'GLM applies minimum-phase correction, mainly cuts, within its capabilities; deep nulls and time-domain problems require physical changes'
-    }
+    },
+    ...guardrailFields({
+      frequencyResponses: [postMeasurement, preMeasurement],
+      listeningPosition: postMeasurement,
+      causes: glmData.glm_persistent.map(p => p.causes),
+      features: detected.list.issues,
+      gaps: glmData.mode === 'post_only_heuristic'
+        ? [glmPostOnlyLimitation()]
+        : glmEffectivenessLimitations(glmData.effectiveness)
+    })
   };
 }

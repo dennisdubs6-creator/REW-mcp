@@ -13,7 +13,9 @@ import {
   calculateTargetDeviation,
   type TargetDeviationResult
 } from '../analysis/target-curves.js';
-import type { ToolResponse } from '../types/index.js';
+import type { FrequencyResponseData, ToolResponse } from '../types/index.js';
+import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
+import { guardrailFields, limitation } from '../interpretation/guardrails.js';
 
 // Input schema
 export const TargetCompareInputSchema = z.object({
@@ -37,7 +39,7 @@ export const TargetCompareInputSchema = z.object({
 
 export type TargetCompareInput = z.infer<typeof TargetCompareInputSchema>;
 
-export interface TargetCompareToolResult {
+export interface TargetCompareToolResult extends GuardrailFields {
   measurement_id: string;
   analysis_type: 'target_comparison';
   target_used: string;
@@ -132,6 +134,38 @@ function generateRecommendations(result: TargetDeviationResult): string[] {
   return recommendations;
 }
 
+/** Where the alignment fell back to the whole measurement, or the evaluation range outran the data. */
+function targetGaps(
+  fr: FrequencyResponseData,
+  alignmentRangeHz: [number, number],
+  evaluationRangeHz: [number, number]
+): ConfidenceLimitation[] {
+  const gaps: ConfidenceLimitation[] = [];
+  const freqs = fr.frequencies_hz;
+  const [alignLow, alignHigh] = alignmentRangeHz;
+  if (!freqs.some(f => f >= alignLow && f <= alignHigh)) {
+    gaps.push(limitation(
+      'alignment_fallback',
+      `The measurement has no points in the alignment band ${alignLow}-${alignHigh} Hz, so its level was aligned on the ` +
+        'whole measurement instead; above/below-target readings then depend on its overall balance. ' +
+        'Choose an alignment_range_hz inside the measured range.'
+    ));
+  }
+  const measuredLow = freqs[0];
+  const measuredHigh = freqs[freqs.length - 1];
+  const [evalLow, evalHigh] = evaluationRangeHz;
+  // A sixth of an octave short of either end is an export's rounding (REW often ends just under 20 kHz), not a gap
+  const tolerance = Math.pow(2, 1 / 6);
+  if (measuredLow > evalLow * tolerance || measuredHigh < evalHigh / tolerance) {
+    gaps.push(limitation(
+      'partial_range',
+      `Only ${Math.max(evalLow, measuredLow).toFixed(0)}-${Math.min(evalHigh, measuredHigh).toFixed(0)} Hz of the requested ` +
+        `${evalLow}-${evalHigh} Hz evaluation range is measured; the grade covers that part only.`
+    ));
+  }
+  return gaps;
+}
+
 /**
  * Execute target compare tool
  */
@@ -213,7 +247,16 @@ export async function executeTargetCompare(input: TargetCompareInput): Promise<T
       })),
       worst_deviations: result.worst_deviations,
       overall_grade: result.overall_grade,
-      recommendations
+      recommendations,
+      ...guardrailFields({
+        frequencyResponses: [measurement],
+        listeningPosition: measurement,
+        gaps: targetGaps(
+          measurement.frequency_response,
+          validated.alignment_range_hz as [number, number],
+          validated.evaluation_range_hz as [number, number]
+        )
+      })
     };
 
     return {
