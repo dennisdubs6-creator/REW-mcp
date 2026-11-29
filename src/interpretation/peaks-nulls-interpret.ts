@@ -58,6 +58,13 @@ export function classifySBIR(null_: DetectedNull): SBIRClassification {
   }
 
   // Check Q factor (narrow null indicates single reflection)
+  if (null_.q_factor === 'undetermined') {
+    return {
+      is_sbir: false,
+      confidence: 'low',
+      explanation: 'Q could not be measured (a half-depth point lies outside the data), so the null cannot be classified as SBIR'
+    };
+  }
   if (null_.q_factor < 5) {
     return {
       is_sbir: false,

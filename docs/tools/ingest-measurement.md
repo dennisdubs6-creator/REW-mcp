@@ -81,7 +81,7 @@ Parses and stores REW measurement data for subsequent analysis.
           },
           "points_per_octave": {
             "type": "number",
-            "description": "Frequency resolution"
+            "description": "Frequency resolution: the lowest number of points in any one-octave span (0 without a frequency response). Carried on the measurement; below 24 a peaks_may_be_missed warning is added"
           },
           "has_phase_data": {
             "type": "boolean",
@@ -292,12 +292,14 @@ def validate_measurement(data: ParsedMeasurement) -> ValidationResult:
             "message": f"Data starts at {data.frequencies_hz[0]} Hz, bass analysis may be limited"
         })
     
-    # Check data point density
+    # Check data point density (lowest count in any one-octave span)
     ppo = calculate_points_per_octave(data.frequencies_hz)
-    if ppo < 12:
+    if ppo < 24:  # docs/guardrails.md: peak detection needs >= 24
         warnings.append({
-            "type": "low_resolution",
-            "message": f"Only {ppo} points per octave, detailed peak analysis may be unreliable"
+            "type": "peaks_may_be_missed",
+            "message": f"Peaks may be missed: the measurement has {ppo} points per octave, "
+                       "below the 24 needed to resolve narrow peaks and nulls; ...",
+            "severity": "warning"
         })
     
     # Check for data gaps
@@ -422,8 +424,9 @@ Generate unique ID and store in measurement store with:
         "message": "Data starts at 50 Hz, bass analysis may be limited"
       },
       {
-        "type": "low_resolution",
-        "message": "Only 6 points per octave, detailed peak analysis may be unreliable"
+        "type": "peaks_may_be_missed",
+        "message": "Peaks may be missed: the measurement has 6 points per octave, below the 24 needed to resolve narrow peaks and nulls; some may be absent or shallower than they are. Re-export from REW at a higher resolution (e.g. 1/48 octave).",
+        "severity": "warning"
       },
       {
         "type": "no_phase_data",

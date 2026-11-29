@@ -172,7 +172,7 @@ When analysis depends on assumptions:
 | Analysis Type | Minimum Requirement | If Not Met |
 |---------------|---------------------|------------|
 | Frequency response | ≥ 10 points per octave | `analysis_confidence: low` |
-| Peak detection | ≥ 24 points per octave | `peaks_may_be_missed: true` |
+| Peak detection | ≥ 24 points per octave | `peaks_may_be_missed: true` (ingest `data_quality.warnings` and every `detected_issues` list, with a `resolution_warning`) |
 | Impulse analysis | ≥ 44.1 kHz sample rate | `reflection_timing_uncertain: true` |
 | Waterfall analysis | ≥ 5 time slices | `decay_estimate_unreliable: true` |
 

@@ -36,6 +36,47 @@ export const DETECTION_THRESHOLDS = {
   null_db: -3
 } as const;
 
+/**
+ * How the local baseline and the extrema are found (docs/analysis-rules.md,
+ * "Peak and null detection"). All widths are in octaves.
+ *
+ * - Candidates are the local extrema of the response after `light_smoothing_octaves`
+ *   of smoothing; the reported level is read from the unsmoothed data.
+ * - The baseline at a candidate is a straight line (in log frequency) through
+ *   the median levels of two flanks, each `flank_width_octaves` wide, that
+ *   start `exclusion` octaves either side of the candidate. The exclusion is
+ *   `exclusion_feature_widths` times the feature's half-depth half-width, at
+ *   least `min_exclusion_octaves` and at most `max_exclusion_octaves`, found in
+ *   `baseline_iterations` passes, so the feature itself never sets its own baseline.
+ * - The line's slope is limited to `max_baseline_slope_db_per_octave`, a
+ *   steep tilt rather than a roll-off. Past that (a speaker's roll-off knee),
+ *   the line runs through the flank whose level is nearer the candidate's, so
+ *   a peak just above a roll-off is not measured from the bottom of the slope.
+ * - A half-depth point is resolved when the baseline on its side lies at
+ *   least `resolved_half_widths` feature half-widths away. Otherwise (the data
+ *   end too close to the feature, or never return to half depth) the Q is
+ *   'undetermined' and the frequency is the extremum's.
+ * - Near either end of the data the exclusion shrinks to leave a twelfth of
+ *   an octave of flank; candidates within a sixth of an octave of an end are
+ *   not assessed.
+ */
+export const DETECTION_BASELINE = {
+  light_smoothing_octaves: 1 / 12,
+  flank_width_octaves: 0.5,
+  min_exclusion_octaves: 0.25,
+  max_exclusion_octaves: 2,
+  exclusion_feature_widths: 4,
+  baseline_iterations: 3,
+  max_baseline_slope_db_per_octave: 3,
+  resolved_half_widths: 1.5
+} as const;
+
+/**
+ * Resolution below which narrow peaks and nulls may fall between points
+ * (docs/guardrails.md: peak detection needs ≥ 24 points per octave).
+ */
+export const MIN_POINTS_PER_OCTAVE_FOR_PEAKS = 24;
+
 /** Severity bands by absolute deviation from the baseline, in dB (inclusive lower bounds). */
 export const SEVERITY_BANDS_DB = {
   significant: 10,

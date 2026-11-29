@@ -26,6 +26,7 @@ import type {
   ConfidenceLevel,
   StoredMeasurement
 } from '../types/index.js';
+import type { IssueList } from '../types/issues.js';
 
 // Input schema
 export const GLMInterpretInputSchema = z.object({
@@ -64,6 +65,8 @@ export interface GLMInterpretResult {
     explanation: string;
     is_expected: boolean;
   }>;
+  /** The shared issue list of the post-GLM measurement in the GLM range (with its resolution warning). */
+  detected_issues?: IssueList;
   overall_verdict: {
     glm_calibration_quality: 'excellent' | 'good' | 'adequate' | 'limited' | 'poor';
     remaining_issues_summary: string[];
@@ -200,7 +203,8 @@ function buildGLMInterpretResult(
 ): GLMInterpretResult {
   // quick_stats.variance_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
   const bassRange = postMeasurement.quick_stats.variance_20_200hz_db;
-  const remainingPeaks = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm).peaks;
+  const detected = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm);
+  const remainingPeaks = detected.peaks;
 
   const residualIssues = remainingPeaks.map(peak => ({
     issue: `Residual peak at ${peak.frequency_hz.toFixed(0)} Hz`,
@@ -288,6 +292,7 @@ function buildGLMInterpretResult(
     issues_beyond_glm_scope: glmData.glm_persistent,
     residual_issues_assessment: residualIssues,
     glm_behavior_notes: behaviorNotes,
+    detected_issues: detected.list,
     overall_verdict: {
       glm_calibration_quality: calibrationQuality,
       remaining_issues_summary: remainingIssuesSummary,

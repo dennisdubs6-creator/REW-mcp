@@ -32,6 +32,11 @@ export interface FrequencyResponseData {
   frequencies_hz: number[];
   spl_db: number[];
   phase_degrees: number[];
+  /**
+   * Lowest number of points in any one-octave span, computed at ingest.
+   * Analysis computes it from `frequencies_hz` when absent.
+   */
+  points_per_octave?: number;
 }
 
 // ============================================================================
@@ -176,11 +181,17 @@ export interface ModeCorrelationAssessment {
   explanation: string;
 }
 
+/**
+ * Q of a peak or null from its half-depth bandwidth (`f / (f_upper - f_lower)`),
+ * or `'undetermined'` when a half-depth point lies outside the data.
+ */
+export type QFactor = number | 'undetermined';
+
 export interface DetectedPeak {
   frequency_hz: number;
   level_db: number;
   deviation_db: number;
-  q_factor: number;
+  q_factor: QFactor;
   classification?: PeakClassification;
   /** Present only when the correlation is a `matched` one. */
   mode_correlation?: ModeCorrelation;
@@ -194,7 +205,7 @@ export interface DetectedNull {
   frequency_hz: number;
   level_db: number;
   depth_db: number;
-  q_factor: number;
+  q_factor: QFactor;
   classification?: PeakClassification;
   severity: Severity;
   glm_addressable: boolean;

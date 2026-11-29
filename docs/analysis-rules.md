@@ -13,11 +13,11 @@ This document defines the deterministic analysis algorithms used by the MCP serv
 
 ## 0. Shared Rules
 
-Every analysis tool reads these values from one module, `src/analysis/rules.ts`. No tool re-derives a threshold or a severity of its own, so the same measurement gives the same issue list, at the same severities, from `rew_analyze_room`, `rew_analyze_room_modes`, `rew_optimize_room` (`get_recommendation` and `check_progress`) and the GLM interpretation. Those tools return the list as `detected_issues` (`frequency_range_hz`, `thresholds`, `issues[]` with `kind`, `frequency_hz`, `magnitude_db`, `q_factor`, `severity`).
+Every analysis tool reads these values from one module, `src/analysis/rules.ts`. No tool re-derives a threshold or a severity of its own, so the same measurement gives the same issue list, at the same severities, from `rew_analyze_room`, `rew_analyze_room_modes`, `rew_optimize_room` (`get_recommendation` and `check_progress`) and the GLM interpretation. Those tools return the list as `detected_issues` (`frequency_range_hz`, `thresholds`, `points_per_octave`, `peaks_may_be_missed`, `resolution_warning` when that is true, and `issues[]` with `kind`, `frequency_hz`, `magnitude_db`, `q_factor`, `severity`). How peaks and nulls are found and measured is in sections 1 and 2.
 
 ### Detection thresholds
 
-| Feature | Threshold (vs. local average) |
+| Feature | Threshold (vs. the feature's baseline, section 1) |
 |---------|-------------------------------|
 | Peak | ≥ +3 dB |
 | Null | ≤ −3 dB |
@@ -26,7 +26,7 @@ The thresholds equal the floor of the `minor` severity band, so every reported f
 
 ### Severity bands
 
-Applied to the absolute deviation of a peak or null from its local average (lower bounds inclusive):
+Applied to the absolute deviation of a peak or null from its baseline (lower bounds inclusive):
 
 | Severity | Deviation |
 |----------|-----------|
@@ -70,79 +70,115 @@ c = 343 m/s (≈ 1125.3 ft/s), used for room modes, reflection path lengths and 
 
 ---
 
-## 1. Peak Detection
+## 1. Peak and Null Detection
 
 ### Definition
 
-A **peak** is a local maximum in the frequency response that exceeds a threshold above the local average.
+A **peak** (a **null**) is a local maximum (minimum) of the frequency response
+that rises above (falls below) its own baseline by at least the detection
+threshold. Its depth is measured against a baseline that **excludes the
+feature itself**, so it is the depth a user sees on the REW graph: a 15 dB
+null reads about 15 dB, not the 11–12 dB a local average that includes the
+null's own skirts gives.
+
+The parameters below are `DETECTION_BASELINE` in `src/analysis/rules.ts`.
 
 ### Algorithm
 
+1. **Candidates.** Smooth the response by 1/12 octave (a moving average,
+   shrinking symmetrically at the ends of the data). Every local maximum
+   (minimum) of the smoothed curve is a candidate. The reported level is the
+   most extreme *unsmoothed* point within that 1/12-octave window. Candidates
+   within 1/6 octave of either end of the data are not assessed (they have no
+   flank on one side).
+2. **Baseline.** Two flanks, each 1/2 octave wide, start `exclusion` octaves
+   below and above the candidate. The baseline is the straight line (in log
+   frequency) through the flanks' median levels, so a tilt does not bias the
+   depth. Its slope is limited to 3 dB/octave: past that (a speaker's roll-off
+   knee) the line pivots on the flank whose level is nearer the candidate's,
+   so a peak just above a roll-off is not measured from the bottom of the slope.
+3. **Exclusion window.** The first pass excludes ±1/4 octave. Each further
+   pass (3 in all) sets the exclusion to 4 × the feature's half-depth
+   half-width (the wider side), between 1/4 and 2 octaves, and never so wide
+   that less than 1/12 octave of flank is left inside the data. The window
+   only grows while the candidate stands out by at least half the threshold,
+   so a level that is not a feature never reaches for a distant baseline.
+4. **Acceptance.** The deviation from the baseline must reach the threshold
+   (≥ +3 dB, ≤ −3 dB), and the candidate must stand out from *each* flank by
+   at least half the threshold. A smooth roll-off, a tilt or a flat response
+   therefore produces no peaks or nulls.
+5. **One report per feature.** Candidates are taken in order of depth; one
+   that lies inside an already reported feature's half-depth band (or contains
+   it) is the same feature and is dropped. Ripple on top of a peak gives one
+   report, not several.
+6. **Frequency.** The geometric mean of the two half-depth points (ripple on
+   the feature's top barely moves it); when Q is undetermined, the frequency of
+   the extreme point.
+
 ```python
-def detect_peaks(frequencies: list, spl: list, 
-                 threshold_db: float = 3.0,
-                 window_octaves: float = 0.5) -> list:
-    """
-    Detect peaks in frequency response.
-    
-    Args:
-        frequencies: Frequency values in Hz
-        spl: SPL values in dB
-        threshold_db: Minimum dB above local average to qualify as peak
-        window_octaves: Window size for local average calculation
-    
-    Returns:
-        List of Peak objects
-    """
-    peaks = []
-    
-    for i, (freq, level) in enumerate(zip(frequencies, spl)):
-        # Calculate local average (within window_octaves)
-        local_avg = calculate_local_average(
-            frequencies, spl, freq, window_octaves
-        )
-        
-        # Check if this point is a local maximum
-        is_local_max = is_local_maximum(spl, i)
-        
-        # Check if exceeds threshold
-        deviation = level - local_avg
-        
-        if is_local_max and deviation >= threshold_db:
-            peaks.append(Peak(
-                frequency_hz=freq,
-                level_db=level,
-                deviation_db=deviation,
-                q_factor=estimate_q_factor(frequencies, spl, i)
-            ))
-    
-    return peaks
+def detect(f, spl, kind, threshold_db=3.0):
+    smoothed = smooth_octaves(f, spl, 1/12)
+    sign = +1 if kind == 'peak' else -1
+    found = []
+    for i in local_extrema(smoothed, sign):        # away from the data ends
+        c = most_extreme_unsmoothed_near(i, 1/12)
+        exclusion = clamp_to_data(0.25)
+        for _ in range(3):
+            line = line_through(median(flank_below(c, exclusion, 0.5)),
+                                median(flank_above(c, exclusion, 0.5)),
+                                max_slope_db_per_octave=3)
+            deviation = spl[c] - line(f[c])
+            f_lo, f_hi = half_depth_points(c, line, deviation)
+            half_width = max(log2(f[c] / f_lo), log2(f_hi / f[c]))
+            if min(abs(deviation), prominence(c)) < threshold_db / 2:
+                break
+            exclusion = clamp_to_data(clamp(4 * half_width, 0.25, 2.0))
+        if sign * deviation >= threshold_db and prominence(c) >= threshold_db / 2:
+            found.append(feature(c, deviation, f_lo, f_hi))
+    return one_per_feature(found)                   # deepest first
 ```
 
 ### Q Factor Estimation
 
-```python
-def estimate_q_factor(frequencies: list, spl: list, peak_index: int) -> float:
-    """
-    Estimate Q factor using -3dB bandwidth method.
-    
-    Q = f_center / bandwidth
-    bandwidth = f_upper - f_lower (at -3dB from peak)
-    """
-    peak_level = spl[peak_index]
-    peak_freq = frequencies[peak_index]
-    target_level = peak_level - 3.0
-    
-    # Find -3dB points on either side
-    f_lower = find_crossing_below(frequencies, spl, peak_index, target_level)
-    f_upper = find_crossing_above(frequencies, spl, peak_index, target_level)
-    
-    if f_lower is None or f_upper is None:
-        return None  # Cannot determine Q
-    
-    bandwidth = f_upper - f_lower
-    return peak_freq / bandwidth
+Q is measured at the **half-depth points**, where the response returns halfway
+from the extreme to the baseline (the parametric-EQ definition, for peaks and
+nulls alike):
+
 ```
+Q = f_centre / (f_upper − f_lower),   f_centre = sqrt(f_lower · f_upper)
+```
+
+Q is **`"undetermined"`** (never a default number) when a half-depth point is
+not resolved inside the data: the response never returns to half depth before
+the data end, or the data end so close to the feature that the baseline on that
+side cannot be taken at least 1.5 feature half-widths away (it would be the
+feature's own skirt). A broad null near the bottom of the measured range is the
+typical case; its depth is then a lower bound.
+
+### Resolution
+
+Points per octave is computed at ingest (`summary.points_per_octave`: the
+lowest number of points in any one-octave span, so a linearly spaced export is
+judged by its sparse low end) and carried on the measurement. Below 24 points
+per octave (docs/guardrails.md), ingest adds a `peaks_may_be_missed` data-quality
+warning and every `detected_issues` list carries `peaks_may_be_missed: true`
+with a `resolution_warning`: narrow features can fall between points, so some
+may be missing or read shallower than they are.
+
+### Measured accuracy (synthetic ground truth, 48 points per octave)
+
+| Feature | Reported |
+|---------|----------|
+| 15 dB null, Q 8, at 84 / 120 Hz | 14.4 / 14.5 dB, Q 8.1 / 8.3 |
+| 12 dB null, Q 2, at 83 Hz | 11.5 dB |
+| 10 dB peak, Q 2, at 50 Hz | 9.4 dB |
+| 10 dB peak, Q 1, at 50 / 500 Hz | 8.4 / 9.5 dB |
+| 12 dB peak, Q 3, with ±1.5 dB ripple | one peak, within 3.5% of its frequency, Q 2.8–5.4 |
+| Flat, ±1–2 dB/oct tilt, LR4/Butterworth high- and low-pass | no peaks or nulls |
+
+`src/ticket-05-true-depth-peaks-nulls.test.ts` asserts them at the tool seam
+(15 dB null within 1 dB, 10 dB Q 2 peak within 1 dB, ripple case within 4% and
+Q between 1.5 and 6, no features on the smooth responses).
 
 ### Peak Classification
 
@@ -155,52 +191,9 @@ def estimate_q_factor(frequencies: list, spl: list, peak_index: int) -> float:
 
 ---
 
-## 2. Null Detection
+## 2. Null Classification
 
-### Definition
-
-A **null** is a local minimum in the frequency response that falls below a threshold from the local average.
-
-### Algorithm
-
-```python
-def detect_nulls(frequencies: list, spl: list,
-                 threshold_db: float = -3.0,
-                 window_octaves: float = 0.5) -> list:
-    """
-    Detect nulls (dips) in frequency response.
-    
-    Args:
-        frequencies: Frequency values in Hz
-        spl: SPL values in dB
-        threshold_db: Minimum dB below local average (negative value)
-        window_octaves: Window size for local average calculation
-    
-    Returns:
-        List of Null objects
-    """
-    nulls = []
-    
-    for i, (freq, level) in enumerate(zip(frequencies, spl)):
-        local_avg = calculate_local_average(
-            frequencies, spl, freq, window_octaves
-        )
-        
-        is_local_min = is_local_minimum(spl, i)
-        deviation = level - local_avg
-        
-        if is_local_min and deviation <= threshold_db:
-            nulls.append(Null(
-                frequency_hz=freq,
-                level_db=level,
-                deviation_db=deviation,
-                q_factor=estimate_q_factor_null(frequencies, spl, i)
-            ))
-    
-    return nulls
-```
-
-### Null Classification
+Nulls are found and measured exactly as peaks (section 1), mirrored.
 
 | Depth | Q Factor | Classification | Likely Cause |
 |-------|----------|---------------|--------------|

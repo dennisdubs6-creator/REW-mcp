@@ -18,9 +18,11 @@ describe('Peak and Null Detection', () => {
       const peaks = detectPeaks(fr, { threshold_db: 5 });
       
       expect(peaks.length).toBeGreaterThan(0);
-      const mainPeak = peaks.find(p => p.frequency_hz === 35);
+      // Reported at the centre of its half-depth points, within a few percent of 35 Hz.
+      const mainPeak = peaks.find(p => Math.abs(p.frequency_hz / 35 - 1) < 0.02);
       expect(mainPeak).toBeDefined();
-      expect(mainPeak!.deviation_db).toBeGreaterThan(5);
+      expect(mainPeak!.level_db).toBe(95);
+      expect(mainPeak!.deviation_db).toBeCloseTo(15, 6);
       expect(mainPeak!.severity).toBe('significant');
     });
 
@@ -65,9 +67,10 @@ describe('Peak and Null Detection', () => {
       const nulls = detectNulls(fr, { threshold_db: -6 });
       
       expect(nulls.length).toBeGreaterThan(0);
-      const mainNull = nulls.find(n => n.frequency_hz === 35);
+      const mainNull = nulls.find(n => Math.abs(n.frequency_hz / 35 - 1) < 0.02);
       expect(mainNull).toBeDefined();
-      expect(mainNull!.depth_db).toBeGreaterThan(6);
+      expect(mainNull!.level_db).toBe(65);
+      expect(mainNull!.depth_db).toBeCloseTo(15, 6);
       expect(mainNull!.severity).toBe('significant');
       expect(mainNull!.glm_addressable).toBe(false); // GLM cannot boost nulls
     });

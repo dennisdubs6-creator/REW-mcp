@@ -2,7 +2,7 @@
  * The shared issue list every analysis tool reports.
  */
 
-import type { DetectedNull, DetectedPeak, Severity } from './index.js';
+import type { DetectedNull, DetectedPeak, QFactor, Severity } from './index.js';
 
 /** One detected peak or null in structured form. */
 export interface DetectedIssue {
@@ -10,7 +10,7 @@ export interface DetectedIssue {
   frequency_hz: number;
   /** Deviation from the local baseline, always positive (peak height or null depth). */
   magnitude_db: number;
-  q_factor: number;
+  q_factor: QFactor;
   severity: Severity;
 }
 
@@ -20,6 +20,15 @@ export interface IssueList {
   frequency_range_hz: [number, number];
   /** Detection thresholds against the local baseline, dB. */
   thresholds: { peak_db: number; null_db: number };
+  /** Lowest number of points in any one-octave span of the measurement. */
+  points_per_octave: number;
+  /**
+   * True below 24 points per octave (docs/guardrails.md): narrow features can
+   * fall between points, so the list may be incomplete and depths understated.
+   */
+  peaks_may_be_missed: boolean;
+  /** Present when `peaks_may_be_missed`: what to tell the user and how to fix it. */
+  resolution_warning?: string;
   /** Peaks and nulls, sorted by frequency. */
   issues: DetectedIssue[];
 }

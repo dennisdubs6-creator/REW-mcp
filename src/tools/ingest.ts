@@ -7,7 +7,8 @@
 import { z } from 'zod';
 import { parseREWExport } from '../parser/index.js';
 import { measurementStore } from '../store/measurement.js';
-import { calculateQuickStats } from '../analysis/index.js';
+import { calculateQuickStats, lowResolutionWarning, pointsPerOctave } from '../analysis/index.js';
+import { MIN_POINTS_PER_OCTAVE_FOR_PEAKS } from '../analysis/rules.js';
 import type { StoredMeasurement, IngestResult, ToolResponse } from '../types/index.js';
 import type { ParseResult, ParsedImpulseResponse } from '../parser/index.js';
 import { tuiEventBus } from '../events/index.js';
@@ -61,14 +62,29 @@ export async function executeIngest(input: IngestInput): Promise<ToolResponse<In
       };
     }
     
+    // Resolution is computed once here and carried on the measurement for every analysis.
+    const hasFR = parsed.frequency_response.frequencies_hz.length > 0;
+    const points_per_octave = hasFR ? pointsPerOctave(parsed.frequency_response.frequencies_hz) : 0;
+    const data_quality = hasFR && points_per_octave < MIN_POINTS_PER_OCTAVE_FOR_PEAKS
+      ? {
+          ...parsed.data_quality,
+          warnings: [
+            ...parsed.data_quality.warnings,
+            { type: 'peaks_may_be_missed', message: lowResolutionWarning(points_per_octave), severity: 'warning' as const }
+          ]
+        }
+      : parsed.data_quality;
+
     const measurement: StoredMeasurement = {
       id,
       metadata: validated.metadata,
       timestamp: new Date().toISOString(),
-      frequency_response: parsed.frequency_response,
+      frequency_response: hasFR
+        ? { ...parsed.frequency_response, points_per_octave }
+        : parsed.frequency_response,
       impulse_response: parsed.impulse_response,
       quick_stats,
-      data_quality: parsed.data_quality,
+      data_quality,
       parsed_file_metadata: parsed.parsed_metadata
     };
     
@@ -76,7 +92,6 @@ export async function executeIngest(input: IngestInput): Promise<ToolResponse<In
     measurementStore.store(measurement);
     
     // Prepare result
-    const hasFR = parsed.frequency_response.frequencies_hz.length > 0;
     const hasIR = !!parsed.impulse_response;
     
     let data_type: 'frequency_response' | 'impulse_response' | 'combined';
@@ -95,7 +110,7 @@ export async function executeIngest(input: IngestInput): Promise<ToolResponse<In
             ]
           : [0, 0],
         data_points: parsed.frequency_response.frequencies_hz.length,
-        points_per_octave: hasFR ? calculatePointsPerOctave(parsed.frequency_response.frequencies_hz) : 0,
+        points_per_octave,
         has_phase_data: parsed.frequency_response.phase_degrees.some(p => p !== 0),
         has_impulse_data: hasIR,
         overall_level_db: hasFR
@@ -104,7 +119,7 @@ export async function executeIngest(input: IngestInput): Promise<ToolResponse<In
         ...(parsed.impulse_response && { impulse_response: summarizeImpulseResponse(parsed.impulse_response) })
       },
       quick_stats,
-      data_quality: parsed.data_quality,
+      data_quality,
       parsed_file_metadata: parsed.parsed_metadata
     };
     
@@ -179,22 +194,4 @@ function summarizeImpulseResponse(ir: ParsedImpulseResponse): NonNullable<Ingest
     start_time_s: ir.start_time_s,
     duration_s: ir.duration_s
   };
-}
-
-/**
- * Calculate points per octave from frequency array
- */
-function calculatePointsPerOctave(frequencies: number[]): number {
-  if (frequencies.length < 10) return 0;
-  
-  // Find a one-octave span and count points
-  const startFreq = frequencies[Math.floor(frequencies.length / 3)];
-  const endFreq = startFreq * 2;
-  
-  let count = 0;
-  for (const freq of frequencies) {
-    if (freq >= startFreq && freq <= endFreq) count++;
-  }
-  
-  return count;
 }
