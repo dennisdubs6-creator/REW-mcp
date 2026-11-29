@@ -22,7 +22,7 @@ import {
 } from '../analysis/rules.js';
 import { assessCauses } from '../analysis/causes.js';
 import { nullAsIssue } from './peaks-nulls-interpret.js';
-import { adviseOnFeature } from './feature-advice.js';
+import { adviseOnFeature, UNPREDICTABLE_IMPROVEMENT } from './feature-advice.js';
 import type {
   StoredMeasurement,
   ConfidenceLevel,
@@ -361,7 +361,7 @@ function createGLMBeyondScope(null_: DetectedNull, room: GLMRoomContext): GLMBey
     recommended_solutions.push({
       type: 'treatment',
       action: 'If a room mode is the cause, bass traps in corners or pressure zones may reduce it',
-      expected_improvement: 'May reduce modal energy by 3-5 dB',
+      expected_improvement: `May reduce modal energy. ${UNPREDICTABLE_IMPROVEMENT}; re-measure to see`,
       confidence: 'low',
       reversible: true,
       cost: 'moderate'

@@ -493,7 +493,7 @@ Illustrative values for a response with two strong early reflections (the second
       },
       "suggested_treatment": {
         "action": "Add absorption/diffusion on Desktop or nearby object",
-        "expected_reduction_db": "3-6 dB",
+        "expected_reduction_db": "The reduction cannot be predicted from this measurement: it depends on the treatment's absorption at these frequencies; re-measure after treating",
         "confidence": "medium"
       }
     },

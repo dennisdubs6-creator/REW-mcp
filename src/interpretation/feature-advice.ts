@@ -34,6 +34,12 @@ export interface FeatureAdviceOptions {
   glmInUse?: boolean;
 }
 
+/**
+ * What an output says in place of a gain figure the measurement does not
+ * give: no fixed "3-6 dB" stands in for a number nothing computed.
+ */
+export const UNPREDICTABLE_IMPROVEMENT = 'The size of the improvement cannot be predicted from this measurement';
+
 function hz(frequency: number): string {
   return `${frequency.toFixed(0)} Hz`;
 }

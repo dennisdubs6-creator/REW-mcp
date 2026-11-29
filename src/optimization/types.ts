@@ -33,7 +33,7 @@ export interface PlacementRecommendation {
   reason: string;
   /** How certain we are about this recommendation */
   confidence: RecommendationConfidence;
-  /** What to expect ("May reduce null by 3-6 dB") */
+  /** What to expect; any dB figure is derived from the measurement and its source stated, otherwise it says the size cannot be predicted */
   expected_improvement: string;
   /** Frequency being addressed, Hz; absent when the finding has no single frequency (e.g. L/R imbalance) */
   issue_frequency_hz?: number;
@@ -56,7 +56,7 @@ export interface PlacementRecommendation {
 export interface SubRecommendationDetail extends PlacementRecommendation {
   /** Phase flip guidance if applicable */
   phase_suggestion?: string;
-  /** Corner placement context (e.g., "+3dB per boundary") */
+  /** Boundary loading context: up to +6 dB low-frequency pressure per nearby boundary, up to +18 dB in a corner */
   boundary_loading?: string;
   /** Crossover-related guidance for integration */
   crossover_context?: string;

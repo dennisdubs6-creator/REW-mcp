@@ -13,6 +13,7 @@ import type {
   Severity
 } from '../types/index.js';
 import type { InterpretedResult, Recommendation, Fixability } from './types.js';
+import { UNPREDICTABLE_IMPROVEMENT } from './feature-advice.js';
 import {
   calculateTheoreticalModes,
   correlatePeaksWithModes,
@@ -211,7 +212,7 @@ function generateRecommendations(data: RoomModesData): Recommendation[] {
       recommendations.push({
         finding: `Cluster of ${frequencies.length} coincident axial modes around ${avgFreq} Hz`,
         action: `Consider bass traps for mode cluster around ${avgFreq} Hz (${frequencies.length} modes)`,
-        expected_impact: 'Bass traps can reduce modal ringing by 3-6 dB',
+        expected_impact: `Bass traps can reduce modal ringing. ${UNPREDICTABLE_IMPROVEMENT}; re-measure to see`,
         severity: cluster.severity,
         priority: recommendations.length + 1,
         fixability: 'treatment' as Fixability,
@@ -229,7 +230,7 @@ function generateRecommendations(data: RoomModesData): Recommendation[] {
     recommendations.push({
       finding: `Significant peaks matching room modes at ${significantModalPeaks.slice(0, 3).map(p => `${p.frequency_hz.toFixed(0)} Hz`).join(', ')}`,
       action: 'Adjust speaker or listening position to minimize modal peak impact',
-      expected_impact: 'Position changes can reduce modal peaks by 3-10 dB at specific frequencies',
+      expected_impact: `Position changes can reduce modal peaks at specific frequencies. ${UNPREDICTABLE_IMPROVEMENT}; re-measure to see`,
       severity: 'significant',
       priority: recommendations.length + 1,
       fixability: 'placement' as Fixability,

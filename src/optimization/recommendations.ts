@@ -8,7 +8,7 @@
 
 import type { PrioritizedIssue } from '../interpretation/types.js';
 import { assessCauses } from '../analysis/causes.js';
-import { adviseOnFeature } from '../interpretation/feature-advice.js';
+import { adviseOnFeature, UNPREDICTABLE_IMPROVEMENT } from '../interpretation/feature-advice.js';
 import { LR_LEVEL_TRIM_MIN_DB } from '../analysis/rules.js';
 import type {
   PlacementRecommendation,
@@ -112,21 +112,21 @@ export function generatePlacementRecommendation(issue: PrioritizedIssue): Placem
     if (element === 'subwoofer') {
       action = 'Reposition subwoofer to minimize room mode excitation';
       reason = `Low frequency room mode${at} - positioning affects modal coupling`;
-      expectedImprovement = 'May reduce modal peak by 3-6 dB through position optimization';
+      expectedImprovement = `Moving the subwoofer may reduce the modal peak. ${UNPREDICTABLE_IMPROVEMENT}`;
     } else {
       action = 'Adjust listening position to avoid room mode null zones';
       reason = `Room mode${at} creates standing wave pattern - nulls occur at modal nodes`;
-      expectedImprovement = 'May reduce modal null by 3-6 dB by moving away from null zones';
+      expectedImprovement = `Moving away from a null zone may make the null shallower. ${UNPREDICTABLE_IMPROVEMENT}`;
     }
   } else if (category === 'lr_symmetry') {
     action = "Compare the two monitors' placement (distance to side and front walls, height, toe-in), then re-measure";
     reason = 'The left/right difference varies with frequency, which a level trim cannot correct; possible causes are asymmetric placement or a reflection on one side';
-    expectedImprovement = 'Symmetric placement may reduce the left/right deviation';
+    expectedImprovement = `Symmetric placement may reduce the left/right deviation. ${UNPREDICTABLE_IMPROVEMENT}`;
   } else {
     // Generic recommendation
     action = 'Adjust element placement to address acoustic issue';
     reason = `${category} issue detected requiring position optimization`;
-    expectedImprovement = 'Position changes may improve response by 3-6 dB';
+    expectedImprovement = `A position change may improve the response. ${UNPREDICTABLE_IMPROVEMENT}`;
   }
 
   return {
@@ -144,7 +144,7 @@ export function generatePlacementRecommendation(issue: PrioritizedIssue): Placem
  *
  * More detailed than monitor recommendations:
  * - Includes phase flip guidance if phase inversion detected
- * - Explains boundary loading physics (+3dB per boundary)
+ * - Explains boundary loading (up to +6 dB low-frequency pressure per nearby boundary)
  * - Provides crossover-related context for integration
  */
 export function generateSubRecommendation(
@@ -161,11 +161,14 @@ export function generateSubRecommendation(
 
   // Add phase suggestion if phase inversion detected
   if (phaseInfo?.is_inverted) {
-    subRec.phase_suggestion = `Try phase flip (0° → 180° or vice versa) - current phase difference of ${phaseInfo.phase_difference_deg.toFixed(1)}° suggests polarity inversion. Expected improvement: ${phaseInfo.expected_improvement_db?.toFixed(1) || '3-6'} dB.`;
+    const improvement = phaseInfo.expected_improvement_db !== undefined
+      ? `Expected improvement at the crossover: ${phaseInfo.expected_improvement_db.toFixed(1)} dB, computed from these measurements' summed response with and without the flip.`
+      : `${UNPREDICTABLE_IMPROVEMENT}.`;
+    subRec.phase_suggestion = `Try phase flip (0° → 180° or vice versa) - current phase difference of ${phaseInfo.phase_difference_deg.toFixed(1)}° suggests polarity inversion. ${improvement}`;
   }
 
   // Add boundary loading context
-  subRec.boundary_loading = 'Corner placement adds +3 dB per boundary (corner = +9 dB total from 3 boundaries). Moving away from boundaries reduces low frequency output.';
+  subRec.boundary_loading = 'Low-frequency level at the listener can rise by up to 6 dB for each nearby boundary, up to 18 dB in a corner (three boundaries), and less in a real room. Moving away from boundaries reduces low-frequency output.';
 
   // Add crossover context if issue is near typical crossover range
   if (frequency !== undefined && frequency >= 60 && frequency <= 100) {

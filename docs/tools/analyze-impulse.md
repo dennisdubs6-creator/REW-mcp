@@ -279,7 +279,7 @@ IR is normalised
       },
       "suggested_treatment": {
         "action": "Add absorption/diffusion on Desktop or nearby object",
-        "expected_reduction_db": "3-6 dB",
+        "expected_reduction_db": "The reduction cannot be predicted from this measurement: it depends on the treatment's absorption at these frequencies; re-measure after treating",
         "confidence": "medium"
       }
     },
@@ -301,7 +301,7 @@ IR is normalised
       },
       "suggested_treatment": {
         "action": "Monitor - may not require treatment",
-        "expected_reduction_db": "3-6 dB",
+        "expected_reduction_db": "The reduction cannot be predicted from this measurement: it depends on the treatment's absorption at these frequencies; re-measure after treating",
         "confidence": "medium"
       }
     }
@@ -367,8 +367,10 @@ IR is normalised
 
 `suggested_treatment.action` is `Add absorption/diffusion on <surface>` for a
 severe or significant reflection (with positions, see below), otherwise
-`Monitor - may not require treatment`; `expected_reduction_db` is `6-10 dB` for a severe reflection,
-otherwise `3-6 dB`. `recommended_priority` lists up to three severe or
+`Monitor - may not require treatment`. `expected_reduction_db` states no dB
+figure: how much treatment lowers a reflection depends on the absorber and its
+coverage at the reflection's frequencies, which the impulse response does not
+give, so it says the reduction cannot be predicted from this measurement. `recommended_priority` lists up to three severe or
 significant reflections, strongest first. `reflection_quality` is `excellent`
 with no significant reflection and an excellent ITD gap, `good` with no severe
 reflection and an ITD gap better than poor, then `acceptable` (one severe),
@@ -660,7 +662,7 @@ the path-length estimate with `reflection_source_unconfirmed` and a
   },
   "suggested_treatment": {
     "action": "Add absorption/diffusion at the reflection point on the left wall, after confirming it with a mirror",
-    "expected_reduction_db": "6-10 dB",
+    "expected_reduction_db": "The reduction cannot be predicted from this measurement: it depends on the treatment's absorption at these frequencies; re-measure after treating",
     "confidence": "medium"
   }
 }

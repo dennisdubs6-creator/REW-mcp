@@ -37,7 +37,7 @@ export interface Recommendation {
   finding: string;
   /** Plain language action: "Move subwoofer 6 inches from rear wall" */
   action: string;
-  /** Expected outcome: "Should reduce 63Hz null by 3-6 dB" */
+  /** Expected outcome, with any dB figure derived from the measurement and its source stated; otherwise says the size cannot be predicted */
   expected_impact: string;
   /** Severity of the finding this recommendation addresses (not of its whole section) */
   severity: Severity;
