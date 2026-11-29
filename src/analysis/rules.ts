@@ -234,3 +234,29 @@ export const CAUSE_ATTRIBUTION = {
   schroeder_rt60_s: 0.3,
   sbir_max_quarter_wave_m: 2
 } as const;
+
+// ============================================================================
+// Room geometry (speaker and listener positions)
+// ============================================================================
+
+/**
+ * Smallest distance from any room boundary a speaker or listener position may
+ * have, metres. A flush-mounted speaker is entered at this distance.
+ */
+export const POSITION_MIN_BOUNDARY_CLEARANCE_M = 0.05;
+
+/** Smallest distance between the listener and any speaker, metres. */
+export const LISTENER_MIN_SPEAKER_DISTANCE_M = 0.3;
+
+/**
+ * Uncertainty in a predicted reflection's path difference, metres: about
+ * ±0.1 m on each of the speaker and listener positions as a tape measure gives
+ * them. A predicted boundary null is the range c / (2(Δ ± this)).
+ */
+export const GEOMETRY_PATH_UNCERTAINTY_M = 0.2;
+
+/**
+ * Tolerance when matching a measured reflection delay to a predicted one, ms:
+ * the path uncertainty as a time (about 0.58 ms).
+ */
+export const GEOMETRY_DELAY_TOLERANCE_MS = (GEOMETRY_PATH_UNCERTAINTY_M / SPEED_OF_SOUND_M_S) * 1000;

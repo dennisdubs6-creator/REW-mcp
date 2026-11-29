@@ -263,6 +263,24 @@ removed `room_dimensions_m`) is a `validation_error`, for example:
 Invalid input: room_dimensions.length: 4 ft (1.22 m) is outside the plausible room length of 1.5-50 m (4.9-164.0 ft). If the value is in metres, pass unit 'm'.
 ```
 
+Optional `positions` place the listener and the speakers, in the same unit,
+from the floor at the front-left corner (`from_left` across the width,
+`from_front` along the length, `from_floor` up). The measured speaker's
+position (by its `speaker_id`) then grades speaker-boundary interference:
+
+```json
+{
+  "length": 5, "width": 4, "height": 2.5, "unit": "m",
+  "positions": {
+    "listener": { "from_left": 1, "from_front": 3.857, "from_floor": 1.2 },
+    "speakers": { "L": { "from_left": 1, "from_front": 0.857, "from_floor": 1.2 } }
+  }
+}
+```
+
+The rules and validation are in
+[analysis-rules.md, "Speaker and listener positions"](../analysis-rules.md#speaker-and-listener-positions).
+
 ## Room Mode Physics
 
 ### Axial Mode Formula
@@ -375,7 +393,7 @@ Axial modes are typically strongest and most problematic.
           {
             "cause": "sbir",
             "grade": "possible",
-            "evidence": "A boundary about 3.4 ft (1.05 m) from the speaker would produce a null at 82 Hz (quarter-wave cancellation); no speaker-to-boundary distances were given, so this cannot be confirmed.",
+            "evidence": "A boundary about 3.4 ft (1.05 m) from the speaker would produce a null at 82 Hz (quarter-wave cancellation); speaker and listener positions were not given, so this cannot be confirmed.",
             "quarter_wave_distance": { "metres": 1.05, "feet": 3.43 }
           }
         ],
@@ -473,7 +491,7 @@ Axial modes are typically strongest and most problematic.
     },
     {
       "code": "causes_not_confirmed",
-      "detail": "No cause is confirmed for 3 of 4 peak(s)/null(s): every candidate is graded only 'possible' (no tool takes speaker-to-boundary distances). Treat the causes as hypotheses to test by changing one thing and re-measuring."
+      "detail": "No cause is confirmed for 3 of 4 peak(s)/null(s): every candidate is graded only 'possible' (speaker and listener positions were not given). Treat the causes as hypotheses to test by changing one thing and re-measuring."
     },
     {
       "code": "mode_correlation_not_informative",
@@ -568,9 +586,11 @@ derived from the inputs given. Without `room_dimensions` the transition
 frequency is 300 Hz and room modes are only `possible`; with them it is the
 room's Schroeder frequency, and a feature on a computed mode lists that mode
 alongside speaker-boundary interference with "repositioning the speaker may
-not move it". Speaker-boundary interference is at most `possible` (no
-speaker-to-boundary distances are taken), and above the transition frequency
-no boundary or modal cause is offered. The full rules are in
+not move it". Speaker-boundary interference is `likely` only when the given
+speaker and listener positions predict a boundary null there (and the output
+then carries `room_positions_used` and the `geometry_predicted` limitation);
+otherwise it is at most `possible`. Above the transition frequency no boundary
+or modal cause is offered. The full rules are in
 [analysis-rules.md, "Cause attribution"](../analysis-rules.md#cause-attribution).
 
 ```json
@@ -583,9 +603,10 @@ no boundary or modal cause is offered. The full rules are in
     "grade": "'likely' | 'possible'",
     "evidence": "string - what the grade rests on and what is missing",
     "quarter_wave_distance": "{ metres, feet } - sbir only: a boundary this far from the speaker would produce the null (information, not an instruction)",
-    "mode": "{ frequency_hz, mode_type, dimension, order, match_error_percent, correlation } - room_mode with dimensions"
+    "mode": "{ frequency_hz, mode_type, dimension, order, match_error_percent, correlation } - room_mode with dimensions",
+    "predicted_boundary_nulls": "[{ surface, speaker_id, predicted_hz, predicted_range_hz: { low_hz, high_hz }, path_difference_m }] - sbir, only when positions were used: the surfaces predicting this null (empty when none does)"
   }],
-  "speaker_move_may_not_move_it": "boolean - the feature falls on a computed room mode",
+  "speaker_move_may_not_move_it": "boolean - the feature falls on a computed room mode (false when the positions make SBIR likely and the mode is only possible)",
   "explanation": "string - the candidates in a sentence, worded to their grades"
 }
 ```

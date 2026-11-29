@@ -321,7 +321,7 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
     },
     {
       "code": "causes_not_confirmed",
-      "detail": "No cause is confirmed for 1 of 1 peak(s)/null(s): every candidate is graded only 'possible' (no tool takes speaker-to-boundary distances). Treat the causes as hypotheses to test by changing one thing and re-measuring."
+      "detail": "No cause is confirmed for 1 of 1 peak(s)/null(s): every candidate is graded only 'possible' (speaker and listener positions were not given). Treat the causes as hypotheses to test by changing one thing and re-measuring."
     }
   ]
 }

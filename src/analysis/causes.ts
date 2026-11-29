@@ -4,13 +4,14 @@
  * The one implementation of "what may have produced this peak or null". Each
  * feature gets a list of candidate causes, each graded from the evidence
  * actually given (room dimensions, the feature's frequency relative to the
- * transition frequency). No cause is ever asserted: there is no input for
- * speaker-to-boundary distances, so speaker-boundary interference is at most
- * 'possible' (docs/analysis-rules.md, "Cause attribution").
+ * transition frequency, the speaker and listener positions). No cause is ever
+ * asserted: speaker-boundary interference is 'likely' only when the given
+ * positions predict a boundary null at the feature's frequency, and at most
+ * 'possible' otherwise (docs/analysis-rules.md, "Cause attribution").
  */
 
-import type { RoomDimensions } from '../types/index.js';
-import type { CandidateCause, CauseAssessment, CauseMode, EvidenceGrade } from '../types/causes.js';
+import type { RoomDimensions, SpeakerPlacement } from '../types/index.js';
+import type { CandidateCause, CauseAssessment, CauseMode, EvidenceGrade, PredictedBoundaryNull } from '../types/causes.js';
 import {
   CAUSE_ATTRIBUTION,
   DEFAULT_TRANSITION_FREQUENCY_HZ,
@@ -23,6 +24,7 @@ import {
   calculateCorrelationCandidateModes,
   calculateSchroederFrequency
 } from './room-modes.js';
+import { firstOrderReflections, predictedBoundaryNull, surfaceName } from './room-geometry.js';
 
 /** The part of a peak or null cause attribution reads. */
 export interface FeatureForCauses {
@@ -51,12 +53,46 @@ function hz(frequency: number): string {
 }
 
 /**
- * Grade of a boundary cause (SBIR, boundary gain). Confirming one needs the
- * speaker's distances to the room's boundaries, which no tool takes as input,
- * so the evidence never supports more than 'possible'.
+ * Grade of a boundary cause without a predicting placement (boundary gain
+ * always, SBIR when the positions predict no boundary null): the evidence
+ * never supports more than 'possible'.
  */
 function boundaryCauseGrade(): EvidenceGrade {
   return 'possible';
+}
+
+/**
+ * The boundary nulls `placement` predicts at `frequencyHz`: every surface below
+ * the transition frequency whose predicted range covers it.
+ */
+function matchingBoundaryNulls(
+  frequencyHz: number,
+  placement: SpeakerPlacement,
+  dimensionsM: RoomDimensions,
+  transitionHz: number
+): PredictedBoundaryNull[] {
+  return firstOrderReflections(placement.source, placement.listener, dimensionsM)
+    .map(reflection => ({ reflection, predicted: predictedBoundaryNull(reflection) }))
+    .filter(({ predicted }) =>
+      predicted.frequency_hz < transitionHz &&
+      frequencyHz >= predicted.range_hz.low_hz &&
+      (predicted.range_hz.high_hz === null || frequencyHz <= predicted.range_hz.high_hz)
+    )
+    .map(({ reflection, predicted }) => ({
+      surface: reflection.surface,
+      speaker_id: placement.speaker_id,
+      predicted_hz: predicted.frequency_hz,
+      predicted_range_hz: predicted.range_hz,
+      path_difference_m: reflection.path_difference_m
+    }));
+}
+
+/** "the front wall (predicted 100 Hz, range 90-113 Hz, path difference 1.71 m)" */
+function describePrediction(p: PredictedBoundaryNull): string {
+  const { low_hz, high_hz } = p.predicted_range_hz;
+  const range = high_hz === null ? `${low_hz.toFixed(0)} Hz and up` : `${low_hz.toFixed(0)}-${hz(high_hz)}`;
+  return `the ${surfaceName(p.surface)} (predicted ${hz(p.predicted_hz)}, range ${range}, ` +
+    `path difference ${p.path_difference_m.toFixed(2)} m)`;
 }
 
 /** Room-mode candidate: graded from the mode match when dimensions are given. */
@@ -96,17 +132,54 @@ function roomModeCandidate(frequencyHz: number, dimensionsM?: RoomDimensions): C
   };
 }
 
-/** SBIR candidate for a null, unless its quarter wavelength is longer than a plausible boundary distance. */
-function sbirCandidate(frequencyHz: number): CandidateCause | undefined {
+/**
+ * SBIR candidate for a null. With a placement (and room dimensions), graded
+ * from the boundary nulls the positions predict; without one, 'possible', and
+ * not listed when the quarter wavelength is longer than a plausible boundary
+ * distance.
+ */
+function sbirCandidate(
+  frequencyHz: number,
+  transitionHz: number,
+  dimensionsM?: RoomDimensions,
+  placement?: SpeakerPlacement
+): CandidateCause | undefined {
   const metres = SPEED_OF_SOUND_M_S / (4 * frequencyHz);
-  if (metres > CAUSE_ATTRIBUTION.sbir_max_quarter_wave_m) return undefined;
   const feet = metres / METRES_PER_FOOT;
+  const quarterWave = `A boundary about ${feet.toFixed(1)} ft (${metres.toFixed(2)} m) from the speaker would produce a null at ` +
+    `${hz(frequencyHz)} (quarter-wave cancellation)`;
+
+  if (placement && dimensionsM) {
+    const matches = matchingBoundaryNulls(frequencyHz, placement, dimensionsM, transitionHz);
+    if (matches.length > 0) {
+      return {
+        cause: 'sbir',
+        grade: 'likely',
+        evidence:
+          `The given positions of speaker ${placement.speaker_id} and the listener predict a boundary null here from ` +
+          `${matches.map(describePrediction).join(' and from ')}; this null is at ${hz(frequencyHz)}. A prediction from a ` +
+          'rigid rectangular room: confirm by changing that distance and re-measuring.',
+        quarter_wave_distance: { metres, feet },
+        predicted_boundary_nulls: matches
+      };
+    }
+    if (metres > CAUSE_ATTRIBUTION.sbir_max_quarter_wave_m) return undefined;
+    return {
+      cause: 'sbir',
+      grade: boundaryCauseGrade(),
+      evidence:
+        `${quarterWave}, but the given positions of speaker ${placement.speaker_id} and the listener predict no room-boundary ` +
+        `null near ${hz(frequencyHz)}, so a nearer surface (desk, stand, console) or another cause is more plausible.`,
+      quarter_wave_distance: { metres, feet },
+      predicted_boundary_nulls: []
+    };
+  }
+
+  if (metres > CAUSE_ATTRIBUTION.sbir_max_quarter_wave_m) return undefined;
   return {
     cause: 'sbir',
     grade: boundaryCauseGrade(),
-    evidence:
-      `A boundary about ${feet.toFixed(1)} ft (${metres.toFixed(2)} m) from the speaker would produce a null at ` +
-      `${hz(frequencyHz)} (quarter-wave cancellation); no speaker-to-boundary distances were given, so this cannot be confirmed.`,
+    evidence: `${quarterWave}; speaker and listener positions were not given, so this cannot be confirmed.`,
     quarter_wave_distance: { metres, feet }
   };
 }
@@ -117,7 +190,7 @@ function boundaryGainCandidate(): CandidateCause {
     grade: boundaryCauseGrade(),
     evidence:
       "Being close to walls or the floor raises a speaker's output below the transition frequency; " +
-      'no speaker-to-boundary distances were given, so this cannot be confirmed.'
+      'boundary reinforcement is not graded from speaker positions, so this cannot be confirmed.'
   };
 }
 
@@ -148,6 +221,11 @@ function label(candidate: CandidateCause): string {
       return candidate.mode ? `the ${describeMode(candidate.mode)}` : 'a room mode';
     case 'sbir': {
       const d = candidate.quarter_wave_distance;
+      const predicted = candidate.predicted_boundary_nulls ?? [];
+      if (predicted.length > 0) {
+        return `speaker-boundary interference from the ${predicted.map(p => surfaceName(p.surface)).join(' or ')} ` +
+          `(predicted from the given positions)`;
+      }
       return d
         ? `speaker-boundary interference (a boundary about ${d.feet.toFixed(1)} ft / ${d.metres.toFixed(2)} m from the speaker would produce a null here)`
         : 'speaker-boundary interference';
@@ -171,21 +249,31 @@ export function describeMode(mode: CauseMode): string {
 }
 
 /**
- * Candidate causes of one peak or null (room dimensions in metres, optional).
+ * Candidate causes of one peak or null (room dimensions and the measured
+ * speaker's placement in metres, both optional; the placement is used only
+ * with dimensions).
  *
  * Below the transition frequency: a room mode (graded from the mode match when
  * dimensions are given, not listed when no mode is near), and for a null
- * speaker-boundary interference, for a peak boundary reinforcement (both at
- * most 'possible'). Above it: the speaker's own response or a reflection,
- * neither asserted.
+ * speaker-boundary interference ('likely' when the placement predicts a
+ * boundary null there, else at most 'possible'), for a peak boundary
+ * reinforcement (at most 'possible'). Above it: the speaker's own response or
+ * a reflection, neither asserted.
  */
-export function assessCauses(feature: FeatureForCauses, dimensionsM?: RoomDimensions): CauseAssessment {
+export function assessCauses(
+  feature: FeatureForCauses,
+  dimensionsM?: RoomDimensions,
+  placement?: SpeakerPlacement
+): CauseAssessment {
   const transition = transitionFrequency(dimensionsM);
   const below = feature.frequency_hz < transition.hz;
   const f = feature.frequency_hz;
 
   const listed: Array<CandidateCause | undefined> = below
-    ? [roomModeCandidate(f, dimensionsM), feature.kind === 'null' ? sbirCandidate(f) : boundaryGainCandidate()]
+    ? [
+        roomModeCandidate(f, dimensionsM),
+        feature.kind === 'null' ? sbirCandidate(f, transition.hz, dimensionsM, placement) : boundaryGainCandidate()
+      ]
     : feature.kind === 'null'
       ? [reflectionCandidate(), speakerResponseCandidate(feature.kind, transition.hz)]
       : [speakerResponseCandidate(feature.kind, transition.hz), reflectionCandidate()];
@@ -195,7 +283,11 @@ export function assessCauses(feature: FeatureForCauses, dimensionsM?: RoomDimens
     // Best supported first; the listed order otherwise
     .sort((a, b) => (a.grade === b.grade ? 0 : a.grade === 'likely' ? -1 : 1));
 
-  const speakerMoveMayNotMoveIt = candidates.some(c => c.cause === 'room_mode' && c.mode !== undefined);
+  // Not when the given positions predict a boundary null and the mode is only possible
+  const sbirPredicted = candidates.some(c => c.cause === 'sbir' && c.grade === 'likely');
+  const speakerMoveMayNotMoveIt = candidates.some(c =>
+    c.cause === 'room_mode' && c.mode !== undefined && (c.grade === 'likely' || !sbirPredicted)
+  );
 
   return {
     transition_frequency_hz: transition.hz,
@@ -235,4 +327,30 @@ function explain(
     text += 'It falls on a computed room mode, so repositioning the speaker may not move it. ';
   }
   return text.trim();
+}
+
+/**
+ * One or more sentences on speaker-boundary interference across the nulls'
+ * cause assessments: how many it is likely for (predicted by the given
+ * positions) and possible for. Empty when no null lists it.
+ */
+export function sbirSummary(causes: Array<CauseAssessment | undefined>): string {
+  const sbir = causes
+    .map(c => c?.candidates.find(candidate => candidate.cause === 'sbir'))
+    .filter((c): c is CandidateCause => c !== undefined);
+  const likely = sbir.filter(c => c.grade === 'likely').length;
+  const notPredicted = sbir.filter(c => c.grade === 'possible' && c.predicted_boundary_nulls !== undefined).length;
+  const unplaced = sbir.filter(c => c.grade === 'possible' && c.predicted_boundary_nulls === undefined).length;
+
+  const sentences: string[] = [];
+  if (likely > 0) {
+    sentences.push(`Speaker-boundary interference is likely for ${likely} null(s): the given positions predict a boundary null there.`);
+  }
+  if (notPredicted > 0) {
+    sentences.push(`Speaker-boundary interference is a possible cause of ${notPredicted} null(s), though the given positions predict no room-boundary null there.`);
+  }
+  if (unplaced > 0) {
+    sentences.push(`Speaker-boundary interference is a possible cause of ${unplaced} null(s); without speaker and listener positions it cannot be confirmed.`);
+  }
+  return sentences.join(' ');
 }

@@ -4,7 +4,8 @@
  * The one place `human_judgment_required` and `confidence_limitations` are
  * built (docs/guardrails.md). Each limitation is derived from what this call
  * was given or could not compute: the measurements' resolution, sample rate
- * and data-quality warnings, whether room dimensions were given, how the
+ * and data-quality warnings, whether room dimensions and speaker and listener
+ * positions were given, how the
  * candidate causes were graded, which Q factors could not be measured,
  * whether sub phase could be assessed, plus the gaps a tool found in its own
  * results (`gaps`). Nothing is added that the call does not show.
@@ -53,6 +54,12 @@ export interface AdviceEvidence {
   listeningPosition?: StoredMeasurement;
   /** Whether room dimensions were given. Leave undefined for tools that take none. */
   roomDimensionsGiven?: boolean;
+  /**
+   * Whether speaker and listener positions graded the causes: `used`,
+   * `not_given`, or `not_used` (given, but not for the measured speaker; the
+   * tool reports why in `gaps`). Leave undefined for tools that take none.
+   */
+  roomPositions?: 'used' | 'not_given' | 'not_used';
   /** Candidate-cause assessments of the reported peaks and nulls. */
   causes?: Array<CauseAssessment | undefined>;
   /** The reported peaks and nulls (for undetermined Q). */
@@ -110,7 +117,8 @@ export function guardrailFields(evidence: AdviceEvidence): GuardrailFields {
     ...distinct(evidence.impulseResponses).flatMap(impulseResponseLimitations),
     ...positionLimitations(evidence.listeningPosition),
     ...roomDimensionLimitations(evidence.roomDimensionsGiven),
-    ...causeLimitations(evidence.causes, evidence.roomDimensionsGiven),
+    ...geometryLimitations(evidence.roomPositions),
+    ...causeLimitations(evidence.causes, evidence.roomDimensionsGiven, evidence.roomPositions),
     ...qLimitations(evidence.features),
     ...subIntegrationLimitations(evidence.subIntegration),
     ...(evidence.gaps ?? [])
@@ -201,9 +209,33 @@ function roomDimensionLimitations(given: boolean | undefined): ConfidenceLimitat
   )];
 }
 
+function geometryLimitations(roomPositions: AdviceEvidence['roomPositions']): ConfidenceLimitation[] {
+  if (roomPositions !== 'used') return [];
+  return [limitation(
+    'geometry_predicted',
+    'Boundary nulls and reflection surfaces are predicted from the given speaker and listener positions in an idealised ' +
+      'room: rigid rectangular walls, first-order reflections only, point sources at the acoustic centre, and the positions ' +
+      'as given (±0.1 m). Furniture, openings and wall flexing are not modelled, so each prediction is a hypothesis to ' +
+      'confirm: change that distance and re-measure, or check the reflection point with a mirror.'
+  )];
+}
+
+/** What is missing to confirm boundary causes, for `causes_not_confirmed`. */
+function missingPositionEvidence(roomPositions: AdviceEvidence['roomPositions']): string {
+  switch (roomPositions) {
+    case 'used':
+      return 'the given positions grade only boundary nulls, and predict none at these frequencies';
+    case 'not_used':
+      return 'no position was given for the measured speaker';
+    default:
+      return 'speaker and listener positions were not given';
+  }
+}
+
 function causeLimitations(
   causes: Array<CauseAssessment | undefined> | undefined,
-  roomDimensionsGiven: boolean | undefined
+  roomDimensionsGiven: boolean | undefined,
+  roomPositions: AdviceEvidence['roomPositions']
 ): ConfidenceLimitation[] {
   const assessed = (causes ?? []).filter((c): c is CauseAssessment => c !== undefined);
   if (assessed.length === 0) return [];
@@ -211,7 +243,7 @@ function causeLimitations(
 
   const unconfirmed = assessed.filter(c => !c.candidates.some(candidate => candidate.grade === 'likely'));
   if (unconfirmed.length > 0) {
-    const missing = ['no tool takes speaker-to-boundary distances'];
+    const missing = [missingPositionEvidence(roomPositions)];
     if (roomDimensionsGiven === false) missing.push('room dimensions were not given');
     out.push(limitation(
       'causes_not_confirmed',

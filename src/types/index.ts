@@ -246,6 +246,40 @@ export interface RoomDimensions {
   height: number;
 }
 
+/**
+ * A point in the room, metres, from the floor at the front-left corner
+ * ("front" is the wall behind the main speakers, "left" as the seated listener
+ * sees it): `x` across the width (from the left wall), `y` along the length
+ * (from the front wall), `z` up (from the floor). Converted once from the
+ * `room_dimensions.positions` input (`from_left`, `from_front`, `from_floor`).
+ */
+export interface Point3M {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** A speaker that has one position in the room (every id but `Combined`). */
+export type PlaceableSpeakerId = Exclude<SpeakerId, 'Combined'>;
+
+/** Speaker and listener positions, metres. */
+export interface RoomPositions {
+  /** The microphone capsule at ear height. */
+  listener: Point3M;
+  /** Each placed speaker's acoustic centre. */
+  speakers: Partial<Record<PlaceableSpeakerId, Point3M>>;
+}
+
+/** One speaker's position and the listener's, for analysing that speaker's measurement (metres). */
+export interface SpeakerPlacement {
+  speaker_id: PlaceableSpeakerId;
+  source: Point3M;
+  listener: Point3M;
+}
+
+/** One of the six boundaries of the rectangular room. */
+export type RoomSurface = 'front_wall' | 'rear_wall' | 'left_wall' | 'right_wall' | 'floor' | 'ceiling';
+
 export interface ModeDistributionAssessment {
   schroeder_frequency_hz: number;
   mode_spacing_quality: 'good' | 'fair' | 'poor';
@@ -280,11 +314,32 @@ export interface ProblematicDecay {
 // Analysis Types - Reflections
 // ============================================================================
 
+/**
+ * A room surface whose first-order reflection, predicted from the given
+ * speaker and listener positions, arrives within tolerance of a measured one.
+ */
+export interface ReflectionSurfaceCandidate {
+  surface: RoomSurface;
+  /** Predicted arrival after the direct sound. */
+  predicted_delay_ms: number;
+  /** Measured delay minus predicted delay. */
+  residual_ms: number;
+  /** Where the predicted reflection meets the surface, in the input's unit: where to check with a mirror. */
+  reflection_point: { from_left: number; from_front: number; from_floor: number };
+  unit: 'm' | 'ft';
+}
+
 export interface EarlyReflection {
   delay_ms: number;
   level_relative_db: number;
   level_absolute_db: number;
   estimated_path_length_m: number;
+  /**
+   * Present only when speaker and listener positions were used: every surface
+   * whose predicted delay matches this reflection, best match first (empty
+   * when none does).
+   */
+  surface_candidates?: ReflectionSurfaceCandidate[];
   likely_source?: {
     surface: string;
     confidence: ConfidenceLevel;

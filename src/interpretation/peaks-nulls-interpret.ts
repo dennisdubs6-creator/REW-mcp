@@ -12,13 +12,14 @@ import type {
   DetectedNull,
   ConfidenceLevel,
   RoomDimensions,
-  Severity
+  Severity,
+  SpeakerPlacement
 } from '../types/index.js';
 import type { DetectedIssue } from '../types/issues.js';
 import type { CauseAssessment } from '../types/causes.js';
 import type { InterpretedResult, Recommendation } from './types.js';
 import { worstSeverity } from '../analysis/rules.js';
-import { assessCauses, transitionFrequency } from '../analysis/causes.js';
+import { assessCauses, sbirSummary, transitionFrequency } from '../analysis/causes.js';
 import { adviseOnFeature } from './feature-advice.js';
 
 export interface PeaksNullsData {
@@ -35,6 +36,8 @@ export interface PeaksNullsData {
 export interface PeaksNullsOptions {
   /** Room dimensions in metres, when known: room modes and the Schroeder frequency enter the cause grades. */
   dimensionsM?: RoomDimensions;
+  /** The measured speaker's and the listener's positions (metres), when given: boundary nulls enter the SBIR grade. */
+  placement?: SpeakerPlacement;
   /** True when the caller declared Genelec GLM in use; otherwise no advice names GLM. */
   glmInUse?: boolean;
 }
@@ -76,8 +79,8 @@ export function interpretPeaksNulls(
 ): InterpretedResult<PeaksNullsData> {
   const transition = transitionFrequency(options.dimensionsM);
   const data: PeaksNullsData = {
-    peaks: peaks.map(p => ({ ...p, causes: assessCauses({ kind: 'peak', frequency_hz: p.frequency_hz }, options.dimensionsM) })),
-    nulls: nulls.map(n => ({ ...n, causes: assessCauses({ kind: 'null', frequency_hz: n.frequency_hz }, options.dimensionsM) })),
+    peaks: peaks.map(p => ({ ...p, causes: assessCauses({ kind: 'peak', frequency_hz: p.frequency_hz }, options.dimensionsM, options.placement) })),
+    nulls: nulls.map(n => ({ ...n, causes: assessCauses({ kind: 'null', frequency_hz: n.frequency_hz }, options.dimensionsM, options.placement) })),
     transition_frequency_hz: transition.hz,
     transition_basis: transition.basis
   };
@@ -129,11 +132,8 @@ function generateSummary(data: PeaksNullsData): string {
   if (onModes.length > 0) {
     summary += `${onModes.length} feature(s) fall on a computed room mode - repositioning the speaker may not move them. `;
   }
-  const sbirCandidates = nulls.filter(n => n.causes?.candidates.some(c => c.cause === 'sbir'));
-  if (sbirCandidates.length > 0) {
-    summary += `Speaker-boundary interference is a possible cause of ${sbirCandidates.length} null(s); ` +
-      'without speaker-to-boundary distances it cannot be confirmed. ';
-  }
+  const sbir = sbirSummary(nulls.map(n => n.causes));
+  if (sbir) summary += `${sbir} `;
 
   return summary.trim();
 }

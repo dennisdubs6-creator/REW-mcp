@@ -29,6 +29,7 @@
  * - `glm_post_only`: GLM interpreted from the post-GLM measurement alone;
  * - `band_limited_reflection_search`: early arrivals of a band-limited IR cannot be separated;
  * - `reflection_source_unconfirmed`: reflecting surfaces guessed from path length alone;
+ * - `geometry_predicted`: causes graded from speaker and listener positions in an idealised rectangular room;
  * - `proxy_metric`: the change was validated on a stand-in metric;
  * - `partial_comparison`: only part of what was given was compared;
  * - `alignment_fallback`: the target alignment band held no measurement points;
@@ -57,6 +58,7 @@ export type LimitationCode =
   | 'glm_post_only'
   | 'band_limited_reflection_search'
   | 'reflection_source_unconfirmed'
+  | 'geometry_predicted'
   | 'proxy_metric'
   | 'partial_comparison'
   | 'alignment_fallback'

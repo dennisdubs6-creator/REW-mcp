@@ -87,6 +87,28 @@ c = 343 m/s (≈ 1125.3 ft/s), used for room modes, reflection path lengths and 
 
 Every tool that takes room dimensions (`rew_analyze_room`, `rew_analyze_room_modes`, `rew_optimize_room`) takes the same `room_dimensions` input, `{ length, width, height, unit }` with `unit` `"m"` or `"ft"` and no default (`src/tools/room-dimensions.ts`). The tool converts it to metres once, at its boundary; every analysis works in metres. Each dimension must be a plausible room size (`ROOM_DIMENSION_LIMITS_M` in `src/analysis/rules.ts`): length and width 1.5–50 m (4.9–164 ft), height 1.8–15 m (5.9–49.2 ft). Anything outside is a validation error that states the value received, its unit and the range, and suggests the other unit when the value would fit in it (a 4 × 3 × 2.5 room labelled feet is rejected, not analysed as a 1.2 × 0.9 × 0.8 m box with a 1189 Hz Schroeder frequency).
 
+### Speaker and listener positions
+
+`room_dimensions` takes optional `positions`, in the room's `unit`:
+
+```json
+{
+  "length": 5, "width": 4, "height": 2.5, "unit": "m",
+  "positions": {
+    "listener": { "from_left": 1, "from_front": 3.857, "from_floor": 1.2 },
+    "speakers": { "L": { "from_left": 1, "from_front": 0.857, "from_floor": 1.2 } }
+  }
+}
+```
+
+- **Coordinates.** The origin is the floor at the front-left corner. "Front" is the wall behind the main speakers; "left" is as the seated listener sees it, facing the front. `from_left` runs across the `width`, `from_front` along the `length` (so `length` means front to rear), `from_floor` up the `height`.
+- **What is placed.** `listener` is the microphone capsule at ear height. `speakers` is keyed by speaker id (`L`, `R`, `C`, `Sub`, `LFE`, `SL`, `SR`, `RL`, `RR`), at least one, each the speaker's acoustic centre (the woofer, for low frequencies). `Combined` has no single position and is not a key.
+- **Validation.** Every position must be at least 0.05 m from every boundary (`POSITION_MIN_BOUNDARY_CLEARANCE_M`; a flush-mounted speaker is entered at 0.05 m), and the listener at least 0.3 m from every speaker (`LISTENER_MIN_SPEAKER_DISTANCE_M`). Errors carry their path (e.g. `room_dimensions.positions.speakers.L.from_left`); a `from_left` that exceeds the width but fits the length (or the reverse) adds a "did you swap from_left and from_front?" hint.
+- **Which speaker.** The measurement's `speaker_id` (ingest metadata) picks the speaker position. A `Combined` measurement, or one whose speaker has no position, is graded as without positions, and a `not_analysed` limitation says why.
+- **Not stored.** Positions describe the layout when the measurement was taken and are passed with each call. Outputs that used them echo them as `room_positions_used`.
+
+The room model (`src/analysis/room-geometry.ts`) mirrors the speaker in each of the six surfaces (first-order image sources) and predicts, per surface, the path difference Δ over the direct sound, the delay Δ / c, the point where the reflection meets the surface, and the first boundary null c / (2Δ). The null's range is c / (2(Δ ± 0.2 m)) (`GEOMETRY_PATH_UNCERTAINTY_M`, about ±0.1 m on each position). It is a rigid, empty rectangular room with first-order reflections only; every output that used it carries the `geometry_predicted` limitation. The predicted nulls grade speaker-boundary interference (below); the predicted delays match reflections in `rew_analyze_impulse` (section 5).
+
 ### Cause attribution
 
 `src/analysis/causes.ts` (`CAUSE_ATTRIBUTION` in `src/analysis/rules.ts`) is the one implementation; `rew_analyze_room`, `rew_analyze_room_modes`, `rew_optimize_room` and the GLM deep-null mapping all use it, and their advice for a peak or null is built from it (`src/interpretation/feature-advice.ts`). docs/guardrails.md "Never Claim Certainty About Causes" governs it.
@@ -95,12 +117,12 @@ Each peak and null carries `causes`: the transition frequency used, the feature'
 
 | Grade | When |
 |-------|------|
-| `likely` | A measured correlation supports it: a room-mode match unlikely to be chance at high confidence (section 3) |
+| `likely` | A measured correlation supports it: a room-mode match unlikely to be chance at high confidence (section 3); or the given speaker and listener positions predict it: a boundary null whose range covers the null's frequency |
 | `possible` | It fits, but the evidence that would confirm it was not given |
 
 - **Transition frequency.** The room's Schroeder frequency, 2000·√(RT60 / V) with RT60 = 0.3 s, when dimensions are given; otherwise 300 Hz (`DEFAULT_TRANSITION_FREQUENCY_HZ`).
-- **Below it**: a room mode (with dimensions, listed only when an axial or low-order tangential mode is within ±3%, graded from the match; without, `possible`), plus speaker-boundary interference (`sbir`) for a null or boundary reinforcement (`boundary_gain`) for a peak. No tool takes speaker-to-boundary distances, so those two are at most `possible`. SBIR is not offered when the quarter wavelength is longer than 2 m. Its quarter-wave distance (`quarter_wave_distance`, "a boundary about X from the speaker would produce a null here") is information, never an instruction.
-- **On a computed mode**: when dimensions are given and the feature falls on a mode, the mode is listed alongside SBIR, `speaker_move_may_not_move_it` is true, and the advice says repositioning the speaker may not move it (moving the listening position may).
+- **Below it**: a room mode (with dimensions, listed only when an axial or low-order tangential mode is within ±3%, graded from the match; without, `possible`), plus speaker-boundary interference (`sbir`) for a null or boundary reinforcement (`boundary_gain`) for a peak. Boundary reinforcement is at most `possible`. SBIR is `likely` when the measured speaker's position predicts a boundary null below the transition frequency whose range covers the null; its `predicted_boundary_nulls` then lists each such surface (surface, speaker, predicted frequency and range, path difference) and the evidence names them. With positions but no such surface, SBIR stays `possible`, `predicted_boundary_nulls` is empty, and the evidence says a nearer surface (desk, stand, console) or another cause is more plausible. Without positions SBIR is at most `possible`. SBIR is not offered when the quarter wavelength is longer than 2 m, unless the positions predict it. Its quarter-wave distance (`quarter_wave_distance`, "a boundary about X from the speaker would produce a null here") is information, never an instruction.
+- **On a computed mode**: when dimensions are given and the feature falls on a mode, the mode is listed alongside SBIR, `speaker_move_may_not_move_it` is true, and the advice says repositioning the speaker may not move it (moving the listening position may). When the positions make SBIR `likely` and the mode is only `possible`, SBIR comes first instead: `speaker_move_may_not_move_it` is false and the advice is to change the predicted boundary's distance.
 - **Above it**: no boundary, placement or modal cause. The candidates are the speaker's own response and a reflection (comb filtering), both `possible`; the advice is a diagnostic step (near-field measurement for a peak, moving the microphone for a null) and an EQ cut within limits for a peak.
 - **Wording follows the grade**: "likely", "one candidate cause", "possible causes are …". The advice names GLM only when the caller declared GLM in use (`glm_in_use` or a pre-GLM measurement).
 
@@ -226,7 +248,7 @@ Peaks are not classified by Q. Their candidate causes come from their frequency 
 
 Nulls are found and measured exactly as peaks (section 1), mirrored.
 
-Their candidate causes are graded as for peaks (section 0, "Cause attribution"): below the transition frequency a room mode and speaker-boundary interference (at most `possible` without boundary distances), above it a reflection or the speaker's own response. EQ cannot fill a null; the advice is a position change or a diagnostic re-measurement.
+Their candidate causes are graded as for peaks (section 0, "Cause attribution"): below the transition frequency a room mode and speaker-boundary interference (`likely` when the given positions predict a boundary null there, otherwise at most `possible`), above it a reflection or the speaker's own response. EQ cannot fill a null; the advice is a position change or a diagnostic re-measurement.
 
 ---
 
@@ -494,6 +516,8 @@ def estimate_surface(delay_ms: float) -> str:
     else:
         return "far_boundary"
 ```
+
+This path-length estimate is used only without speaker and listener positions (`reflection_source_unconfirmed`). With them, `rew_analyze_impulse` matches each reflection's delay to the six first-order delays the positions predict (section 0, "Speaker and listener positions"), within `GEOMETRY_DELAY_TOLERANCE_MS` (0.2 m / c, about 0.58 ms), lists every matching surface with its reflection point, and reports a reflection no surface predicts as unmatched.
 
 ---
 

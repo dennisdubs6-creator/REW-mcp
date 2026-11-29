@@ -210,12 +210,14 @@ rew_analyze_room({
 
 `room_dimensions` is the same input in every tool that takes it: `{ length, width, height, unit }` with `unit` `"m"` or `"ft"` (required, no default; pass the unit the user gave, and ask if they did not say). Implausible sizes (length or width outside 1.5-50 m, height outside 1.8-15 m) are a `validation_error` naming the value and unit, e.g. a 4 x 3 x 2.5 room labelled `"ft"`.
 
+It also takes optional `positions` in the same unit, from the floor at the front-left corner (front: the wall behind the main speakers): `{ listener: { from_left, from_front, from_floor }, speakers: { L: { ... }, R: { ... } } }`. With them, a null the measured speaker's position predicts from a room boundary is graded a `likely` speaker-boundary cause naming that wall, and `rew_analyze_impulse` (which takes the same input) lists the room surfaces whose predicted delay matches each reflection, with the reflection point to check with a mirror. Ask the user to measure the positions; never guess them.
+
 The `measurement_id` field is the primary measurement used for peaks/nulls analysis. Typically use the left channel as the primary. Provide all optional IDs to enable all analysis sections.
 
 Key output fields:
 - `overall_severity` -- significant / moderate / minor / negligible
 - `top_recommendations[]` -- up to 5, sorted by priority_score (higher is more actionable). Each has `finding` (what was found), `action` (what to do), `expected_impact` and `severity` as the originating analysis stated them for that finding
-- `analysis_sections.peaks_nulls` -- detected peaks and nulls, each with `causes` (candidate causes graded `likely`/`possible`; speaker-boundary interference is at most `possible`)
+- `analysis_sections.peaks_nulls` -- detected peaks and nulls, each with `causes` (candidate causes graded `likely`/`possible`; speaker-boundary interference is `likely` only when the given positions predict it)
 - `analysis_sections.room_modes` -- only populated when `room_dimensions` provided
 - `analysis_sections.sub_integration` -- only populated when `sub_measurement_id` provided
 - `analysis_sections.lr_symmetry` -- only populated when both L and R measurement IDs provided

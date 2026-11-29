@@ -12,6 +12,7 @@ import type { DetectedIssue } from '../types/issues.js';
 import type { CandidateCause, CauseAssessment } from '../types/causes.js';
 import type { OptimizationElement, RecommendationConfidence } from '../optimization/types.js';
 import { describeMode } from '../analysis/causes.js';
+import { surfaceName } from '../analysis/room-geometry.js';
 import type { Fixability } from './types.js';
 
 export interface FeatureAdvice {
@@ -60,6 +61,17 @@ function shortLabel(candidate: CandidateCause): string {
   }
 }
 
+/**
+ * What to change for speaker-boundary interference: the predicted surfaces'
+ * distance when the given positions predict the null, else nearby walls.
+ */
+function boundaryToChange(sbir: CandidateCause): string {
+  const predicted = sbir.predicted_boundary_nulls ?? [];
+  if (predicted.length === 0) return "the speaker's distance from nearby walls";
+  const surfaces = [...new Set(predicted.map(p => surfaceName(p.surface)))];
+  return `speaker ${predicted[0].speaker_id}'s distance from the ${surfaces.join(' or the ')} (the given positions predict this null from it)`;
+}
+
 /** "possibly a room mode or speaker-boundary interference" */
 function possibleCauses(candidates: CandidateCause[]): string {
   return candidates.length === 0
@@ -90,8 +102,10 @@ export function adviseOnFeature(
   const at = hz(feature.frequency_hz);
   const find = (cause: CandidateCause['cause']): CandidateCause | undefined => causes.candidates.find(c => c.cause === cause);
   const mode = find('room_mode');
-  const onComputedMode = mode?.mode !== undefined ? mode : undefined;
   const sbir = find('sbir');
+  // A boundary null the given positions predict outranks a computed mode that is only possible
+  const sbirPredicted = sbir?.grade === 'likely' && mode?.grade !== 'likely';
+  const onComputedMode = mode?.mode !== undefined && !sbirPredicted ? mode : undefined;
   const confidence: RecommendationConfidence = causes.candidates.some(c => c.grade === 'likely') ? 'medium' : 'low';
   const below = causes.region === 'below_transition';
   const finding = featureLabel(feature);
@@ -120,12 +134,17 @@ export function adviseOnFeature(
         `Try moving the listening position and re-measure: the ${at} null falls on the ${describeMode(onComputedMode.mode!)} ` +
         `(${modeStanding(onComputedMode)}), and repositioning the speaker may not move it.` +
         (sbir
-          ? " Speaker-boundary interference is also possible: if moving the listening position does not change the null, try changing the speaker's distance from nearby walls."
+          ? ` Speaker-boundary interference is also ${sbir.grade}: if moving the listening position does not change the null, try changing ${boundaryToChange(sbir)}.`
           : '');
       element = 'listening_position';
+    } else if (sbir && sbirPredicted) {
+      action =
+        `Try changing ${boundaryToChange(sbir)}, then re-measure to see whether the ${at} null moves or gets shallower; ` +
+        `it is likely speaker-boundary interference${mode ? `, and ${shortLabel(mode)} is also possible` : ''}.`;
+      element = 'monitors';
     } else if (sbir) {
       action =
-        `Try changing the speaker's distance from nearby walls${mode ? ', or moving the listening position,' : ' and the floor,'} ` +
+        `Try changing ${boundaryToChange(sbir)}${mode ? ', or moving the listening position,' : ' and the floor,'} ` +
         `then re-measure to see whether the ${at} null moves or gets shallower; ${possibleCauses(causes.candidates)}.`;
       element = 'monitors';
     } else {

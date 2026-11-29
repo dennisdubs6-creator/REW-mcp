@@ -22,7 +22,8 @@ import type { ToolResponse, DetectedPeak, DetectedNull, TheoreticalMode } from '
 import type { IssueList } from '../types/issues.js';
 import type { GuardrailFields } from '../types/guardrails.js';
 import { guardrailFields } from '../interpretation/guardrails.js';
-import { RoomDimensionsInputSchema, roomDimensionsInMetres } from './room-dimensions.js';
+import { RoomDimensionsInputSchema, resolvePlacement, roomDimensionsInMetres } from './room-dimensions.js';
+import type { RoomPositionsUsed } from './room-dimensions.js';
 
 // Input schema
 export const RoomModesInputSchema = z.object({
@@ -46,6 +47,8 @@ export interface RoomModesResult extends GuardrailFields {
   analysis_confidence: string;
   /** The shared issue list over this tool's frequency range (the modal region by default). */
   detected_issues: IssueList;
+  /** The speaker and listener positions the causes were graded with, as given. */
+  room_positions_used?: RoomPositionsUsed;
   detected_peaks: DetectedPeak[];
   detected_nulls: DetectedNull[];
   theoretical_room_modes?: TheoreticalMode[];
@@ -120,8 +123,10 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
     }
 
     // Candidate causes of every peak and null, graded from the evidence given
-    correlatedPeaks = correlatedPeaks.map(p => ({ ...p, causes: assessCauses({ kind: 'peak', frequency_hz: p.frequency_hz }, dimensionsM) }));
-    nulls = nulls.map(n => ({ ...n, causes: assessCauses({ kind: 'null', frequency_hz: n.frequency_hz }, dimensionsM) }));
+    const placement = resolvePlacement(validated.room_dimensions, measurement.metadata.speaker_id);
+    const placed = placement.status === 'used' ? placement.placement : undefined;
+    correlatedPeaks = correlatedPeaks.map(p => ({ ...p, causes: assessCauses({ kind: 'peak', frequency_hz: p.frequency_hz }, dimensionsM, placed) }));
+    nulls = nulls.map(n => ({ ...n, causes: assessCauses({ kind: 'null', frequency_hz: n.frequency_hz }, dimensionsM, placed) }));
 
     // Analyze results (use correlatedPeaks so mode correlation & classification are preserved)
     const modesCorrelated = correlatedPeaks.filter(p => p.mode_correlation).length;
@@ -183,6 +188,7 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
       analysis_type: 'room_mode_analysis',
       analysis_confidence: confidence,
       detected_issues: detected.list,
+      ...(placement.status === 'used' && { room_positions_used: placement.positions_used }),
       detected_peaks: correlatedPeaks,
       detected_nulls: nulls,
       theoretical_room_modes: theoreticalModes,
@@ -201,8 +207,10 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
         frequencyResponses: [measurement],
         listeningPosition: measurement,
         roomDimensionsGiven: dimensionsM !== undefined,
+        roomPositions: placement.status,
         causes: [...correlatedPeaks, ...nulls].map(f => f.causes),
-        features: detected.list.issues
+        features: detected.list.issues,
+        gaps: placement.status === 'not_used' ? [placement.limitation] : []
       })
     };
     

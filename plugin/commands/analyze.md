@@ -35,7 +35,7 @@ Call `rew_analyze_room` with the collected measurement IDs:
 - `left_measurement_id` and `right_measurement_id`: if L and R measurements are available
 - `sub_measurement_id`: if a subwoofer measurement is available
 - `glm_in_use: true`: only if the user calibrates with Genelec GLM (without it, or a `pre_measurement_id`, the analysis makes no GLM statements)
-- `room_dimensions`: ask the user for room dimensions (length, width, height) and their unit if not previously provided, and pass `{ length, width, height, unit }` with `unit` `"m"` or `"ft"` as the user gave them (required, never assumed). If the user declines, omit this parameter -- the analysis still works without it but skips room mode correlation and grades causes against the default 300 Hz transition frequency. A `validation_error` about an implausible size usually means the wrong unit: check with the user.
+- `room_dimensions`: ask the user for room dimensions (length, width, height) and their unit if not previously provided, and pass `{ length, width, height, unit }` with `unit` `"m"` or `"ft"` as the user gave them (required, never assumed). If the user declines, omit this parameter -- the analysis still works without it but skips room mode correlation and grades causes against the default 300 Hz transition frequency. A `validation_error` about an implausible size usually means the wrong unit: check with the user. If the user can measure them, also pass `positions` (speaker and listener, from the floor at the front-left corner, in the same unit) so speaker-boundary interference can be checked against the room's walls; never guess positions.
 
 Present the analysis results:
 

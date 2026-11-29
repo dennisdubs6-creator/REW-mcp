@@ -197,7 +197,7 @@ Abridged (`glm_behavior_notes`, `detected_issues` and each beyond-scope issue's 
     },
     {
       "code": "causes_not_confirmed",
-      "detail": "No cause is confirmed for 1 of 1 peak(s)/null(s): every candidate is graded only 'possible' (no tool takes speaker-to-boundary distances). Treat the causes as hypotheses to test by changing one thing and re-measuring."
+      "detail": "No cause is confirmed for 1 of 1 peak(s)/null(s): every candidate is graded only 'possible' (speaker and listener positions were not given). Treat the causes as hypotheses to test by changing one thing and re-measuring."
     }
   ]
 }
@@ -298,7 +298,7 @@ Abridged (`glm_behavior_notes`, `detected_issues` and each beyond-scope issue's 
           {
             "cause": "sbir",
             "grade": "possible",
-            "evidence": "A boundary about 3.4 ft (1.05 m) from the speaker would produce a null at 82 Hz (quarter-wave cancellation); no speaker-to-boundary distances were given, so this cannot be confirmed.",
+            "evidence": "A boundary about 3.4 ft (1.05 m) from the speaker would produce a null at 82 Hz (quarter-wave cancellation); speaker and listener positions were not given, so this cannot be confirmed.",
             "quarter_wave_distance": { "metres": 1.05, "feet": 3.43 }
           }
         ],
@@ -347,7 +347,7 @@ Abridged (`glm_behavior_notes`, `detected_issues` and each beyond-scope issue's 
     },
     {
       "code": "causes_not_confirmed",
-      "detail": "No cause is confirmed for 3 of 3 peak(s)/null(s): every candidate is graded only 'possible' (no tool takes speaker-to-boundary distances). Treat the causes as hypotheses to test by changing one thing and re-measuring."
+      "detail": "No cause is confirmed for 3 of 3 peak(s)/null(s): every candidate is graded only 'possible' (speaker and listener positions were not given). Treat the causes as hypotheses to test by changing one thing and re-measuring."
     },
     {
       "code": "mode_correlation_not_informative",
@@ -549,7 +549,7 @@ Illustrative values for a response with two strong early reflections (the second
   "confidence_limitations": [
     {
       "code": "reflection_source_unconfirmed",
-      "detail": "Each reflection's likely_source is estimated from its path length alone (no room geometry or speaker and listener positions are inputs), so the surface is a guess to confirm, for example with a mirror at the reflection point, before treating it."
+      "detail": "Each reflection's likely_source is estimated from its path length alone (speaker and listener positions were not given), so the surface is a guess to confirm, for example with a mirror at the reflection point, before treating it. Pass room_dimensions with positions to match reflections to the room surfaces."
     }
   ]
 }

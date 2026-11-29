@@ -39,7 +39,9 @@ import { worstSeverity } from '../analysis/rules.js';
 import { analyzeSubIntegration } from '../analysis/sub-integration.js';
 import type { Severity, StoredMeasurement } from '../types/index.js';
 import type { IssueList } from '../types/issues.js';
-import { RoomDimensionsInputSchema, roomDimensionsInMetres } from './room-dimensions.js';
+import { RoomDimensionsInputSchema, resolvePlacement, roomDimensionsInMetres } from './room-dimensions.js';
+import type { RoomPositionsUsed } from './room-dimensions.js';
+import { sbirSummary } from '../analysis/causes.js';
 import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
 import {
   guardrailFields,
@@ -68,6 +70,8 @@ export interface AnalyzeRoomResult extends GuardrailFields {
   overall_severity: 'significant' | 'moderate' | 'minor' | 'negligible';
   /** The shared issue list (same as every other analysis tool reports). */
   detected_issues: IssueList;
+  /** The speaker and listener positions the causes were graded with, as given. */
+  room_positions_used?: RoomPositionsUsed;
   top_recommendations: Array<{
     priority: number;
     /** What was found ("Null at 84 Hz (14.4 dB, Q 8.0)"). */
@@ -148,8 +152,11 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     const { peaks, nulls } = detected;
     // Converted to metres once, here; every analysis below takes metres
     const dimensionsM = roomDimensionsInMetres(validated.room_dimensions);
+    const placement = resolvePlacement(validated.room_dimensions, primaryMeasurement.metadata.speaker_id);
+    if (placement.status === 'not_used') gaps.push(placement.limitation);
     const peaksNullsInterpretation = interpretPeaksNulls(peaks, nulls, {
       dimensionsM,
+      placement: placement.status === 'used' ? placement.placement : undefined,
       glmInUse: validated.glm_in_use === true || validated.pre_measurement_id !== undefined
     });
 
@@ -336,10 +343,12 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       detected_issues: detected.list,
       top_recommendations: topRecommendations,
       analysis_sections: analysisSections,
+      ...(placement.status === 'used' && { room_positions_used: placement.positions_used }),
       ...guardrailFields({
         frequencyResponses: analysedMeasurements,
         listeningPosition: primaryMeasurement,
         roomDimensionsGiven: dimensionsM !== undefined,
+        roomPositions: placement.status,
         causes: [...peaksNullsInterpretation.data.peaks, ...peaksNullsInterpretation.data.nulls].map(f => f.causes),
         features: detected.list.issues,
         subIntegration: subAnalysisForLimits,
@@ -432,10 +441,8 @@ function generateOverallSummary(
     if (onModes > 0) {
       summary += `${onModes} peak/null(s) fall on a computed room mode - repositioning the speaker may not move them. `;
     }
-    const sbirPossible = nulls.filter(n => n.causes?.candidates.some(c => c.cause === 'sbir')).length;
-    if (sbirPossible > 0) {
-      summary += `Speaker-boundary interference is a possible cause of ${sbirPossible} null(s) (not confirmed without speaker-to-boundary distances). `;
-    }
+    const sbir = sbirSummary(nulls.map(n => n.causes));
+    if (sbir) summary += `${sbir} `;
   }
 
   if (sections.room_modes && sections.room_modes.data.dimensions_provided) {

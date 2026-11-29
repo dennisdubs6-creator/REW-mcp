@@ -39,7 +39,8 @@ import type { IssueList } from '../types/issues.js';
 import type { FeatureChange, FeatureNotCompared } from '../types/feature-matching.js';
 import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
 import type { PlacementRecommendation } from '../optimization/types.js';
-import { RoomDimensionsInputSchema, roomDimensionsInMetres } from './room-dimensions.js';
+import { RoomDimensionsInputSchema, resolvePlacement, roomDimensionsInMetres } from './room-dimensions.js';
+import type { RoomPositionsUsed } from './room-dimensions.js';
 import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
 import {
   guardrailFields,
@@ -92,6 +93,8 @@ export interface GetRecommendationResult extends GuardrailFields {
   total_issues: number;
   /** The shared peak/null issue list for the measurement. */
   detected_issues: IssueList;
+  /** The speaker and listener positions the causes were graded with, as given. */
+  room_positions_used?: RoomPositionsUsed;
   /** Max left/right deviation in the balance band, when L/R measurements were given. */
   lr_deviation_db?: number;
   /** Present when a sub measurement was given but its integration could not be assessed (no phase data). */
@@ -197,12 +200,14 @@ async function getRecommendation(
   // evidence given (room dimensions converted to metres once, here).
   // Peaks first, then nulls, so equal priority scores keep that order.
   const dimensionsM = roomDimensionsInMetres(input.room_dimensions);
+  const placement = resolvePlacement(input.room_dimensions, measurement.metadata.speaker_id);
+  if (placement.status === 'not_used') gaps.push(placement.limitation);
   const features = [
     ...detected.list.issues.filter(f => f.kind === 'peak'),
     ...detected.list.issues.filter(f => f.kind === 'null')
   ];
   features.forEach(feature => {
-    const causes = assessCauses(feature, dimensionsM);
+    const causes = assessCauses(feature, dimensionsM, placement.status === 'used' ? placement.placement : undefined);
     featureCauses.push(causes);
     const advice = adviseOnFeature(feature, causes);
     allIssues.push({
@@ -306,11 +311,14 @@ async function getRecommendation(
     frequencyResponses: analysedMeasurements,
     listeningPosition: measurement,
     roomDimensionsGiven: dimensionsM !== undefined,
+    roomPositions: placement.status,
     causes: featureCauses,
     features: detected.list.issues,
     subIntegration: subAnalysisResult,
     gaps
   });
+
+  const positionsUsed = placement.status === 'used' ? { room_positions_used: placement.positions_used } : {};
 
   // If no issues detected
   if (allIssues.length === 0) {
@@ -330,6 +338,7 @@ async function getRecommendation(
         priority_rank: 1,
         total_issues: 0,
         detected_issues: detected.list,
+        ...positionsUsed,
         lr_deviation_db: lrDeviationDb,
         sub_integration: subNotAssessed,
         next_steps: 'Run check_progress to confirm you have reached target. Consider fine-tuning if desired.',
@@ -375,6 +384,7 @@ async function getRecommendation(
       priority_rank: 1,
       total_issues: allIssues.length,
       detected_issues: detected.list,
+      ...positionsUsed,
       lr_deviation_db: lrDeviationDb,
       sub_integration: subNotAssessed,
       next_steps: 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.',

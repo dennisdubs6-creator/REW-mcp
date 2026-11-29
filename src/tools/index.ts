@@ -71,7 +71,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_analyze_impulse',
           title: 'Analyze Impulse Response',
-          description: 'Analyze impulse response data to detect early reflections, estimate reflection paths, and assess their impact on sound quality.',
+          description: 'Analyze impulse response data to detect early reflections, estimate reflection paths, and assess their impact on sound quality. With room_dimensions including speaker and listener positions, each reflection lists the room surfaces whose predicted delay matches it, with the reflection point.',
           inputSchema: zodToJsonSchema(ImpulseInputSchema)
         },
         {

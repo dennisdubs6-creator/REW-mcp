@@ -78,7 +78,8 @@ describe('ticket 11: one room-dimensions input with an explicit unit', () => {
       Object.keys((t.inputSchema.properties ?? {}) as Record<string, unknown>).some(k => /dimension/i.test(k))
     );
 
-    expect(withDimensions.map(t => t.name).sort()).toEqual([...DIMENSION_TOOLS].sort());
+    // rew_analyze_impulse takes it too (3d-room ticket 02), to match reflections to the room's surfaces
+    expect(withDimensions.map(t => t.name).sort()).toEqual([...DIMENSION_TOOLS, 'rew_analyze_impulse'].sort());
     const schemas = withDimensions.map(t => {
       const props = t.inputSchema.properties as Record<string, ToolJson>;
       expect(Object.keys(props).filter(k => /dimension/i.test(k))).toEqual(['room_dimensions']);

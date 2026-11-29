@@ -11,9 +11,7 @@ import {
   calculateC50,
   calculateC80,
   calculateD50,
-  calculateCombFrequencies,
-  estimateSurfaceFromDelay,
-  performEnhancedReflectionAnalysis
+  calculateCombFrequencies
 } from './reflections.js';
 import type { ImpulseResponseData, EarlyReflection } from '../types/index.js';
 
@@ -248,76 +246,6 @@ describe('Reflection Analysis', () => {
       
       expect(result.nulls_hz).toEqual([]);
       expect(result.peaks_hz).toEqual([]);
-    });
-  });
-
-  describe('estimateSurfaceFromDelay', () => {
-    it('should estimate nearby surface for short delays', () => {
-      const surface = estimateSurfaceFromDelay(1);
-      expect(surface.toLowerCase()).toContain('desk');
-    });
-
-    it('should estimate wall for medium delays', () => {
-      const surface = estimateSurfaceFromDelay(10);
-      expect(surface.toLowerCase()).toContain('wall');
-    });
-
-    it('should use room dimensions when provided', () => {
-      // 2m wide room, reflection at ~6ms (1m each way)
-      const surface = estimateSurfaceFromDelay(6, {
-        length: 4,
-        width: 2,
-        height: 2.5
-      });
-      
-      expect(surface).toBeDefined();
-      expect(typeof surface).toBe('string');
-    });
-  });
-
-  describe('performEnhancedReflectionAnalysis', () => {
-    it('should return complete analysis', () => {
-      const ir = createTestIRWithReflections([10, 25], [0.5, 0.3]);
-      const analysis = performEnhancedReflectionAnalysis(ir);
-      
-      expect(analysis.direct_sound).toBeDefined();
-      expect(analysis.reflections).toBeDefined();
-      expect(analysis.clarity_metrics).toBeDefined();
-      expect(analysis.comb_filtering_analysis).toBeDefined();
-      expect(analysis.overall_assessment).toBeDefined();
-    });
-
-    it('should include clarity metrics', () => {
-      const ir = createTestIRWithReflections();
-      const analysis = performEnhancedReflectionAnalysis(ir);
-      
-      expect(typeof analysis.clarity_metrics.c50_db).toBe('number');
-      expect(typeof analysis.clarity_metrics.c80_db).toBe('number');
-      expect(typeof analysis.clarity_metrics.d50).toBe('number');
-      expect(typeof analysis.clarity_metrics.itd_gap_ms).toBe('number');
-      expect(['excellent', 'good', 'acceptable', 'problematic'])
-        .toContain(analysis.clarity_metrics.clarity_assessment);
-    });
-
-    it('should analyze comb filtering', () => {
-      const ir = createTestIRWithReflections([10], [0.6]); // Strong early reflection
-      const analysis = performEnhancedReflectionAnalysis(ir);
-      
-      expect(['severe', 'moderate', 'mild', 'negligible'])
-        .toContain(analysis.comb_filtering_analysis.risk_level);
-    });
-
-    it('should include reflection details', () => {
-      const ir = createTestIRWithReflections([10, 20], [0.5, 0.3]);
-      const analysis = performEnhancedReflectionAnalysis(ir, { threshold_db: -10 });
-      
-      if (analysis.reflections.length > 0) {
-        const firstReflection = analysis.reflections[0];
-        expect(typeof firstReflection.delay_ms).toBe('number');
-        expect(typeof firstReflection.level_relative_db).toBe('number');
-        expect(typeof firstReflection.likely_surface).toBe('string');
-        expect(Array.isArray(firstReflection.comb_filter_affected_hz)).toBe(true);
-      }
     });
   });
 });

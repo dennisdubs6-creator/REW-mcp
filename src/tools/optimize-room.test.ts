@@ -61,6 +61,7 @@ function createMockMeasurement(
   return {
     id,
     name: 'Test Measurement',
+    metadata: { speaker_id: 'L', condition: 'test' },
     timestamp: new Date().toISOString(),
     frequency_response: createMockFrequencyResponse(variance, targetFreq),
     quick_stats: {

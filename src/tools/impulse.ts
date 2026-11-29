@@ -1,7 +1,10 @@
 /**
  * Tool: rew_analyze_impulse
- * 
- * Analyzes impulse response for early reflections.
+ *
+ * Analyzes impulse response for early reflections. With speaker and listener
+ * positions (`room_dimensions.positions`), each reflection is matched to the
+ * room surfaces whose predicted first-order delay fits it; without them, the
+ * surface is estimated from path length alone.
  */
 
 import { z } from 'zod';
@@ -15,7 +18,24 @@ import {
   calculateClarityMetrics
 } from '../analysis/index.js';
 import { reflectionSearch, type ReflectionSearch } from '../analysis/reflections.js';
-import type { ToolResponse, EarlyReflection, ClarityMetrics, ConfidenceLevel } from '../types/index.js';
+import { firstOrderReflections, surfaceName, type PredictedReflection } from '../analysis/room-geometry.js';
+import { GEOMETRY_DELAY_TOLERANCE_MS } from '../analysis/rules.js';
+import type {
+  ToolResponse,
+  EarlyReflection,
+  ClarityMetrics,
+  ConfidenceLevel,
+  ReflectionSurfaceCandidate
+} from '../types/index.js';
+import {
+  RoomDimensionsInputSchema,
+  pointInUnit,
+  resolvePlacement,
+  roomDimensionsInMetres,
+  type PlacementResolution,
+  type RoomDimensionUnit,
+  type RoomPositionsUsed
+} from './room-dimensions.js';
 import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
 import { guardrailFields, limitation } from '../interpretation/guardrails.js';
 
@@ -25,7 +45,10 @@ export const ImpulseInputSchema = z.object({
   analysis_options: z.object({
     max_reflection_time_ms: z.number().min(10).max(200).default(50),
     reflection_threshold_db: z.number().min(-40).max(-3).default(-15)
-  }).optional()
+  }).optional(),
+  room_dimensions: RoomDimensionsInputSchema.optional().describe(
+    'Room dimensions; with positions, each reflection is matched to the room surfaces whose predicted delay fits it'
+  )
 });
 
 export type ImpulseInput = z.infer<typeof ImpulseInputSchema>;
@@ -40,6 +63,8 @@ export interface ImpulseResult extends GuardrailFields {
     peak_sample_index: number;
   };
   early_reflections: EarlyReflection[];
+  /** The speaker and listener positions the reflections were matched with, as given. */
+  room_positions_used?: RoomPositionsUsed;
   /** How reflections were searched for: on |sample| (full range) or on the envelope with bandwidth-scaled blanking (band-limited, e.g. a sub). */
   reflection_search: ReflectionSearch & { note?: string };
   initial_time_delay_gap: {
@@ -78,18 +103,75 @@ export interface ImpulseResult extends GuardrailFields {
 }
 
 /** What the reflection analysis could not separate or confirm. */
-function impulseGaps(bandLimitedNote: string | undefined, reflectionCount: number): ConfidenceLimitation[] {
+function impulseGaps(
+  bandLimitedNote: string | undefined,
+  reflectionCount: number,
+  placement: PlacementResolution
+): ConfidenceLimitation[] {
   const gaps: ConfidenceLimitation[] = [];
   if (bandLimitedNote) gaps.push(limitation('band_limited_reflection_search', bandLimitedNote));
-  if (reflectionCount > 0) {
+  if (placement.status === 'not_used') gaps.push(placement.limitation);
+  if (reflectionCount > 0 && placement.status !== 'used') {
+    const why = placement.status === 'not_used'
+      ? 'no position was given for the measured speaker'
+      : 'speaker and listener positions were not given';
     gaps.push(limitation(
       'reflection_source_unconfirmed',
-      `Each reflection's likely_source is estimated from its path length alone (no room geometry or speaker and ` +
-        'listener positions are inputs), so the surface is a guess to confirm, for example with a mirror at the ' +
-        'reflection point, before treating it.'
+      `Each reflection's likely_source is estimated from its path length alone (${why}), so the surface is a guess to ` +
+        'confirm, for example with a mirror at the reflection point, before treating it. Pass room_dimensions with ' +
+        'positions to match reflections to the room surfaces.'
     ));
   }
   return gaps;
+}
+
+/** Every predicted reflection within tolerance of `delayMs`, best match first. */
+function surfaceCandidates(
+  delayMs: number,
+  predictions: PredictedReflection[],
+  unit: RoomDimensionUnit
+): ReflectionSurfaceCandidate[] {
+  return predictions
+    .map(p => ({ p, residual: delayMs - p.delay_ms }))
+    .filter(({ residual }) => Math.abs(residual) <= GEOMETRY_DELAY_TOLERANCE_MS)
+    .sort((a, b) => Math.abs(a.residual) - Math.abs(b.residual))
+    .map(({ p, residual }) => ({
+      surface: p.surface,
+      predicted_delay_ms: p.delay_ms,
+      residual_ms: residual,
+      reflection_point: pointInUnit(p.reflection_point, unit),
+      unit
+    }));
+}
+
+/** likely_source from the matched surfaces: their names, or unmatched. */
+function sourceFromCandidates(delayMs: number, candidates: ReflectionSurfaceCandidate[]): NonNullable<EarlyReflection['likely_source']> {
+  const at = `${delayMs.toFixed(2)} ms after the direct sound`;
+  if (candidates.length === 0) {
+    return {
+      surface: 'No room surface (unmatched)',
+      confidence: 'low',
+      reasoning:
+        `No room surface predicts a reflection ${at} with the given positions; a nearer object (desk, console, ` +
+        'stand) or a second-order reflection may cause it.'
+    };
+  }
+  const names = candidates.map(c => surfaceName(c.surface));
+  const point = (c: ReflectionSurfaceCandidate): string => {
+    const r = c.reflection_point;
+    return `from_left ${r.from_left.toFixed(2)}, from_front ${r.from_front.toFixed(2)}, from_floor ${r.from_floor.toFixed(2)} ${c.unit}`;
+  };
+  const described = candidates.map(c =>
+    `the ${surfaceName(c.surface)} at ${c.predicted_delay_ms.toFixed(2)} ms (reflection point ${point(c)})`
+  );
+  const surface = names.join(' or ');
+  return {
+    surface: surface.charAt(0).toUpperCase() + surface.slice(1),
+    confidence: 'medium',
+    reasoning:
+      `Measured ${at}; the given positions predict ${described.join(' and ')}. A prediction from a rigid rectangular ` +
+      'room: confirm with a mirror at the reflection point before treating it.'
+  };
 }
 
 /**
@@ -132,19 +214,38 @@ export async function executeImpulse(input: ImpulseInput): Promise<ToolResponse<
       max_reflection_time_ms: maxReflectionTimeMs,
       threshold_db: reflectionThresholdDb
     });
-    
+
+    // With the measured speaker's position, the six first-order reflections the room predicts
+    const placement = resolvePlacement(validated.room_dimensions, measurement.metadata.speaker_id);
+    const dimensionsM = roomDimensionsInMetres(validated.room_dimensions);
+    const predictions = placement.status === 'used' && dimensionsM
+      ? firstOrderReflections(placement.placement.source, placement.placement.listener, dimensionsM)
+      : undefined;
+
     // Enhance reflections with surface estimates and comb filter analysis
     const enhancedReflections: EarlyReflection[] = reflections.map(r => {
-      const surface = estimateReflectingSurface(r.estimated_path_length_m);
+      const candidates = predictions && validated.room_dimensions
+        ? surfaceCandidates(r.delay_ms, predictions, validated.room_dimensions.unit)
+        : undefined;
+      const surface = candidates
+        ? sourceFromCandidates(r.delay_ms, candidates)
+        : estimateReflectingSurface(r.estimated_path_length_m);
       const combFilter = analyzeCombFiltering(r.delay_ms);
-      
+      const treat = candidates === undefined
+        ? `Add absorption/diffusion on ${surface.surface}`
+        : candidates.length > 0
+          ? `Add absorption/diffusion at the reflection point on the ${candidates.map(c => surfaceName(c.surface)).join(' or the ')}, ` +
+            'after confirming it with a mirror'
+          : 'Find the nearer surface (desk, console, stand) with a mirror at the listening position before treating';
+
       return {
         ...r,
+        ...(candidates && { surface_candidates: candidates }),
         likely_source: surface,
         comb_filter_analysis: combFilter,
         suggested_treatment: {
           action: r.severity === 'severe' || r.severity === 'significant'
-            ? `Add absorption/diffusion on ${surface.surface}`
+            ? treat
             : 'Monitor - may not require treatment',
           expected_reduction_db: r.severity === 'severe' ? '6-10 dB' : '3-6 dB',
           confidence: surface.confidence
@@ -252,6 +353,7 @@ export async function executeImpulse(input: ImpulseInput): Promise<ToolResponse<
       analysis_confidence: measurement.data_quality.confidence,
       direct_sound: directSound,
       early_reflections: enhancedReflections,
+      ...(placement.status === 'used' && { room_positions_used: placement.positions_used }),
       reflection_search: searchNote ? { ...search, note: searchNote } : search,
       initial_time_delay_gap: {
         itd_ms: itdMsSerializable,
@@ -286,7 +388,8 @@ export async function executeImpulse(input: ImpulseInput): Promise<ToolResponse<
       // No single-position limitation: reflections belong to the position measured, which is what the advice is about
       ...guardrailFields({
         impulseResponses: [measurement],
-        gaps: impulseGaps(searchNote, enhancedReflections.length)
+        roomPositions: placement.status,
+        gaps: impulseGaps(searchNote, enhancedReflections.length, placement)
       })
     };
     

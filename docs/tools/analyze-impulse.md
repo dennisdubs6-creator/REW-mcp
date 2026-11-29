@@ -11,7 +11,7 @@ Analyzes the impulse response of a stored measurement to detect early reflection
 {
   "name": "rew_analyze_impulse",
   "title": "Analyze Impulse Response",
-  "description": "Analyze impulse response data to detect early reflections, estimate reflection paths, and assess their impact on sound quality.",
+  "description": "Analyze impulse response data to detect early reflections, estimate reflection paths, and assess their impact on sound quality. With room_dimensions including speaker and listener positions, each reflection lists the room surfaces whose predicted delay matches it, with the reflection point.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -38,6 +38,10 @@ Analyzes the impulse response of a stored measurement to detect early reflection
             "description": "Minimum level relative to the direct sound for a peak to be reported as a reflection"
           }
         }
+      },
+      "room_dimensions": {
+        "type": "object",
+        "description": "The shared room_dimensions input (see analyze-room-modes.md, Room Dimensions Input); with positions, each reflection is matched to the room surfaces whose predicted delay fits it"
       }
     },
     "required": ["measurement_id"]
@@ -66,6 +70,24 @@ Analyzes the impulse response of a stored measurement to detect early reflection
             "level_relative_db": { "type": "number" },
             "level_absolute_db": { "type": "number" },
             "estimated_path_length_m": { "type": "number" },
+            "surface_candidates": {
+              "type": "array",
+              "description": "Only when speaker and listener positions were used: every room surface whose predicted delay is within 0.58 ms of this reflection, best match first (empty when none is)",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "surface": { "type": "string", "enum": ["front_wall", "rear_wall", "left_wall", "right_wall", "floor", "ceiling"] },
+                  "predicted_delay_ms": { "type": "number" },
+                  "residual_ms": { "type": "number", "description": "Measured minus predicted delay" },
+                  "reflection_point": {
+                    "type": "object",
+                    "description": "Where the predicted reflection meets the surface, in the input's unit",
+                    "properties": { "from_left": { "type": "number" }, "from_front": { "type": "number" }, "from_floor": { "type": "number" } }
+                  },
+                  "unit": { "type": "string", "enum": ["m", "ft"] }
+                }
+              }
+            },
             "likely_source": {
               "type": "object",
               "properties": {
@@ -337,15 +359,15 @@ IR is normalised
   "confidence_limitations": [
     {
       "code": "reflection_source_unconfirmed",
-      "detail": "Each reflection's likely_source is estimated from its path length alone (no room geometry or speaker and listener positions are inputs), so the surface is a guess to confirm, for example with a mirror at the reflection point, before treating it."
+      "detail": "Each reflection's likely_source is estimated from its path length alone (speaker and listener positions were not given), so the surface is a guess to confirm, for example with a mirror at the reflection point, before treating it. Pass room_dimensions with positions to match reflections to the room surfaces."
     }
   ]
 }
 ```
 
 `suggested_treatment.action` is `Add absorption/diffusion on <surface>` for a
-severe or significant reflection, otherwise `Monitor - may not require
-treatment`; `expected_reduction_db` is `6-10 dB` for a severe reflection,
+severe or significant reflection (with positions, see below), otherwise
+`Monitor - may not require treatment`; `expected_reduction_db` is `6-10 dB` for a severe reflection,
 otherwise `3-6 dB`. `recommended_priority` lists up to three severe or
 significant reflections, strongest first. `reflection_quality` is `excellent`
 with no significant reflection and an excellent ITD gap, `good` with no severe
@@ -587,3 +609,59 @@ With no reflection above the threshold in the window, `itd_ms` is
 - REW IR graph: https://www.roomeqwizard.com/help/help_en-GB/html/graph_impulse.html
 - ETC analysis: https://www.roomeqwizard.com/help/help_en-GB/html/graph_filtedir.html
 - Clarity metrics (ISO 3382): International standard for room acoustics
+
+## Matching Reflections to Room Surfaces
+
+With `room_dimensions` including `positions`, the measured speaker's position
+(by its `speaker_id`) and the listener's predict the six first-order
+reflections of a rigid rectangular room (the image-source rules are in
+[analysis-rules.md, "Speaker and listener positions"](../analysis-rules.md#speaker-and-listener-positions)).
+Each detected reflection then gets `surface_candidates`: every surface whose
+predicted delay after the direct sound is within 0.58 ms of the measured delay
+(0.2 m of path uncertainty), best match first. Absolute timing is not used.
+
+- **Matched:** `likely_source.surface` names the candidates ("Floor or
+  ceiling" when their delays tie), with `confidence: "medium"` and each
+  reflection point in the reasoning. A severe or significant reflection's
+  action is `Add absorption/diffusion at the reflection point on the <surfaces>,
+  after confirming it with a mirror`.
+- **Unmatched:** `surface_candidates` is empty and `likely_source` says no room
+  surface predicts the delay with the given positions, so a nearer object
+  (desk, console, stand) or a second-order reflection may cause it
+  (`confidence: "low"`). The action is to find that surface with a mirror before
+  treating.
+- **Labelled:** the output carries `room_positions_used` and the
+  `geometry_predicted` limitation in place of `reflection_source_unconfirmed`.
+  `expected_reduction_db` is unchanged; nothing about level or treatment gain
+  comes from the room model.
+
+A `Combined` measurement, or one whose speaker has no position, falls back to
+the path-length estimate with `reflection_source_unconfirmed` and a
+`not_analysed` limitation that says why.
+
+```json
+{
+  "delay_ms": 2.42,
+  "level_relative_db": -4.0,
+  "severity": "severe",
+  "surface_candidates": [
+    {
+      "surface": "left_wall",
+      "predicted_delay_ms": 2.415,
+      "residual_ms": 0.002,
+      "reflection_point": { "from_left": 0, "from_front": 2, "from_floor": 1.5 },
+      "unit": "m"
+    }
+  ],
+  "likely_source": {
+    "surface": "Left wall",
+    "confidence": "medium",
+    "reasoning": "Measured 2.42 ms after the direct sound; the given positions predict the left wall at 2.42 ms (reflection point from_left 0.00, from_front 2.00, from_floor 1.50 m). A prediction from a rigid rectangular room: confirm with a mirror at the reflection point before treating it."
+  },
+  "suggested_treatment": {
+    "action": "Add absorption/diffusion at the reflection point on the left wall, after confirming it with a mirror",
+    "expected_reduction_db": "6-10 dB",
+    "confidence": "medium"
+  }
+}
+```
