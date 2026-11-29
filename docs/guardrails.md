@@ -147,7 +147,7 @@ Every analysis result must include a confidence indicator. Every advice-producin
 | `criterion_not_measured` | A progress criterion had no measurement and is left out of the verdict |
 | `features_not_compared` | A pre-measurement feature could not be read in the current measurement |
 | `not_measurable` | A requested value could not be computed (a validation, the GLM effectiveness score) |
-| `decay_not_measurable`, `decay_low_confidence`, `noise_floor_not_found` | Decay times missing, resting on T20 (less than 35 dB usable decay), or no noise floor found |
+| `decay_not_measurable`, `decay_low_confidence`, `decay_band_scatter`, `noise_floor_not_found` | Decay times missing, resting on T20 (less than 35 dB usable decay), in a band too narrow for one IR to read within 10 % (ISO 3382-2 Annex A), or no noise floor found |
 | `no_frequency_response` | Decay could not be checked against response peaks |
 | `glm_post_only` | GLM interpreted from the post-GLM measurement alone |
 | `band_limited_reflection_search`, `reflection_source_unconfirmed` | Early arrivals of a band-limited IR cannot be separated; reflecting surfaces are guessed from path length (no speaker and listener positions, or none for the measured speaker) |

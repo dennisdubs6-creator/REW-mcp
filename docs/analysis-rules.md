@@ -430,44 +430,48 @@ spread, the property room-ratio guidance (Bolt, Louden, Sepmeyer) aims for:
 
 **Decay time** measures how long sound takes to decay at specific frequencies, indicating resonance severity.
 
-### T60 Estimation from Waterfall
+### Band Decay from the Impulse Response
 
-```python
-def estimate_decay_time(waterfall: WaterfallData, 
-                        frequency_hz: float,
-                        decay_range_db: float = 60.0) -> float:
-    """
-    Estimate T60 (time for 60dB decay) at a specific frequency.
-    
-    Uses linear regression on decay curve.
-    """
-    # Extract decay curve at target frequency
-    freq_index = find_nearest_index(waterfall.frequencies_hz, frequency_hz)
-    
-    time_ms = waterfall.time_slices_ms
-    levels = [slice[freq_index] for slice in waterfall.levels_db]
-    
-    # Find initial level (t=0)
-    initial_level = levels[0]
-    
-    # Fit linear regression to decay
-    # Only use points above noise floor
-    noise_floor = initial_level - decay_range_db
-    valid_points = [(t, l) for t, l in zip(time_ms, levels) if l > noise_floor]
-    
-    if len(valid_points) < 3:
-        return None  # Insufficient data
-    
-    slope, intercept = linear_regression(valid_points)
-    
-    # Calculate time for 60dB decay
-    # slope is in dB/ms
-    if slope >= 0:
-        return None  # Not decaying
-    
-    t60_ms = -60.0 / slope
-    return t60_ms / 1000.0  # Return in seconds
-```
+`rew_analyze_decay` reads every decay time from the impulse response, in a
+one-octave band at each analysed frequency (`src/analysis/decay.ts`,
+`estimateDecayAtFrequency`; details in `docs/tools/analyze-decay.md`):
+
+1. **Band filter.** A 6th-order Butterworth band-pass, 3 dB down at the octave
+   edges, run three times over the time-reversed response. Its ringing falls
+   before the direct sound, and a mode one octave below the band's lower edge
+   is about 79 dB down, so it does not set the band's decay.
+2. **Noise floor.** Lundeby's iterative search finds where the band's decay
+   meets a stationary noise floor. The Schroeder integral stops there, the
+   noise is subtracted and the rest of the decay is extrapolated.
+3. **Decay time.** T30 with at least 35 dB of usable decay, else T20 with at
+   least 25 dB.
+4. **Confidence.** The lower of the usable-decay grade (high ≥ 45 dB, medium
+   ≥ 35 dB, low ≥ 25 dB) and the band's statistical grade: one IR's reading
+   scatters by σ/T = 0.55·√(1.052/(B·T)) for T30 (ISO 3382-2 Annex A); high
+   ≤ 7.5 %, medium ≤ 10 %, otherwise low.
+
+**When a band is not measurable.** No decay time is reported, and nothing is
+substituted, when:
+
+- no noise floor can be located and the decay is not still falling at the end
+  of the IR (the decay holds less than 10 dB above the level at the end, or its
+  fit meets the noise before it starts). The response is never integrated to
+  its end in this case, and no usable decay is reported;
+- the band holds less than 25 dB of decay above its noise floor;
+- the measured decay is under twice the decay the band's own filter shows on a
+  single-sample pulse (about 0.08 s at 31.5 Hz, 0.02 s at 125 Hz, 0.003 s at
+  1 kHz), so the band would read the filter;
+- the frequency is below 20 Hz or above 90 % of Nyquist, the IR is silent, or
+  no fit lies between 0.01 and 10 s.
+
+A decay is "still falling at the end" when the late-decay fit meets the level
+of the IR's last part inside that part (a floor is met before it) and that
+part keeps falling at the fitted rate, or the fit meets it only after the IR
+ends. A noise-free or truncated IR is then integrated to its end.
+
+`usable_decay_db` is the measured drop of the decay from its start to the
+truncation point, without a direct sound standing above the decay, never a
+placeholder.
 
 ### Decay Classification
 

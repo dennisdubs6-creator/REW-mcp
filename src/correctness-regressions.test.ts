@@ -10,8 +10,7 @@ import {
   generateETC,
   calculateEDT,
   calculateT30,
-  estimateDecayAtFrequency,
-  calculateRT60Bands
+  estimateDecayAtFrequency
 } from './analysis/decay.js';
 import { detectNulls } from './analysis/peaks-nulls.js';
 import { calculateTheoreticalModes, calculateSchroederFrequency } from './analysis/room-modes.js';
@@ -163,30 +162,6 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
         duration_s: 1000 / 48000
       });
       expect(etcSilent.energy_db.every(v => isFinite(v))).toBe(true);
-    });
-
-    it('computes real per-band metrics in calculateRT60Bands instead of hardcoded multipliers', () => {
-      const fs = 48000;
-      const n = fs; // 1 second
-      const decayRate = Math.log(1000) / (0.4 * fs);
-      const samples = Array.from({ length: n }, (_, i) =>
-        Math.exp(-decayRate * i) * Math.sin((2 * Math.PI * 200 * i) / fs)
-      );
-      const ir: ImpulseResponseData = {
-        samples,
-        sample_rate_hz: fs,
-        peak_index: 0,
-        start_time_s: 0,
-        duration_s: 1
-      };
-
-      const bands = calculateRT60Bands(ir, 'octave', [100, 400]);
-      const band200 = bands.find(b => b.center_frequency_hz === 200);
-      expect(band200).toBeDefined();
-      expect(band200!.t30_seconds).not.toBeNull();
-      expect(band200!.edt_seconds).not.toBeNull();
-      // For pure exponential decay, EDT and T30 should both be ~0.4s (not 0.85 * T30!)
-      expect(band200!.edt_seconds!).toBeCloseTo(band200!.t30_seconds!, 1);
     });
 
     it('avoids NaN in executeDecay when frequency_range_hz excludes Deep Bass band', async () => {

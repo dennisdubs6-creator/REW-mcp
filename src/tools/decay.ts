@@ -13,7 +13,7 @@ import {
   classifyDecaySeverity,
   detectIssues
 } from '../analysis/index.js';
-import { DECAY_CONFIDENCE_RANGE_DB } from '../analysis/decay.js';
+import { DECAY_CONFIDENCE_RANGE_DB, DECAY_UNCERTAINTY_FOR_CONFIDENCE } from '../analysis/decay.js';
 import type { DecayMethod, NoiseFloorEstimate } from '../analysis/index.js';
 import type { ToolResponse, ProblematicDecay, ConfidenceLevel, DetectedPeak } from '../types/index.js';
 import type { CannotAssess } from '../types/availability.js';
@@ -39,7 +39,15 @@ interface DecayQuality {
   method: DecayMethod;
   /** Decay range above the band's noise floor, dB. */
   usable_decay_db: number;
-  /** From the usable decay range: high >= 45 dB, medium >= 35 dB, low >= 25 dB. */
+  /**
+   * Expected scatter of this one impulse response's reading in the octave
+   * band, as a fraction of the decay time (1σ, ISO 3382-2 Annex A).
+   */
+  relative_uncertainty: number;
+  /**
+   * The lower of: from the usable decay range (high >= 45 dB, medium >= 35 dB,
+   * low >= 25 dB) and from the relative uncertainty (high <= 7.5 %, medium <= 10 %, else low).
+   */
   confidence: ConfidenceLevel;
 }
 
@@ -180,6 +188,7 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
       const quality: DecayQuality = {
         method: decay.method,
         usable_decay_db: round1(decay.usable_decay_db),
+        relative_uncertainty: Math.round(decay.relative_uncertainty * 1000) / 1000,
         confidence: decay.confidence
       };
       const severity = classifyDecaySeverity(t60, threshold);
@@ -362,11 +371,21 @@ function decayGaps(
   const weak = measured
     .filter(m => m.confidence === 'low' || m.confidence === 'uncertain')
     .sort((a, b) => a.frequency_hz - b.frequency_hz);
-  if (weak.length > 0) {
+  const shortRange = weak.filter(w => w.usable_decay_db < DECAY_CONFIDENCE_RANGE_DB.medium);
+  const scattered = weak.filter(w => w.relative_uncertainty > DECAY_UNCERTAINTY_FOR_CONFIDENCE.medium);
+  if (shortRange.length > 0) {
     gaps.push(limitation(
       'decay_low_confidence',
-      `Decay at ${hzList(weak.map(w => w.frequency_hz))} rests on less than ${DECAY_CONFIDENCE_RANGE_DB.medium} dB of usable ` +
+      `Decay at ${hzList(shortRange.map(w => w.frequency_hz))} rests on less than ${DECAY_CONFIDENCE_RANGE_DB.medium} dB of usable ` +
         'decay above the noise floor (T20, low confidence); a louder sweep or a quieter room gives more usable range.'
+    ));
+  }
+  if (scattered.length > 0) {
+    gaps.push(limitation(
+      'decay_band_scatter',
+      `Decay at ${hzList(scattered.map(w => w.frequency_hz))} is low confidence: one impulse response's reading in so narrow ` +
+        `a band scatters by more than ${DECAY_UNCERTAINTY_FOR_CONFIDENCE.medium * 100} % (1σ, ISO 3382-2 Annex A); ` +
+        'averaging decays from several measurements narrows it.'
     ));
   }
   if (noiseFloor.status === 'not_measurable') {
