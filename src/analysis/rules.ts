@@ -298,6 +298,18 @@ export const BOUNDARY_NULL_GRADING = {
   max_frequency_hz: 500
 } as const;
 
+/**
+ * Smallest magnitude (0–1) of a mode's pressure shape at a position for that
+ * position to couple to the mode (docs/analysis-rules.md, "Mode shapes at the
+ * given positions"). Below it the position sits near the mode's node. With
+ * speaker and listener positions, a peak is compared only with modes both
+ * positions couple to, a null only with modes the speaker or the listener sits
+ * near the node of. 0.3 is about -10 dB from the antinode; the four layouts of
+ * the comparison-findings spec keep a chance match at or below
+ * `MODE_MATCH_MAX_CHANCE` with it.
+ */
+export const MODE_COUPLING_THRESHOLD = 0.3;
+
 // ============================================================================
 // Room geometry (speaker and listener positions)
 // ============================================================================

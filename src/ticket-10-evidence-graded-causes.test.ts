@@ -87,7 +87,9 @@ describe('ticket 10: evidence-graded causes', () => {
   });
 
   describe('with room dimensions, a null on an axial mode', () => {
-    it('lists the length mode alongside SBIR and says repositioning the speaker may not move it (rew_analyze_room, feet)', async () => {
+    // The match with the length mode is not informative in this room, so (comparison-findings
+    // ticket 08) the mode is listed but nothing says repositioning the speaker may not move it.
+    it('lists the length mode alongside SBIR, without saying repositioning the speaker may not move it (rew_analyze_room, feet)', async () => {
       const id = await rew.ingest(buildFrequencyResponse({ features: [nullAt(MODE_HZ, 15, 8)] }));
       const out = await rew.callOk('rew_analyze_room', { measurement_id: id, room_dimensions: ROOM_FT });
       const rec = recNear(out, 'null', MODE_HZ);
@@ -97,11 +99,13 @@ describe('ticket 10: evidence-graded causes', () => {
       expect(mode).toBeDefined();
       expect(mode!.mode).toMatchObject({ mode_type: 'axial', dimension: 'Length', order: 2 });
       expect(mode!.mode.frequency_hz).toBeCloseTo(MODE_HZ, 1);
+      expect(mode!.mode.correlation).toBe('not_informative');
       expect(candidate(rec!.causes, 'sbir')?.grade).toBe('possible');
-      expect(rec!.causes.speaker_move_may_not_move_it).toBe(true);
+      expect(rec!.causes.speaker_move_may_not_move_it).toBe(false);
       expect(rec!.causes.transition_basis).toBe('schroeder');
 
-      expect(rec!.action).toMatch(/repositioning the speaker may not move it/i);
+      expect(rec!.action).not.toMatch(/repositioning the speaker may not move it/i);
+      expect(rec!.action).toMatch(/moving the listening position/i);
       expect(rec!.action).not.toMatch(ASSERTED_BOUNDARY);
       expect(rec!.action).not.toMatch(/3\.3 ft/);
     });
@@ -118,8 +122,8 @@ describe('ticket 10: evidence-graded causes', () => {
       expect(near(rec.finding.frequency_hz, MODE_HZ)).toBe(true);
       expect(candidate(rec.causes, 'room_mode')?.mode).toMatchObject({ dimension: 'Length', order: 2 });
       expect(candidate(rec.causes, 'sbir')).toBeDefined();
-      expect(rec.action).toMatch(/repositioning the speaker may not move it/i);
-      expect(rec.element).toBe('listening_position');
+      expect(rec.action).not.toMatch(/repositioning the speaker may not move it/i);
+      expect(rec.action).toMatch(/moving the listening position/i);
 
       const modes = await rew.callOk('rew_analyze_room_modes', { measurement_id: id, room_dimensions: ROOM_M });
       const detectedNull = (modes.detected_nulls as ToolJson[]).find(n => near(n.frequency_hz, MODE_HZ));
@@ -127,7 +131,7 @@ describe('ticket 10: evidence-graded causes', () => {
       expect(candidate(detectedNull.causes, 'room_mode')?.mode).toMatchObject({ dimension: 'Length', order: 2 });
       expect(candidate(detectedNull.causes, 'sbir')).toBeDefined();
       const nullRec = (modes.summary.recommended_priority as ToolJson[]).find(r => /^Null at 86/.test(r.issue));
-      expect(nullRec.action).toMatch(/repositioning the speaker may not move it/i);
+      expect(nullRec.action).not.toMatch(/repositioning the speaker may not move it/i);
     });
   });
 

@@ -11,10 +11,20 @@ import type {
   DetectedNull,
   ModeCorrelation,
   ModeCorrelationAssessment,
+  ModePositionsRule,
+  ModeRuledOutByPositions,
+  ModeShapeAtPositions,
   ConfidenceLevel,
   Severity
 } from '../types/index.js';
-import { SPEED_OF_SOUND_M_S as SPEED_OF_SOUND } from './rules.js';
+import { MODE_COUPLING_THRESHOLD, SPEED_OF_SOUND_M_S as SPEED_OF_SOUND } from './rules.js';
+import {
+  describeNodePositions,
+  describeShape,
+  isPositionedModeCandidate,
+  modeShapeAtPositions,
+  type ModePositions
+} from './mode-shape.js';
 
 /**
  * Calculate axial modes for a single dimension (in meters)
@@ -272,43 +282,121 @@ function formatPercent(probability: number): string {
   return `${Math.round(probability * 100)}%`;
 }
 
+/** What a feature is, and the speaker and listener positions to weigh its modes by. */
+export interface ModeMatchOptions {
+  kind: 'peak' | 'null';
+  /** Speaker and listener positions, metres; without them every candidate mode is compared. */
+  positions?: ModePositions;
+}
+
+const MODE_SHAPE_ASSUMPTION = 'mode shapes assume a rigid rectangular room';
+
+/** "the width mode #1 at 42.9 Hz (the listener sits near its node: shape 0.71 at the speaker, 0.00 at the listener)" */
+function describeRuledOut(mode: TheoreticalMode, shape: ModeShapeAtPositions): string {
+  const where = shape.node_at.length > 0
+    ? `${describeNodePositions(shape.node_at)} ${shape.node_at.length > 1 ? 'sit' : 'sits'} near its node`
+    : 'both positions couple to it, so neither sits near its node';
+  return `the ${describeMode(mode)} at ${mode.frequency_hz.toFixed(1)} Hz (${where}: ${describeShape(shape)})`;
+}
+
 /**
  * Correlate one feature frequency with the room's modes (dimensions in metres).
  *
  * The nearest axial or low-order tangential mode within
- * `MODE_MATCH_TOLERANCE_PERCENT` is the candidate. The chance probability is
- * the fraction of the octave around the feature lying at least as close
- * (floored at `MODE_MATCH_ERROR_FLOOR_PERCENT`) to any candidate mode. The
- * match is reported only when that probability is at most
- * `MODE_MATCH_MAX_CHANCE`; otherwise the correlation is not informative.
+ * `MODE_MATCH_TOLERANCE_PERCENT` is the candidate. With speaker and listener
+ * positions, only modes the positions make a plausible cause are compared: for
+ * a peak, modes both positions couple to; for a null, modes the speaker or the
+ * listener sits near the node of (`MODE_COUPLING_THRESHOLD`, mode shapes of a
+ * rigid rectangular room). The chance probability is the fraction of the
+ * octave around the feature lying at least as close (floored at
+ * `MODE_MATCH_ERROR_FLOOR_PERCENT`) to any compared mode. The match is
+ * reported only when that probability is at most `MODE_MATCH_MAX_CHANCE`;
+ * otherwise the correlation is not informative.
  */
 export function assessModeMatch(
   frequencyHz: number,
-  dimensions: RoomDimensions
-): { assessment: ModeCorrelationAssessment; correlation?: ModeCorrelation } {
+  dimensions: RoomDimensions,
+  options?: ModeMatchOptions
+): { assessment: ModeCorrelationAssessment; correlation?: ModeCorrelation; nearestMode?: TheoreticalMode } {
   const bandLow = frequencyHz / CHANCE_BAND_HALF_WIDTH;
   const bandHigh = frequencyHz * CHANCE_BAND_HALF_WIDTH;
+  const withinTolerance = (mode: TheoreticalMode): number | undefined => {
+    const errorPercent = (Math.abs(frequencyHz - mode.frequency_hz) / mode.frequency_hz) * 100;
+    return errorPercent > MODE_MATCH_TOLERANCE_PERCENT ? undefined : errorPercent;
+  };
   // Modes just above the band still cover part of it.
-  const candidates = calculateCorrelationCandidateModes(
+  const allModes = calculateCorrelationCandidateModes(
     dimensions,
     bandHigh * (1 + MODE_MATCH_TOLERANCE_PERCENT / 100)
   );
+
+  const positions = options?.positions;
+  const kind = options?.kind ?? 'peak';
+  const shapes = new Map<TheoreticalMode, ModeShapeAtPositions>();
+  let candidates = allModes;
+  let positionsRule: ModePositionsRule | undefined;
+  const ruledOut: Array<{ mode: TheoreticalMode; shape: ModeShapeAtPositions }> = [];
+  if (positions) {
+    candidates = allModes.filter(mode => {
+      const shape = modeShapeAtPositions(mode, dimensions, positions);
+      if (!shape) return true;
+      shapes.set(mode, shape);
+      if (isPositionedModeCandidate(kind, shape)) return true;
+      if (withinTolerance(mode) !== undefined) ruledOut.push({ mode, shape });
+      return false;
+    });
+    positionsRule = {
+      feature: kind,
+      coupling_threshold: MODE_COUPLING_THRESHOLD,
+      ruled_out_modes: ruledOut.map(({ mode, shape }): ModeRuledOutByPositions => ({
+        frequency_hz: mode.frequency_hz,
+        mode_type: mode.mode_type,
+        dimension: mode.dimension,
+        order: mode.order,
+        mode_shape: shape
+      }))
+    };
+  }
+  const coupling = (mode: TheoreticalMode): number => {
+    const shape = shapes.get(mode);
+    return shape ? Math.abs(shape.at_speaker * shape.at_listener) : 0;
+  };
   const inOctave = candidates.filter(m => m.frequency_hz >= bandLow && m.frequency_hz <= bandHigh).length;
 
   let nearest: { mode: TheoreticalMode; errorPercent: number } | undefined;
   for (const mode of candidates) {
-    const errorPercent = (Math.abs(frequencyHz - mode.frequency_hz) / mode.frequency_hz) * 100;
-    if (errorPercent > MODE_MATCH_TOLERANCE_PERCENT) continue;
-    // Closest wins; axial wins a tie with tangential (it is listed first and stronger).
-    if (!nearest || errorPercent < nearest.errorPercent - 1e-9) {
+    const errorPercent = withinTolerance(mode);
+    if (errorPercent === undefined) continue;
+    // Closest wins; at the same frequency the mode the positions couple to more strongly,
+    // else axial over tangential (it is listed first and stronger).
+    if (!nearest || errorPercent < nearest.errorPercent - 1e-9 ||
+      (errorPercent < nearest.errorPercent + 1e-9 && coupling(mode) > coupling(nearest.mode) + 1e-9)) {
       nearest = { mode, errorPercent };
     }
   }
 
   const base = {
     tolerance_percent: MODE_MATCH_TOLERANCE_PERCENT,
-    candidate_modes_in_octave: inOctave
+    candidate_modes_in_octave: inOctave,
+    ...(positionsRule && { positions_rule: positionsRule })
   };
+  const noModeText = !positions
+    ? 'axial or low-order tangential room mode'
+    : kind === 'peak'
+      ? 'axial or low-order tangential room mode both the speaker and the listener couple to'
+      : 'axial or low-order tangential room mode the speaker or the listener sits near the node of';
+  const candidateText = !positions
+    ? 'axial and low-order tangential modes'
+    : kind === 'peak'
+      ? 'axial and low-order tangential modes both the speaker and the listener couple to'
+      : 'axial and low-order tangential modes the speaker or the listener sits near the node of';
+  const ruledOutText = ruledOut.length === 0
+    ? ''
+    : ` Not compared, from the given positions (${MODE_SHAPE_ASSUMPTION}): ` +
+      ruledOut.map(({ mode, shape }) => describeRuledOut(mode, shape)).join('; ') +
+      (kind === 'peak'
+        ? '. A mode whose node a position sits on is barely excited or heard there, so it does not make a peak.'
+        : '. A mode both positions couple to is excited and heard there, so it makes a peak, not a null.');
 
   if (!nearest) {
     return {
@@ -316,47 +404,57 @@ export function assessModeMatch(
         ...base,
         status: 'no_mode_nearby',
         explanation:
-          `No axial or low-order tangential room mode within ±${MODE_MATCH_TOLERANCE_PERCENT}% ` +
-          `of ${frequencyHz.toFixed(1)} Hz.`
+          `No ${noModeText} within ±${MODE_MATCH_TOLERANCE_PERCENT}% of ${frequencyHz.toFixed(1)} Hz.` + ruledOutText
       }
     };
   }
 
   const halfWidth = Math.max(nearest.errorPercent, MODE_MATCH_ERROR_FLOOR_PERCENT) / 100;
   const chance = bandCoverage(candidates, bandLow, bandHigh, halfWidth);
+  const nearestShape = shapes.get(nearest.mode);
   const modeText = `${describeMode(nearest.mode)} at ${nearest.mode.frequency_hz.toFixed(1)} Hz`;
+  const shapeText = !nearestShape
+    ? ''
+    : nearestShape.node_at.length > 0
+      ? ` (${describeNodePositions(nearestShape.node_at)} ${nearestShape.node_at.length > 1 ? 'sit' : 'sits'} near its node: ` +
+        `${describeShape(nearestShape)}; ${MODE_SHAPE_ASSUMPTION})`
+      : ` (both positions couple to it: ${describeShape(nearestShape)}; ${MODE_SHAPE_ASSUMPTION})`;
   const errorText = `${nearest.errorPercent.toFixed(1)}% error`;
   const chanceText =
-    `with ${inOctave} axial and low-order tangential modes in the octave around ` +
+    `with ${inOctave} ${candidateText} in the octave around ` +
     `${frequencyHz.toFixed(1)} Hz, a random frequency lands this close to one about ` +
     `${formatPercent(chance)} of the time`;
 
   const matchedFields = {
     nearest_mode_hz: nearest.mode.frequency_hz,
     match_error_percent: nearest.errorPercent,
-    chance_match_probability: chance
+    chance_match_probability: chance,
+    ...(nearestShape && { nearest_mode_shape: nearestShape })
   };
 
   if (chance > MODE_MATCH_MAX_CHANCE) {
     return {
+      nearestMode: nearest.mode,
       assessment: {
         ...base,
         ...matchedFields,
         status: 'not_informative',
         explanation:
-          `Near the ${modeText} (${errorText}), but mode correlation is not informative here: ` +
-          `${chanceText}.`
+          `Near the ${modeText}${shapeText} (${errorText}), but mode correlation is not informative here: ` +
+          `${chanceText}.` + ruledOutText
       }
     };
   }
 
   const confidence = MATCH_CONFIDENCE_BY_CHANCE.find(([limit]) => chance <= limit)?.[1] ?? 'low';
   return {
+    nearestMode: nearest.mode,
     assessment: {
       ...base,
       ...matchedFields,
       status: 'matched',
-      explanation: `Matches the ${modeText} (${errorText}); ${chanceText}, so a chance match is unlikely.`
+      explanation:
+        `Matches the ${modeText}${shapeText} (${errorText}); ${chanceText}, so a chance match is unlikely.` + ruledOutText
     },
     correlation: {
       theoretical_mode_hz: nearest.mode.frequency_hz,
@@ -365,22 +463,25 @@ export function assessModeMatch(
       order: nearest.mode.order,
       match_error_percent: nearest.errorPercent,
       chance_match_probability: chance,
-      confidence
+      confidence,
+      ...(nearestShape && { mode_shape: nearestShape })
     }
   };
 }
 
 /**
- * Correlate detected peaks with the room's modes (dimensions in metres).
- * Every peak gets a `mode_correlation_assessment`; only a `matched` one gets
+ * Correlate detected peaks with the room's modes (dimensions and positions in
+ * metres; see `assessModeMatch` for how positions select the modes). Every
+ * peak gets a `mode_correlation_assessment`; only a `matched` one gets
  * `mode_correlation` and a room-mode classification at the match's confidence.
  */
 export function correlatePeaksWithModes(
   peaks: DetectedPeak[],
-  dimensions: RoomDimensions
+  dimensions: RoomDimensions,
+  positions?: ModePositions
 ): DetectedPeak[] {
   return peaks.map(peak => {
-    const { assessment, correlation } = assessModeMatch(peak.frequency_hz, dimensions);
+    const { assessment, correlation } = assessModeMatch(peak.frequency_hz, dimensions, { kind: 'peak', positions });
 
     if (correlation) {
       return {
@@ -400,16 +501,19 @@ export function correlatePeaksWithModes(
 }
 
 /**
- * Correlate detected nulls with the room's modes (dimensions in metres), by
- * the same rule as peaks. Every null gets a `mode_correlation_assessment`; only
- * a `matched` one gets `mode_correlation`.
+ * Correlate detected nulls with the room's modes (dimensions and positions in
+ * metres), by the same rule as peaks, except that with positions the modes
+ * compared are those the speaker or the listener sits near the node of. Every
+ * null gets a `mode_correlation_assessment`; only a `matched` one gets
+ * `mode_correlation`.
  */
 export function correlateNullsWithModes(
   nulls: DetectedNull[],
-  dimensions: RoomDimensions
+  dimensions: RoomDimensions,
+  positions?: ModePositions
 ): DetectedNull[] {
   return nulls.map(null_ => {
-    const { assessment, correlation } = assessModeMatch(null_.frequency_hz, dimensions);
+    const { assessment, correlation } = assessModeMatch(null_.frequency_hz, dimensions, { kind: 'null', positions });
     return {
       ...null_,
       mode_correlation_assessment: assessment,

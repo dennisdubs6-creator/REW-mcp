@@ -11,7 +11,7 @@
 import type { DetectedIssue } from '../types/issues.js';
 import type { CandidateCause, CauseAssessment } from '../types/causes.js';
 import type { OptimizationElement, RecommendationConfidence } from '../optimization/types.js';
-import { describeMode } from '../analysis/causes.js';
+import { describeMode, speakerOnlyNode } from '../analysis/causes.js';
 import { surfaceName } from '../analysis/room-geometry.js';
 import type { Fixability } from './types.js';
 
@@ -116,7 +116,10 @@ export function adviseOnFeature(
   const sbir = find('sbir');
   // A boundary null the given positions predict outranks a computed mode that is only possible
   const sbirPredicted = sbir?.grade === 'likely' && mode?.grade !== 'likely';
-  const onComputedMode = mode?.mode !== undefined && !sbirPredicted ? mode : undefined;
+  // Only a reported mode match (not a not-informative one) steers the advice
+  const onComputedMode = causes.speaker_move_may_not_move_it ? mode : undefined;
+  const speakerOnNode = feature.kind === 'null' && !sbirPredicted && mode?.mode?.correlation === 'matched' &&
+    speakerOnlyNode(mode.mode) ? mode : undefined;
   const confidence: RecommendationConfidence = causes.candidates.some(c => c.grade === 'likely') ? 'medium' : 'low';
   const below = causes.region === 'below_transition';
   const finding = featureLabel(feature);
@@ -144,13 +147,23 @@ export function adviseOnFeature(
     let action: string;
     let element: OptimizationElement;
     if (onComputedMode) {
+      const listenerOnNode = onComputedMode.mode!.mode_shape?.node_at.includes('listener') === true;
       action =
         `Try moving the listening position and re-measure: the ${at} null falls on the ${describeMode(onComputedMode.mode!)} ` +
-        `(${modeStanding(onComputedMode)}), and repositioning the speaker may not move it.` +
+        `(${modeStanding(onComputedMode)})` +
+        (listenerOnNode ? ', the given listening position sits near its node (mode shapes assume a rigid rectangular room),' : ',') +
+        ' and repositioning the speaker may not move it.' +
         (sbir
           ? ` Speaker-boundary interference is also ${sbir.grade}: if moving the listening position does not change the null, try changing ${boundaryToChange(sbir)}.`
           : '');
       element = 'listening_position';
+    } else if (speakerOnNode) {
+      action =
+        `Try moving the speaker and re-measure: the ${at} null falls on the ${describeMode(speakerOnNode.mode!)} ` +
+        `(${modeStanding(speakerOnNode)}), and the given speaker position sits near its node (mode shapes assume a ` +
+        'rigid rectangular room), so the speaker barely excites it there.' +
+        (sbir ? ` Speaker-boundary interference is also ${sbir.grade}.` : '');
+      element = 'monitors';
     } else if (sbir && sbirPredicted) {
       action =
         `Try changing ${boundaryToChange(sbir)}, then re-measure to see whether the ${at} null moves or gets shallower; ` +

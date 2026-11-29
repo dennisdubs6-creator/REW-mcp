@@ -65,6 +65,17 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
   },
   "outputSchema": {
     "type": "object",
+    "$defs": {
+      "mode_shape": {
+        "type": "object",
+        "description": "A mode's pressure shape at the given positions in a rigid rectangular room, -1 to 1 (0 on a node)",
+        "properties": {
+          "at_speaker": { "type": "number" },
+          "at_listener": { "type": "number" },
+          "node_at": { "type": "array", "items": { "type": "string", "enum": ["speaker", "listener"] }, "description": "Positions with |shape| below 0.3" }
+        }
+      }
+    },
     "properties": {
       "measurement_id": { "type": "string" },
       "analysis_type": { "type": "string", "const": "room_mode_analysis" },
@@ -121,7 +132,8 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
                 "order": { "type": "integer", "description": "Axial: mode number. Tangential: n1*10 + n2" },
                 "match_error_percent": { "type": "number" },
                 "chance_match_probability": { "type": "number", "description": "0-1: how often a random frequency in the octave around the peak matches this closely" },
-                "confidence": { "type": "string", "enum": ["high", "medium", "low"], "description": "From chance_match_probability: <=0.04 high, <=0.07 medium, <=0.10 low" }
+                "confidence": { "type": "string", "enum": ["high", "medium", "low"], "description": "From chance_match_probability: <=0.04 high, <=0.07 medium, <=0.10 low" },
+                "mode_shape": { "$ref": "#/$defs/mode_shape", "description": "Only with speaker and listener positions" }
               }
             },
             "mode_correlation_assessment": {
@@ -133,7 +145,30 @@ Detects peaks, nulls, and correlates them with theoretical room modes.
                 "nearest_mode_hz": { "type": "number" },
                 "match_error_percent": { "type": "number" },
                 "chance_match_probability": { "type": "number" },
-                "candidate_modes_in_octave": { "type": "integer" },
+                "candidate_modes_in_octave": { "type": "integer", "description": "With positions, only the modes the positions make a candidate" },
+                "nearest_mode_shape": { "$ref": "#/$defs/mode_shape", "description": "Only with positions, when a mode is within tolerance" },
+                "positions_rule": {
+                  "type": "object",
+                  "description": "Only with speaker and listener positions: peaks are compared with modes both positions couple to, nulls with modes the speaker or the listener sits near the node of (rigid rectangular room)",
+                  "properties": {
+                    "feature": { "type": "string", "enum": ["peak", "null"] },
+                    "coupling_threshold": { "type": "number", "const": 0.3 },
+                    "ruled_out_modes": {
+                      "type": "array",
+                      "description": "Modes within tolerance the positions rule out",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "frequency_hz": { "type": "number" },
+                          "mode_type": { "type": "string", "enum": ["axial", "tangential"] },
+                          "dimension": { "type": "string" },
+                          "order": { "type": "integer" },
+                          "mode_shape": { "$ref": "#/$defs/mode_shape" }
+                        }
+                      }
+                    }
+                  }
+                },
                 "explanation": { "type": "string" }
               }
             },
@@ -296,6 +331,18 @@ where:
   n = mode order (1, 2, 3, ...)
   L = room dimension (meters)
 ```
+
+### Mode Shapes and Positions
+
+With `positions`, each candidate mode's pressure shape is computed at the
+measured speaker and at the listener, `ψ = cos(n_w·π·x/W)·cos(n_l·π·y/L)·cos(n_h·π·z/H)`
+in a rigid rectangular room (0 on a node). A peak is compared only with modes
+both positions couple to (|ψ| ≥ 0.3 at each); a null only with modes the
+speaker or the listener sits near the node of. The chance rule is unchanged,
+over the modes compared, so a true match is reported again without raising the
+chance of a false one. `mode_shape` is
+`{ "at_speaker": number, "at_listener": number, "node_at": ["speaker" | "listener"] }`.
+See [analysis-rules.md, "Mode shapes at the given positions"](../analysis-rules.md#mode-shapes-at-the-given-positions).
 
 ### Mode Types
 

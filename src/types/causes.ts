@@ -3,7 +3,7 @@
  * (docs/guardrails.md, "Never Claim Certainty About Causes").
  */
 
-import type { ModeCorrelationStatus, ModeType, PlaceableSpeakerId, RoomSurface, SpeakerPlacement } from './index.js';
+import type { ModeCorrelationStatus, ModeShapeAtPositions, ModeType, PlaceableSpeakerId, RoomSurface, SpeakerPlacement } from './index.js';
 
 /**
  * What may produce a peak or null.
@@ -73,6 +73,8 @@ export interface CauseMode {
   match_error_percent: number;
   /** `matched`: unlikely to be chance; `not_informative`: modes are so dense a chance match is likely. */
   correlation: Exclude<ModeCorrelationStatus, 'no_mode_nearby'>;
+  /** The mode's shape at the given speaker and listener positions; absent without positions. */
+  mode_shape?: ModeShapeAtPositions;
 }
 
 export interface CandidateCause {
@@ -109,7 +111,12 @@ export interface CauseAssessment {
   region: 'below_transition' | 'above_transition';
   /** Candidate causes, best supported first. Never one asserted cause. */
   candidates: CandidateCause[];
-  /** True when the feature falls on a computed room mode: repositioning the speaker may not move it. */
+  /**
+   * True only when the feature's room-mode match is itself reported (`matched`)
+   * and is not outranked by a likely boundary null, and, for a null, the
+   * listener (not only the speaker) sits near the mode's node: repositioning
+   * the speaker may not move it.
+   */
   speaker_move_may_not_move_it: boolean;
   /** The candidates in a sentence, worded to their grades. */
   explanation: string;

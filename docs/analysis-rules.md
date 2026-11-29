@@ -146,7 +146,7 @@ Each peak and null carries `causes`: the transition frequency used, the feature'
   - **Grade.** `likely` when some matching surface explains the depth and either the chance is at most 4% (`max_chance_for_likely`, the mode test's `high` bound) or the impulse response confirms that surface. Otherwise `possible`: the surface is still named, with its predicted range, the chance and, when it applies, the depth it can and cannot explain. Across the four layouts of `.scratch/comparison-findings/spec.md` a position match alone grades no null `likely`; nulls at random frequencies below the transition were `likely` 47-59% of the time when every match was.
   - **Up to 500 Hz.** With positions, a null above the transition frequency and up to 500 Hz (`max_frequency_hz`) also lists SBIR, beside the reflection and speaker-response candidates, and its advice adds trying the predicted boundary's distance. Without positions nothing changes.
   - `predicted_boundary_nulls` lists each matching surface: surface, speaker, predicted frequency and range, path difference, `deepest_null_db`, `explains_depth`, `confirmed_by_impulse_response`.
-- **On a computed mode**: when dimensions are given and the feature falls on a mode, the mode is listed alongside SBIR, `speaker_move_may_not_move_it` is true, and the advice says repositioning the speaker may not move it (moving the listening position may). When the positions make SBIR `likely` and the mode is only `possible`, SBIR comes first instead: `speaker_move_may_not_move_it` is false and the advice is to change the predicted boundary's distance.
+- **On a computed mode**: when dimensions are given and the feature falls on a mode, the mode is listed alongside SBIR. Only a reported match (`mode.correlation` `matched`, section 3) sets `speaker_move_may_not_move_it` and makes the advice say repositioning the speaker may not move it (moving the listening position may); a `not_informative` match is listed as a possible cause and nothing more. When the positions make SBIR `likely` and the mode is only `possible`, SBIR comes first instead: `speaker_move_may_not_move_it` is false and the advice is to change the predicted boundary's distance. With positions, a null whose mode has the listener near its node says so and the advice is to move the listening position; one whose mode has only the speaker near its node leaves `speaker_move_may_not_move_it` false and the advice is to move the speaker (section 3, "Mode shapes at the given positions").
 - **Above it**: no modal cause, and without positions no boundary or placement cause. The candidates are the speaker's own response and a reflection (comb filtering), both `possible` (with positions, SBIR too, up to 500 Hz); the advice is a diagnostic step (near-field measurement for a peak, moving the microphone for a null) and an EQ cut within limits for a peak.
 - **Wording follows the grade**: "likely", "one candidate cause", "possible causes are …". The advice names GLM only when the caller declared GLM in use (`glm_in_use` or a pre-GLM measurement).
 
@@ -378,12 +378,61 @@ A feature frequency is compared with the nearest candidate mode:
   within tolerance is listed whether the match is `matched` or
   `not_informative`; only a high-confidence match grades it `likely`
   (section 0, "Cause attribution").
+- **With positions** only some candidate modes are compared ("Mode shapes at
+  the given positions" below); the tolerance, the chance rule and the
+  confidence bands are the same, over the modes compared.
 
 Measured on synthetic rooms (a 1:1.4:1.9 room, 5 × 4 × 2.5 m, 7.3 × 5.2 ×
 2.9 m and a 3 m cube), an arbitrary frequency in 25–290 Hz is reported as a
 match about 3% of the time (the earlier ±5% all-mode-type rule matched 95–100%
 of frequencies in 80–300 Hz). `src/ticket-09-room-mode-matches.test.ts` asserts
 the rate stays at or below 10%.
+
+### Mode shapes at the given positions
+
+`src/analysis/mode-shape.ts` (`MODE_COUPLING_THRESHOLD` in
+`src/analysis/rules.ts`). When `room_dimensions.positions` places the measured
+speaker and the listener, each candidate mode's pressure shape is computed at
+both:
+
+```
+ψ = cos(n_w·π·x/W) · cos(n_l·π·y/L) · cos(n_h·π·z/H)
+x = from_left, y = from_front, z = from_floor
+```
+
+ψ runs from -1 to 1 and is 0 on a node. **It assumes a rigid rectangular
+room**: real walls absorb and flex, and a real room is rarely an exact box, so
+a node is a prediction to confirm by moving and re-measuring, not a
+measurement. Every output that tells the user a position sits near a node says
+so.
+
+- **Coupling threshold:** a position couples to a mode when |ψ| ≥ 0.3 there
+  (about -10 dB from the antinode); below it the position sits near the node.
+- **Peaks** are compared only with modes both the speaker and the listener
+  couple to: a mode is barely excited, or barely heard, at its node, so it does
+  not make a peak there.
+- **Nulls** are compared only with modes the speaker or the listener sits near
+  the node of: a mode both positions couple to makes a peak, not a null.
+- Modes within ±3% of the feature that the positions rule out are listed in
+  `mode_correlation_assessment.positions_rule.ruled_out_modes` with their
+  shapes, and the explanation names the position that sits near the node.
+- The matched (or nearest) mode carries its shape (`mode_correlation.mode_shape`,
+  `mode_correlation_assessment.nearest_mode_shape`, `causes…mode.mode_shape`):
+  `at_speaker`, `at_listener` and `node_at`. When two candidate modes have the
+  same frequency, the one the positions couple to more strongly (|ψ_s·ψ_l|) is
+  named.
+- Without positions every candidate mode is compared and the output has none
+  of these fields.
+
+Fewer modes compared means a smaller chance of a match, so a true match is
+reported again. Measured on the four layouts of
+`.scratch/comparison-findings/spec.md` (5,000 log-uniform frequencies from
+40 Hz to the transition each), a random frequency is reported as a match 5–7%
+of the time for peaks and 1.5–3.7% for nulls, within the 10% bound
+(`src/ticket-cf-08-positions-weight-mode-matches.test.ts`). In the 5 × 4 ×
+2.5 m modal-sum fixture with its positions, the peaks on the length #2
+(68.6 Hz) and height #2 (137.2 Hz) axial modes are reported as matches; without
+positions none of its peaks is.
 
 ```python
 def assess_mode_match(f_hz, candidates):

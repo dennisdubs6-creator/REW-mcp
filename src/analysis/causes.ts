@@ -29,12 +29,7 @@ import {
   METRES_PER_FOOT,
   SPEED_OF_SOUND_M_S
 } from './rules.js';
-import {
-  MODE_MATCH_TOLERANCE_PERCENT,
-  assessModeMatch,
-  calculateCorrelationCandidateModes,
-  calculateSchroederFrequency
-} from './room-modes.js';
+import { assessModeMatch, calculateSchroederFrequency } from './room-modes.js';
 import {
   deepestBoundaryNullDb,
   firstOrderReflections,
@@ -230,8 +225,18 @@ function describeSupport(p: PredictedBoundaryNull, depthDb: number | undefined):
   return parts.join('; ');
 }
 
-/** Room-mode candidate: graded from the mode match when dimensions are given. */
-function roomModeCandidate(frequencyHz: number, dimensionsM?: RoomDimensions): CandidateCause | undefined {
+/**
+ * Room-mode candidate: graded from the mode match when dimensions are given.
+ * With a placement, only modes the positions make a plausible cause are
+ * compared (`assessModeMatch`): none is offered when the nearest mode is one a
+ * position sits on the node of (peak) or one both positions couple to (null).
+ */
+function roomModeCandidate(
+  kind: FeatureForCauses['kind'],
+  frequencyHz: number,
+  dimensionsM?: RoomDimensions,
+  placement?: CausePlacement
+): CandidateCause | undefined {
   if (!dimensionsM) {
     return {
       cause: 'room_mode',
@@ -242,13 +247,9 @@ function roomModeCandidate(frequencyHz: number, dimensionsM?: RoomDimensions): C
     };
   }
 
-  const { assessment, correlation } = assessModeMatch(frequencyHz, dimensionsM);
-  if (assessment.status === 'no_mode_nearby' || assessment.nearest_mode_hz === undefined) return undefined;
-
-  const nearestHz = assessment.nearest_mode_hz;
-  const mode = calculateCorrelationCandidateModes(dimensionsM, nearestHz * (1 + MODE_MATCH_TOLERANCE_PERCENT / 100))
-    .find(m => Math.abs(m.frequency_hz - nearestHz) < 1e-6);
-  if (!mode) return undefined;
+  const positions = placement && { source: placement.source, listener: placement.listener };
+  const { assessment, correlation, nearestMode: mode } = assessModeMatch(frequencyHz, dimensionsM, { kind, positions });
+  if (assessment.status === 'no_mode_nearby' || !mode) return undefined;
 
   const causeMode: CauseMode = {
     frequency_hz: mode.frequency_hz,
@@ -256,7 +257,8 @@ function roomModeCandidate(frequencyHz: number, dimensionsM?: RoomDimensions): C
     dimension: mode.dimension,
     order: mode.order,
     match_error_percent: assessment.match_error_percent ?? 0,
-    correlation: assessment.status
+    correlation: assessment.status,
+    ...(assessment.nearest_mode_shape && { mode_shape: assessment.nearest_mode_shape })
   };
   return {
     cause: 'room_mode',
@@ -394,6 +396,12 @@ function label(candidate: CandidateCause): string {
   }
 }
 
+/** Whether the given speaker, and not the listener, sits near the mode's node. */
+export function speakerOnlyNode(mode: CauseMode): boolean {
+  const nodeAt = mode.mode_shape?.node_at ?? [];
+  return nodeAt.includes('speaker') && !nodeAt.includes('listener');
+}
+
 /** "length axial mode #2 at 86.2 Hz", "length-width tangential mode (1,1) at 70.9 Hz". */
 export function describeMode(mode: CauseMode): string {
   const name = mode.dimension.toLowerCase();
@@ -428,7 +436,7 @@ export function assessCauses(
 
   const listed: Array<CandidateCause | undefined> = below
     ? [
-        roomModeCandidate(f, dimensionsM),
+        roomModeCandidate(feature.kind, f, dimensionsM, placed ? placement : undefined),
         feature.kind === 'null' ? sbirCandidate(f, feature.depth_db, dimensionsM, placement) : boundaryGainCandidate()
       ]
     : feature.kind === 'null'
@@ -446,10 +454,12 @@ export function assessCauses(
     // Best supported first; the listed order otherwise
     .sort((a, b) => (a.grade === b.grade ? 0 : a.grade === 'likely' ? -1 : 1));
 
-  // Not when the given positions predict a boundary null and the mode is only possible
+  // Only from a reported mode match; not when the given positions predict a boundary null
+  // and the mode is only possible, nor for a null only the speaker sits near the node of
   const sbirPredicted = candidates.some(c => c.cause === 'sbir' && c.grade === 'likely');
   const speakerMoveMayNotMoveIt = candidates.some(c =>
-    c.cause === 'room_mode' && c.mode !== undefined && (c.grade === 'likely' || !sbirPredicted)
+    c.cause === 'room_mode' && c.mode?.correlation === 'matched' && (c.grade === 'likely' || !sbirPredicted) &&
+    !(feature.kind === 'null' && speakerOnlyNode(c.mode))
   );
 
   return {
@@ -488,8 +498,16 @@ function explain(
       ? `It lies above the transition frequency (${hz(transitionHz)}), where room modes are not the usual cause; a boundary near the speaker still can be. `
       : `It lies above the transition frequency (${hz(transitionHz)}), where room modes and speaker placement relative to walls are not the usual causes. `;
   }
+  const reportedMode = candidates.find(c => c.cause === 'room_mode' && c.mode?.correlation === 'matched')?.mode;
+  const nodeAt = reportedMode?.mode_shape?.node_at ?? [];
+  if (feature.kind === 'null' && reportedMode && nodeAt.length > 0) {
+    text += `The given positions put ${nodeAt.map(p => `the ${p}`).join(' and ')} near the node of the ` +
+      `${describeMode(reportedMode)} (mode shapes assume a rigid rectangular room). `;
+  }
   if (speakerMoveMayNotMoveIt) {
     text += 'It falls on a computed room mode, so repositioning the speaker may not move it. ';
+  } else if (feature.kind === 'null' && reportedMode && speakerOnlyNode(reportedMode)) {
+    text += 'Moving the speaker off that node may fill it. ';
   }
   return text.trim();
 }

@@ -445,7 +445,10 @@ describe('cf-07: without positions, output is unchanged', () => {
   /**
    * Cause assessments of nulls at 60, 100 and 214 Hz and a peak at 70 Hz,
    * without room dimensions and with dimensions only, as the code before this
-   * ticket gave them (checked against it over 8,688 features).
+   * ticket gave them (checked against it over 8,688 features). The 100 Hz
+   * null no longer says repositioning the speaker may not move it: its mode
+   * match is not informative, and comparison-findings ticket 08 sets that
+   * flag only from a reported match.
    */
   const fixture = () => buildFrequencyResponse({ features: [nullAt(60, 10, 8), nullAt(100, 10, 8), nullAt(214, 10, 8)] });
 
@@ -534,7 +537,7 @@ const EXPECTED_DIMENSIONS_ONLY = [
       "cause,evidence,grade,mode",
       "cause,evidence,grade,quarter_wave_distance"
     ],
-    "explanation": "The cause of the null at 100 Hz is not determined from this measurement alone. Possible causes: the length axial mode #3 at 102.9 Hz; speaker-boundary interference (a boundary about 2.8 ft / 0.86 m from the speaker would produce a null here). It falls on a computed room mode, so repositioning the speaker may not move it."
+    "explanation": "The cause of the null at 100 Hz is not determined from this measurement alone. Possible causes: the length axial mode #3 at 102.9 Hz; speaker-boundary interference (a boundary about 2.8 ft / 0.86 m from the speaker would produce a null here)."
   },
   {
     "hz": 214,

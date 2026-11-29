@@ -186,7 +186,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
 
     // 2. Room Modes Analysis (if dimensions provided)
     if (dimensionsM) {
-      const roomModesInterpretation = interpretRoomModes(peaks, dimensionsM);
+      const roomModesInterpretation = interpretRoomModes(peaks, dimensionsM, undefined, placed);
 
       analysisSections.room_modes = {
         summary: roomModesInterpretation.summary,

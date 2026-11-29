@@ -216,6 +216,44 @@ export interface ModeCorrelation {
   chance_match_probability: number;
   /** Derived from `chance_match_probability`, never fixed. */
   confidence: ConfidenceLevel;
+  /** The mode's shape at the given speaker and listener positions; absent without positions. */
+  mode_shape?: ModeShapeAtPositions;
+}
+
+/** A position that can sit near a mode's node. */
+export type ModeNodePosition = 'speaker' | 'listener';
+
+/**
+ * A mode's pressure shape at the given speaker and listener positions, in a
+ * rigid rectangular room: -1 to 1, 0 on a node.
+ */
+export interface ModeShapeAtPositions {
+  at_speaker: number;
+  at_listener: number;
+  /** The positions whose |shape| is below the coupling threshold: they sit near the mode's node. */
+  node_at: ModeNodePosition[];
+}
+
+/** A mode within tolerance of a feature that the given positions rule out as its cause. */
+export interface ModeRuledOutByPositions {
+  frequency_hz: number;
+  mode_type: ModeType;
+  dimension: string;
+  order: number;
+  mode_shape: ModeShapeAtPositions;
+}
+
+/**
+ * How the given speaker and listener positions selected the candidate modes:
+ * for a peak, modes both positions couple to (|shape| at least
+ * `coupling_threshold` at each); for a null, modes the speaker or the listener
+ * sits near the node of (|shape| below it at either).
+ */
+export interface ModePositionsRule {
+  feature: 'peak' | 'null';
+  coupling_threshold: number;
+  /** Modes within tolerance of the feature that the rule ruled out, with their shapes. */
+  ruled_out_modes: ModeRuledOutByPositions[];
 }
 
 /**
@@ -235,8 +273,12 @@ export interface ModeCorrelationAssessment {
   match_error_percent?: number;
   /** See `ModeCorrelation.chance_match_probability` (absent for `no_mode_nearby`). */
   chance_match_probability?: number;
-  /** Candidate modes (axial and low-order tangential) within the octave around the feature. */
+  /** Candidate modes (axial and low-order tangential, selected by the positions when given) within the octave around the feature. */
   candidate_modes_in_octave: number;
+  /** The nearest candidate mode's shape at the given positions (absent without positions or for `no_mode_nearby`). */
+  nearest_mode_shape?: ModeShapeAtPositions;
+  /** Present only when speaker and listener positions were used. */
+  positions_rule?: ModePositionsRule;
   explanation: string;
 }
 

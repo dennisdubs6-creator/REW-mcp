@@ -113,18 +113,20 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
 
     // Converted to metres once, here; every analysis below takes metres
     const dimensionsM = roomDimensionsInMetres(validated.room_dimensions);
+    const placement = resolvePlacement(validated.room_dimensions, measurement.metadata.speaker_id);
     if (dimensionsM) {
       theoreticalModes = calculateTheoreticalModes(dimensionsM, freqRange[1]);
 
-      // Only matches unlikely to be chance get mode_correlation; every peak gets an assessment
-      correlatedPeaks = correlatePeaksWithModes(peaks, dimensionsM);
-      nulls = correlateNullsWithModes(nulls, dimensionsM);
+      // Only matches unlikely to be chance get mode_correlation; every peak gets an assessment.
+      // With positions, only the modes they make a plausible cause are compared.
+      const positions = placement.status === 'used' ? placement.placement : undefined;
+      correlatedPeaks = correlatePeaksWithModes(peaks, dimensionsM, positions);
+      nulls = correlateNullsWithModes(nulls, dimensionsM, positions);
       modeDistribution = assessModeDistribution(dimensionsM);
       markDetectedModes(theoreticalModes, correlatedPeaks);
     }
 
     // Candidate causes of every peak and null, graded from the evidence given
-    const placement = resolvePlacement(validated.room_dimensions, measurement.metadata.speaker_id);
     const placed = causePlacement(placement.status === 'used' ? placement.placement : undefined, dimensionsM, measurement.impulse_response);
     correlatedPeaks = correlatedPeaks.map(p => ({ ...p, causes: assessCauses({ kind: 'peak', frequency_hz: p.frequency_hz }, dimensionsM, placed) }));
     nulls = nulls.map(n => ({ ...n, causes: assessCauses({ kind: 'null', frequency_hz: n.frequency_hz, depth_db: n.depth_db }, dimensionsM, placed) }));
