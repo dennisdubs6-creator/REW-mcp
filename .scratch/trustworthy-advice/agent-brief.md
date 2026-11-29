@@ -36,3 +36,6 @@ The measurement store is module-level; startRewServer clears it on start. src/te
 Run `npm run build`, `npm test`, `npm run lint` from the repo root. All tests pass, 0 lint errors, no new warnings in files you touched. Tick the acceptance boxes you met in your ticket file and set its status line to `**Status:** done`; if a box is not met, leave it unticked, leave the status, and say why.
 
 Final report, under 200 words: what changed (modules, not a file dump); decisions you made where the spec was silent; test and lint counts; anything later tickets must know (new shared modules and their interface, changed tool outputs).
+
+## Commits
+The orchestrator commits each finished ticket on the `trustworthy-advice` branch. You still must not run git commit/add/stash/reset/checkout. End your final report with a line `FILES:` followed by the exact repo-relative paths of every file you created, modified or deleted (including your ticket file), one per line, and nothing after it. If you edited a file that already had another agent's uncommitted changes, mark it `(shared)`.
