@@ -26,10 +26,21 @@ export const CompareInputSchema = z.object({
     z.number().min(1).max(30000)
   ]).optional(),
   chart: z.boolean().optional()
-    .describe(`${CHART_INPUT_DESCRIPTION} Draws the reference against the comparison measurement (the pair the bands compare), with each band's average level as a short bar.`)
+    .describe(`${CHART_INPUT_DESCRIPTION} Draws the reference against the first comparison measurement, with each band's average level as a short bar.`)
 });
 
 export type CompareInput = z.infer<typeof CompareInputSchema>;
+
+export interface ComparisonAssessment {
+  verdict: AssessmentVerdict;
+  confidence: ConfidenceLevel;
+  improvement_score: number;
+  summary: {
+    bands_improved: number;
+    bands_regressed: number;
+    bands_unchanged: number;
+  };
+}
 
 export interface CompareResult extends GuardrailFields {
   comparison_id: string;
@@ -39,17 +50,16 @@ export interface CompareResult extends GuardrailFields {
     role: string;
     condition: string;
   }>;
+  /** The reference against the first comparison measurement; `comparisons` has every pair. */
   frequency_band_analysis: FrequencyBandAnalysis[];
-  overall_assessment: {
-    verdict: AssessmentVerdict;
-    confidence: ConfidenceLevel;
-    improvement_score: number;
-    summary: {
-      bands_improved: number;
-      bands_regressed: number;
-      bands_unchanged: number;
-    };
-  };
+  /** Of the same pair as `frequency_band_analysis`. */
+  overall_assessment: ComparisonAssessment;
+  /** The reference against each other measurement, in input order. */
+  comparisons: Array<{
+    measurement_id: string;
+    frequency_band_analysis: FrequencyBandAnalysis[];
+    overall_assessment: ComparisonAssessment;
+  }>;
   analysis_confidence: ConfidenceLevel;
   /** The `detail` of each `confidence_limitations` entry (kept for existing clients). */
   analysis_limitations: string[];
@@ -176,6 +186,82 @@ function assessBandChange(
   };
 }
 
+/** Bands compared, Hz. */
+const COMPARED_BANDS: Array<{ name: string; range: [number, number] }> = [
+  { name: 'Deep Bass', range: [20, 60] },
+  { name: 'Bass', range: [60, 200] },
+  { name: 'Lower Midrange', range: [200, 500] },
+  { name: 'Midrange', range: [500, 2000] },
+  { name: 'Upper Midrange', range: [2000, 6000] },
+  { name: 'Treble', range: [6000, 20000] }
+];
+
+/** One measurement against the reference, band by band, and the verdict over the bands. */
+function comparePair(
+  reference: StoredMeasurement,
+  comparison: StoredMeasurement,
+  comparisonType: ComparisonType,
+  freqRange?: [number, number]
+): { bands: FrequencyBandAnalysis[]; without_data: string[]; overall: ComparisonAssessment } {
+  const bands: FrequencyBandAnalysis[] = [];
+  const withoutData: string[] = [];
+
+  for (const band of COMPARED_BANDS) {
+    // Skip if outside requested range
+    if (freqRange && (band.range[1] < freqRange[0] || band.range[0] > freqRange[1])) continue;
+
+    const refStats = bandStats(reference.frequency_response, band.range);
+    const compStats = bandStats(comparison.frequency_response, band.range);
+
+    // Skip bands where either measurement has no data points
+    if (refStats.count === 0 || compStats.count === 0) {
+      withoutData.push(`${band.name} (${band.range[0]}-${band.range[1]} Hz)`);
+      continue;
+    }
+
+    const levelDelta = compStats.average_db - refStats.average_db;
+    const rangeDelta = compStats.range_db - refStats.range_db;
+    const assessment = assessBandChange(levelDelta, rangeDelta, comparisonType);
+
+    bands.push({
+      band_name: band.name,
+      frequency_range_hz: band.range,
+      reference_avg_db: refStats.average_db,
+      reference_range_db: refStats.range_db,
+      comparison_avg_db: compStats.average_db,
+      comparison_range_db: compStats.range_db,
+      level_delta_db: levelDelta,
+      range_delta_db: rangeDelta,
+      assessment: assessment.verdict,
+      assessment_reason: assessment.reason
+    });
+  }
+
+  const improved = bands.filter(b => b.assessment === 'improved' || b.assessment === 'slightly_improved').length;
+  const regressed = bands.filter(b => b.assessment === 'regressed' || b.assessment === 'slightly_regressed').length;
+  const unchanged = bands.filter(b => b.assessment === 'unchanged').length;
+
+  let verdict: AssessmentVerdict;
+  if (improved > regressed * 2) verdict = 'improved';
+  else if (improved > regressed) verdict = 'slightly_improved';
+  else if (regressed > improved * 2) verdict = 'regressed';
+  else if (regressed > improved) verdict = 'slightly_regressed';
+  else if (improved > 0 && regressed > 0) verdict = 'mixed';
+  else verdict = 'unchanged';
+
+  const score = bands.length > 0 ? (improved - regressed) / bands.length : 0;
+  return {
+    bands,
+    without_data: withoutData,
+    overall: {
+      verdict,
+      confidence: bands.length > 0 ? 'high' : 'low',
+      improvement_score: Math.max(0, Math.min(1, (score + 1) / 2)),
+      summary: { bands_improved: improved, bands_regressed: regressed, bands_unchanged: unchanged }
+    }
+  };
+}
+
 /**
  * Execute compare measurements tool
  */
@@ -206,72 +292,14 @@ export async function executeCompare(input: CompareInput): Promise<ToolResponse<
     }
     
     const refMeasurement = measurements[refIndex]!;
-    const compMeasurement = measurements[refIndex === 0 ? 1 : 0]!;
-    
-    // Frequency bands to analyze
-    const bands: Array<{ name: string; range: [number, number] }> = [
-      { name: 'Deep Bass', range: [20, 60] },
-      { name: 'Bass', range: [60, 200] },
-      { name: 'Lower Midrange', range: [200, 500] },
-      { name: 'Midrange', range: [500, 2000] },
-      { name: 'Upper Midrange', range: [2000, 6000] },
-      { name: 'Treble', range: [6000, 20000] }
-    ];
-    
     const freqRange = validated.frequency_range_hz;
-    const bandAnalysis: FrequencyBandAnalysis[] = [];
-    const bandsWithoutData: string[] = [];
-    
-    for (const band of bands) {
-      // Skip if outside requested range
-      if (freqRange && (band.range[1] < freqRange[0] || band.range[0] > freqRange[1])) {
-        continue;
-      }
-      
-      const refStats = bandStats(refMeasurement.frequency_response, band.range);
-      const compStats = bandStats(compMeasurement.frequency_response, band.range);
+    const compared = measurements.flatMap((m, i) =>
+      i === refIndex ? [] : [{ id: validated.measurement_ids[i], measurement: m!, ...comparePair(refMeasurement, m!, validated.comparison_type, freqRange) }]
+    );
+    // The first pair is also reported at the top level, for existing clients
+    const { bands: bandAnalysis, overall } = compared[0];
+    const compMeasurement = compared[0].measurement;
 
-      // Skip bands where either measurement has no data points
-      if (refStats.count === 0 || compStats.count === 0) {
-        bandsWithoutData.push(`${band.name} (${band.range[0]}-${band.range[1]} Hz)`);
-        continue;
-      }
-      
-      const levelDelta = compStats.average_db - refStats.average_db;
-      const rangeDelta = compStats.range_db - refStats.range_db;
-      
-      const assessment = assessBandChange(levelDelta, rangeDelta, validated.comparison_type);
-      
-      bandAnalysis.push({
-        band_name: band.name,
-        frequency_range_hz: band.range,
-        reference_avg_db: refStats.average_db,
-        reference_range_db: refStats.range_db,
-        comparison_avg_db: compStats.average_db,
-        comparison_range_db: compStats.range_db,
-        level_delta_db: levelDelta,
-        range_delta_db: rangeDelta,
-        assessment: assessment.verdict,
-        assessment_reason: assessment.reason
-      });
-    }
-    
-    // Overall assessment
-    const improved = bandAnalysis.filter(b => b.assessment === 'improved' || b.assessment === 'slightly_improved').length;
-    const regressed = bandAnalysis.filter(b => b.assessment === 'regressed' || b.assessment === 'slightly_regressed').length;
-    const unchanged = bandAnalysis.filter(b => b.assessment === 'unchanged').length;
-    
-    let overallVerdict: AssessmentVerdict;
-    if (improved > regressed * 2) overallVerdict = 'improved';
-    else if (improved > regressed) overallVerdict = 'slightly_improved';
-    else if (regressed > improved * 2) overallVerdict = 'regressed';
-    else if (regressed > improved) overallVerdict = 'slightly_regressed';
-    else if (improved > 0 && regressed > 0) overallVerdict = 'mixed';
-    else overallVerdict = 'unchanged';
-    
-    const improvementScore = bandAnalysis.length > 0 ? (improved - regressed) / bandAnalysis.length : 0;
-    const normalizedScore = Math.max(0, Math.min(1, (improvementScore + 1) / 2));
-    
     // Measurement roles
     const measurementsCompared = validated.measurement_ids.map((measurementId, i) => ({
       id: measurementId,
@@ -290,22 +318,16 @@ export async function executeCompare(input: CompareInput): Promise<ToolResponse<
     });
 
     const gaps: ConfidenceLimitation[] = [];
-    if (validated.measurement_ids.length > 2) {
-      gaps.push(limitation(
-        'partial_comparison',
-        `Band-by-band delta evaluated primary pair (${refMeasurement.id} vs ${compMeasurement.id}); ${validated.measurement_ids.length - 2} additional measurement(s) listed for context.`
-      ));
-    }
-    if (bandAnalysis.length === 0) {
-      gaps.push(limitation('partial_comparison', 'No overlapping frequency bands contained data in both measurements within the requested range.'));
-    } else if (bandsWithoutData.length > 0) {
-      gaps.push(limitation(
-        'partial_range',
-        `Not compared, for lack of data in both measurements: ${bandsWithoutData.join(', ')}.`
-      ));
+    for (const pair of compared) {
+      const which = compared.length > 1 ? `${pair.id}: ` : '';
+      if (pair.bands.length === 0) {
+        gaps.push(limitation('partial_comparison', `${which}No overlapping frequency bands contained data in both measurements within the requested range.`));
+      } else if (pair.without_data.length > 0) {
+        gaps.push(limitation('partial_range', `${which}Not compared, for lack of data in both measurements: ${pair.without_data.join(', ')}.`));
+      }
     }
     const guardrails = guardrailFields({
-      frequencyResponses: [refMeasurement, compMeasurement],
+      frequencyResponses: [refMeasurement, ...compared.map(p => p.measurement)],
       listeningPosition: compMeasurement,
       gaps
     });
@@ -315,16 +337,12 @@ export async function executeCompare(input: CompareInput): Promise<ToolResponse<
       comparison_type: validated.comparison_type,
       measurements_compared: measurementsCompared,
       frequency_band_analysis: bandAnalysis,
-      overall_assessment: {
-        verdict: overallVerdict,
-        confidence: bandAnalysis.length > 0 ? 'high' : 'low',
-        improvement_score: normalizedScore,
-        summary: {
-          bands_improved: improved,
-          bands_regressed: regressed,
-          bands_unchanged: unchanged
-        }
-      },
+      overall_assessment: overall,
+      comparisons: compared.map(p => ({
+        measurement_id: p.id,
+        frequency_band_analysis: p.bands,
+        overall_assessment: p.overall
+      })),
       analysis_confidence: refMeasurement.data_quality.confidence,
       analysis_limitations: guardrails.confidence_limitations.map(l => l.detail),
       ...(validated.chart === true && {

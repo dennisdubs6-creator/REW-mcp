@@ -112,7 +112,7 @@ Analyzes the impulse response of a stored measurement to identify frequencies wi
             "severity": { "type": "string", "enum": ["significant", "moderate", "minor"] },
             "threshold_seconds": { "type": "number" },
             "excess_seconds": { "type": "number" },
-            "decay_character": { "type": "string", "enum": ["modal_ringing", "severe_resonance", "extended_decay", "normal_decay"] },
+            "decay_character": { "type": "string", "enum": ["long_decay_at_response_peak", "very_long_decay", "extended_decay", "normal_decay"] },
             "correlated_peak": {
               "type": "object",
               "description": "Largest frequency-response peak inside the analysed octave band; absent when there is none or no frequency response",
@@ -122,7 +122,7 @@ Analyzes the impulse response of a stored measurement to identify frequencies wi
                 "correlation_confidence": { "type": "string", "enum": ["high", "medium"] }
               }
             },
-            "likely_cause": { "type": "string" },
+            "possible_causes": { "type": "array", "description": "room_mode (below 300 Hz) and insufficient_absorption, each graded possible with its evidence; a decay time confirms neither" },
             "glm_impact": { "type": "string" }
           },
           "required": ["frequency_hz", "t60_seconds", "severity"]
@@ -293,14 +293,17 @@ sound cannot always be told apart from the start of the decay, and a band can
 read up to about 9 dB over the true range. Those readings are T20 at `low`
 confidence.
 
-## Modal Ringing
+## Long Decay at a Response Peak
 
-`decay_character` is `modal_ringing` only when the measurement also carries a
+`decay_character` describes what was measured and names no cause. It is
+`long_decay_at_response_peak` only when the measurement also carries a
 frequency response (for example a measurement fetched from the REW API with
 both) and the shared peak detection finds a peak inside the analysed octave
 band, at a frequency below 200 Hz with T60 above 0.5 s. The peak is reported as
 `correlated_peak`. Without a frequency response, `peak_correlation` is
-`cannot_assess` with the reason and modal ringing is never reported.
+`cannot_assess` with the reason and that character is never reported. A peak in
+the band fits a room mode but does not confirm one: `possible_causes` grades it
+`possible`.
 
 ## Not Measurable
 
@@ -360,13 +363,16 @@ from the impulse response. `decay_data.source` is always `impulse_response`.
       "severity": "moderate",
       "threshold_seconds": 0.4,
       "excess_seconds": 0.32,
-      "decay_character": "modal_ringing",
+      "decay_character": "long_decay_at_response_peak",
       "correlated_peak": {
         "frequency_hz": 64.2,
         "deviation_db": 7.8,
         "correlation_confidence": "high"
       },
-      "likely_cause": "Room mode resonance",
+      "possible_causes": [
+        { "cause": "room_mode", "grade": "possible", "evidence": "..." },
+        { "cause": "insufficient_absorption", "grade": "possible", "evidence": "..." }
+      ],
       "glm_impact": "GLM cannot address decay time - requires physical room treatment"
     },
     {
@@ -379,13 +385,16 @@ from the impulse response. `decay_data.source` is always `impulse_response`.
       "severity": "minor",
       "threshold_seconds": 0.4,
       "excess_seconds": 0.12,
-      "decay_character": "modal_ringing",
+      "decay_character": "long_decay_at_response_peak",
       "correlated_peak": {
         "frequency_hz": 118.0,
         "deviation_db": 4.2,
         "correlation_confidence": "medium"
       },
-      "likely_cause": "Room mode resonance",
+      "possible_causes": [
+        { "cause": "room_mode", "grade": "possible", "evidence": "..." },
+        { "cause": "insufficient_absorption", "grade": "possible", "evidence": "..." }
+      ],
       "glm_impact": "GLM cannot address decay time - requires physical room treatment"
     }
   ],
@@ -445,7 +454,7 @@ from the impulse response. `decay_data.source` is always `impulse_response`.
   "overall_assessment": {
     "quality": "acceptable",
     "primary_issue_hz": 63,
-    "dominant_problem": "Room mode resonance",
+    "dominant_problem": "0.72 s at 63 Hz, over the 0.40 s threshold",
     "average_bass_t60_seconds": 0.48
   },
   
@@ -453,20 +462,20 @@ from the impulse response. `decay_data.source` is always `impulse_response`.
     {
       "priority": 1,
       "target_frequency_hz": 63,
-      "action": "Add bass trapping or repositioning",
+      "action": "Add absorption that works at 63 Hz (thick or tuned bass traps), then re-measure",
       "type": "acoustic_treatment",
-      "expected_improvement": "Reduce T60 from 0.72s to ~0.40s",
+      "expected_improvement": "The reduction cannot be predicted from this measurement: it depends on the absorber, its size and where it goes; re-measure after treating",
       "confidence": "medium",
-      "note": "Room mode resonance"
+      "note": "A room mode is possible at this frequency; ..."
     },
     {
       "priority": 2,
       "target_frequency_hz": 125,
-      "action": "Add bass trapping or repositioning",
+      "action": "Add absorption that works at 125 Hz (thick or tuned bass traps), then re-measure",
       "type": "acoustic_treatment",
-      "expected_improvement": "Reduce T60 from 0.52s to ~0.40s",
+      "expected_improvement": "The reduction cannot be predicted from this measurement: ...",
       "confidence": "low",
-      "note": "Room mode resonance"
+      "note": "A room mode is possible at this frequency; ..."
     }
   ],
   "human_judgment_required": true,
@@ -571,10 +580,10 @@ measurable.
 ### Decay Character
 
 ```
-modal_ringing     T60 > 0.5 s, below 200 Hz, and a correlated frequency-response peak
-severe_resonance  T60 > 0.8 s
-extended_decay    T60 > 0.4 s
-normal_decay      otherwise
+long_decay_at_response_peak  T60 > 0.5 s, below 200 Hz, and a correlated frequency-response peak
+very_long_decay              T60 > 0.8 s
+extended_decay               T60 > 0.4 s
+normal_decay                 otherwise
 ```
 
 ### Correlated Peak

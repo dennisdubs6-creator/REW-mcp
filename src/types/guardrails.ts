@@ -9,6 +9,8 @@
  *
  * - `low_frequency_resolution`: fewer than 24 points per octave, peaks may be missed;
  * - `measurement_data_quality`: a data-quality warning raised at ingest;
+ * - `no_mic_calibration`: REW applied no microphone calibration file;
+ * - `timing_reference_unknown`: not known whether mains and sub share a time reference, which their relative phase needs;
  * - `sample_rate_assumed`: no sample rate in the IR export header, 48 kHz assumed;
  * - `low_sample_rate`: IR sampled below 44.1 kHz, reflection timing uncertain;
  * - `single_measurement_position`: one microphone position, not a spatial average;
@@ -43,6 +45,8 @@
 export type LimitationCode =
   | 'low_frequency_resolution'
   | 'measurement_data_quality'
+  | 'no_mic_calibration'
+  | 'timing_reference_unknown'
   | 'sample_rate_assumed'
   | 'low_sample_rate'
   | 'single_measurement_position'

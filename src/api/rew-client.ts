@@ -64,6 +64,12 @@ export interface MeasurementData {
     sample_rate_hz?: number;
     start_time?: string;
     notes?: string;
+    /** When the measurement was taken, as REW writes it (`date`, local time). */
+    measured_at?: string;
+    /** Whether REW applied a mic calibration file, from `micCalPath`; `unknown` when REW did not send it. */
+    mic_calibration: 'present' | 'none' | 'unknown';
+    /** REW's `timingReference`, when it sent one. */
+    timing_reference?: string;
   };
   /**
    * REW's `signalToNoisedB` from the measurement summary, when it sends a
@@ -372,6 +378,17 @@ export function parseMeasurementList(data: unknown): MeasurementInfo[] {
     return toMeasurementInfo({ ...parsed.data, index }, index, key);
   });
   return measurements.sort((a, b) => a.index - b.index);
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
+}
+
+/** REW sends "No cal file" in `micCalPath` when no calibration file was applied. */
+function micCalibration(micCalPath: unknown): 'present' | 'none' | 'unknown' {
+  const path = nonEmptyString(micCalPath);
+  if (path === undefined) return 'unknown';
+  return /^no cal file$/i.test(path.trim()) ? 'none' : 'present';
 }
 
 /** REW version from `GET /version` (`{"message": "5.40 Beta 153 API 0.9.9"}`), without the API part. */
@@ -773,7 +790,10 @@ export class REWApiClient {
       metadata: {
         sample_rate_hz: data.sampleRate as number | undefined,
         start_time: data.startTime as string | undefined,
-        notes: data.notes as string | undefined
+        notes: nonEmptyString(data.notes),
+        measured_at: nonEmptyString(data.date),
+        mic_calibration: micCalibration(data.micCalPath),
+        timing_reference: nonEmptyString(data.timingReference)
       },
       ...(snr !== undefined && Number.isFinite(snr) && { signal_to_noise_db: snr })
     };

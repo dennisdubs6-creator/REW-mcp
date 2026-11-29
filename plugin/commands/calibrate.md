@@ -23,16 +23,9 @@ Present the device list to the user. Ask them to confirm which input (measuremen
 
 Call `rew_api_audio` with action `status` to confirm the configuration took effect.
 
-## Step 3: Check Input Levels
+## Step 3: Check the Room Is Quiet
 
-Call `rew_api_check_levels` to read mic input levels.
-
-Interpret the returned zone:
-- **CLIPPING** or **HOT**: Tell the user to reduce mic preamp gain by the amount indicated, then re-check.
-- **OPTIMAL**: Proceed.
-- **LOW** or **VERY_LOW**: Tell the user to increase mic preamp gain, then re-check.
-
-Repeat level checks until the zone is OPTIMAL. Do not proceed past this step if the zone is CLIPPING or VERY_LOW (these block measurement).
+Call `rew_api_check_levels` with nothing playing. `NO_TEST_SIGNAL` is expected: it reports the noise floor and is not a reason to change gain. **CLIPPING**, **HOT** or a level above about -40 dBFS means something is making noise or the gain is far too high: find it before going on.
 
 ## Step 4: Calibrate SPL
 
@@ -44,7 +37,12 @@ Report the current SPL, target SPL, and the adjustment needed. Tell the user to 
 
 After the user confirms they have adjusted, call `check` again to verify. Repeat until the calibration status shows `within_tolerance: true`.
 
-Once calibrated, call `rew_api_calibrate_spl` with action `stop`.
+While the pink noise still plays, call `rew_api_check_levels` to set mic gain:
+- **CLIPPING** or **HOT**: Tell the user to reduce mic preamp gain by the amount indicated, then re-check.
+- **OPTIMAL**: Proceed.
+- **LOW** or **VERY_LOW**: Tell the user to increase mic preamp gain, then re-check. If the SPL meter was calibrated before, changing the gain changes its reading: check the SPL again.
+
+Do not go on while the zone is CLIPPING or VERY_LOW. Once the level is right, call `rew_api_calibrate_spl` with action `stop`.
 
 ## Step 5: Measure L/R/Sub
 

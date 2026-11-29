@@ -134,6 +134,8 @@ Every analysis result must include a confidence indicator. Every advice-producin
 |------|------|
 | `low_frequency_resolution` | A measurement has fewer than 24 points per octave (peaks may be missed) |
 | `measurement_data_quality` | An ingest data-quality warning (few points, data starts above 50 Hz, short or truncated IR, ...) |
+| `no_mic_calibration` | REW recorded no microphone calibration file for a fetched measurement; tonal balance is uncertain, and its data quality is at most medium |
+| `timing_reference_unknown` | Mains and sub phase were compared without knowing that the two share a timing reference (a measurement REW says has none is not compared: `no_phase_data`) |
 | `sample_rate_assumed` | The IR export header gave no sample rate; 48 kHz was assumed |
 | `low_sample_rate` | The IR is sampled below 44.1 kHz (reflection timing uncertain) |
 | `single_measurement_position` | The advice rests on one microphone position, not a spatial average from `rew_average_measurements` |

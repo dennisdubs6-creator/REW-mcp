@@ -243,7 +243,7 @@ describe('ticket 12: decay respects the noise floor', () => {
       expect(out.peak_correlation.status).toBe('assessed');
       const point = onlyPoint(out);
       expect(point.t60_seconds).toBeGreaterThan(0.5);
-      expect(point.decay_character).toBe('modal_ringing');
+      expect(point.decay_character).toBe('long_decay_at_response_peak');
       expect(point.correlated_peak!.frequency_hz).toBeGreaterThan(47);
       expect(point.correlated_peak!.frequency_hz).toBeLessThan(53);
     });
@@ -255,7 +255,7 @@ describe('ticket 12: decay respects the noise floor', () => {
       expect(out.peak_correlation.reason).toMatch(/frequency response/i);
       const point = onlyPoint(out);
       expect(point.t60_seconds).toBeGreaterThan(0.5);
-      expect(point.decay_character).not.toBe('modal_ringing');
+      expect(point.decay_character).not.toBe('long_decay_at_response_peak');
       expect(point.correlated_peak).toBeUndefined();
     });
 
@@ -271,7 +271,7 @@ describe('ticket 12: decay respects the noise floor', () => {
       const out = await rew.callOk('rew_analyze_decay', { measurement_id: id, frequency_range_hz: [50, 50] });
 
       expect(out.peak_correlation.status).toBe('assessed');
-      expect(onlyPoint(out).decay_character).not.toBe('modal_ringing');
+      expect(onlyPoint(out).decay_character).not.toBe('long_decay_at_response_peak');
     });
   });
 });

@@ -464,7 +464,8 @@ Illustrative values for a response with two strong early reflections (the second
   "analysis_type": "impulse_response_analysis",
   "analysis_confidence": "high",
   "direct_sound": {
-    "arrival_time_ms": 10,
+    "offset_in_data_ms": 10,
+    "arrival_time": { "status": "not_measurable", "reason": "..." },
     "level_db": 0.0,
     "peak_sample_index": 480
   },
@@ -576,7 +577,7 @@ Illustrative values for a response with two strong early reflections (the second
 
 ### MCP Server Response
 
-Illustrative values; abridged (cause and GLM text fields such as `likely_cause`, `glm_impact` and `dominant_problem`, and all but one recommendation, omitted). Decay times are T30 (or T20) from the impulse response, computed only above the measured noise floor; a frequency with too little decay range is listed under `not_measurable_frequencies` with its reason instead of being given a value.
+Illustrative values; abridged (cause and GLM text fields such as `possible_causes`, `glm_impact` and `dominant_problem`, and all but one recommendation, omitted). Decay times are T30 (or T20) from the impulse response, computed only above the measured noise floor; a frequency with too little decay range is listed under `not_measurable_frequencies` with its reason instead of being given a value.
 
 ```json
 {
@@ -604,7 +605,7 @@ Illustrative values; abridged (cause and GLM text fields such as `likely_cause`,
       "severity": "significant",
       "threshold_seconds": 0.4,
       "excess_seconds": 0.32,
-      "decay_character": "severe_resonance",
+      "decay_character": "very_long_decay",
       "correlated_peak": {
         "frequency_hz": 63,
         "deviation_db": 7.8,

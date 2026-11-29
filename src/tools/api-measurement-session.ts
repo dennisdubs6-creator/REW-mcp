@@ -200,9 +200,8 @@ export async function executeApiMeasurementSession(
           };
         }
 
-        // Get before count
-        const beforeMeasurements = await client.listMeasurements();
-        const beforeCount = beforeMeasurements.length;
+        // What REW already holds, so the new measurement can be told from it
+        const knownUuids = new Set((await client.listMeasurements()).map(m => m.uuid));
 
         // Read back the level REW will sweep at and refuse above the cap
         const playback: Playback = {
@@ -235,27 +234,28 @@ export async function executeApiMeasurementSession(
           };
         }
 
-        // Get after measurements to find the new one
-        const afterMeasurements = await client.listMeasurements();
-        const afterCount = afterMeasurements.length;
-
-        // Find new measurement (last in list if count increased)
-        let newMeasurement: SessionMeasurement | null = null;
-        if (afterCount > beforeCount) {
-          const latestMeasurement = afterMeasurements[afterCount - 1];
-          newMeasurement = {
-            uuid: latestMeasurement.uuid,
-            name: measurementName,
-            channel: validated.channel,
-            timestamp: Date.now()
+        // Exactly one new measurement is the sweep; the step does not advance on anything else
+        const added = (await client.listMeasurements()).filter(m => !knownUuids.has(m.uuid));
+        if (added.length !== 1) {
+          return {
+            status: 'error',
+            error_type: added.length === 0 ? 'no_new_measurement' : 'ambiguous_measurement',
+            message: added.length === 0
+              ? `REW accepted the sweep but no new measurement appeared, so nothing was recorded for the ${validated.channel} channel and the session did not advance.`
+              : `${added.length} new measurements appeared in REW (${added.map(m => `"${m.name}" ${m.uuid}`).join(', ')}), so which one is the ${validated.channel} channel is not known. Nothing was recorded and the session did not advance.`,
+            suggestion: added.length === 0
+              ? 'Check REW for a message (no signal, clipping, cancelled), then measure this channel again'
+              : 'Do not measure in REW while the session measures; measure this channel again',
+            details: { new_measurements: added.map(m => ({ uuid: m.uuid, name: m.name })) }
           };
         }
-
-        // Update session with new measurement
-        const updatedMeasurements = [...session.measurements];
-        if (newMeasurement) {
-          updatedMeasurements.push(newMeasurement);
-        }
+        const newMeasurement: SessionMeasurement = {
+          uuid: added[0].uuid,
+          name: measurementName,
+          channel: validated.channel,
+          timestamp: Date.now()
+        };
+        const updatedMeasurements = [...session.measurements, newMeasurement];
 
         // Update sequence step
         let newSequenceStep: SequenceStep = targetStep;
@@ -274,7 +274,7 @@ export async function executeApiMeasurementSession(
           current_step: newSequenceStep,
           next_step: getNextStep(newSequenceStep),
           guidance: getStepGuidance(newSequenceStep),
-          measurement_just_completed: newMeasurement ?? undefined,
+          measurement_just_completed: newMeasurement,
         });
 
         const nextStep = getNextStep(newSequenceStep);

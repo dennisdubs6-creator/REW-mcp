@@ -22,11 +22,14 @@ describe('executeApiCheckLevels', () => {
   const mockClient = {
     startInputLevelMonitoring: vi.fn(),
     stopInputLevelMonitoring: vi.fn(),
-    getInputLevels: vi.fn()
+    getInputLevels: vi.fn(),
+    getGeneratorStatus: vi.fn()
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // A test signal is playing, so a quiet reading is a gain problem
+    mockClient.getGeneratorStatus.mockResolvedValue({ enabled: true, playing: true, signal: 'pinknoise' });
   });
 
   describe('Connection handling', () => {
@@ -131,6 +134,30 @@ describe('executeApiCheckLevels', () => {
       expect(result.data?.should_block_measurement).toBe(true);
       expect(result.data?.feedback.status).toBe('LEVEL TOO LOW');
       expect(result.data?.feedback.recommendation).toContain('Increase mic gain significantly');
+    });
+  });
+
+  describe('Without a test signal', () => {
+    beforeEach(() => {
+      mockGetActiveApiClient.mockReturnValue(mockClient as any);
+      mockClient.startInputLevelMonitoring.mockResolvedValue(true);
+      mockClient.stopInputLevelMonitoring.mockResolvedValue(true);
+      mockClient.getInputLevels.mockResolvedValue({ unit: 'dBFS', rms_levels: [-62], peak_levels: [-55], time_span_seconds: 0.5 });
+    });
+
+    it('reads a quiet room as its noise floor: no block, no gain advice', async () => {
+      mockClient.getGeneratorStatus.mockResolvedValue({ enabled: true, playing: false, signal: 'pinknoise' });
+      const result = await executeApiCheckLevels({});
+      expect(result.data?.zone).toBe('NO_TEST_SIGNAL');
+      expect(result.data?.should_block_measurement).toBe(false);
+      expect(result.data?.feedback.recommendation).not.toMatch(/increase mic gain/i);
+    });
+
+    it('does not read silence as a gain problem when the generator cannot be read', async () => {
+      mockClient.getGeneratorStatus.mockRejectedValue(new Error('no answer'));
+      const result = await executeApiCheckLevels({});
+      expect(result.data?.zone).toBe('NO_TEST_SIGNAL');
+      expect(result.data?.test_signal).toBe('unknown');
     });
   });
 

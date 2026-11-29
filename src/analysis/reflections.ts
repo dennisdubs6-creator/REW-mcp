@@ -12,14 +12,15 @@ import { analyticEnvelope, nextPowerOfTwo, powerSpectrum } from './fft.js';
  * Find direct sound peak
  */
 export function findDirectSound(ir: ImpulseResponseData): {
-  arrival_time_ms: number;
+  /** Time from the first sample of the data to the peak. Not an arrival time: REW pads the data before the peak. */
+  offset_in_data_ms: number;
   level_db: number;
   peak_sample_index: number;
 } {
   const { samples, sample_rate_hz, peak_index } = ir;
   if (!samples || samples.length === 0 || sample_rate_hz <= 0) {
     return {
-      arrival_time_ms: 0,
+      offset_in_data_ms: 0,
       level_db: -200,
       peak_sample_index: 0
     };
@@ -28,7 +29,7 @@ export function findDirectSound(ir: ImpulseResponseData): {
   const peakValue = Math.abs(samples[safePeakIndex]);
 
   return {
-    arrival_time_ms: (safePeakIndex / sample_rate_hz) * 1000,
+    offset_in_data_ms: (safePeakIndex / sample_rate_hz) * 1000,
     level_db: 20 * Math.log10(peakValue + 1e-10),
     peak_sample_index: safePeakIndex
   };
@@ -374,7 +375,6 @@ export function analyzeCombFiltering(
  * Calculate Initial Time Delay (ITD) gap
  */
 export function calculateITDGap(
-  _directArrivalMs: number,
   reflections: EarlyReflection[]
 ): {
   itd_ms: number;

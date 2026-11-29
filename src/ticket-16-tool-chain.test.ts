@@ -82,7 +82,9 @@ const mockRew = setupServer(
       ppo: 48,
       magnitude: encodeREWFloatArray(fixture.spl_db)
     });
-  })
+  }),
+  // These measurements have no impulse response; the fetch asks for one by default and goes on without it
+  http.get(`${REW}/measurements/:uuid/impulse-response`, () => new HttpResponse(null, { status: 404 }))
 );
 
 beforeAll(() => mockRew.listen({ onUnhandledRequest: 'error' }));

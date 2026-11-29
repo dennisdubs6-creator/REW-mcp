@@ -11,11 +11,13 @@ import { getActiveApiClient } from './api-connect.js';
 import { MeasurementIdSchema } from '../api/schemas.js';
 import { measurementStore } from '../store/measurement.js';
 import { calculateQuickStats } from '../analysis/peaks-nulls.js';
+import type { MeasurementData, REWApiClient } from '../api/rew-client.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import { combineDataQuality, frequencyResponseQuality, impulseResponseQuality } from '../parser/index.js';
 import { withResolutionCheck } from './ingest.js';
 import { impulseSignalToNoise } from '../analysis/signal-to-noise.js';
-import type { DataQuality, StoredMeasurement, ToolResponse } from '../types/index.js';
+import { NO_MIC_CALIBRATION_DETAIL } from '../interpretation/guardrails.js';
+import type { DataQuality, ImpulseResponseData, RewRecord, StoredMeasurement, ToolResponse } from '../types/index.js';
 import type { SignalToNoise } from '../types/signal-to-noise.js';
 
 /** Why `rew_signal_to_noise` is recorded and not graded from. */
@@ -29,12 +31,15 @@ const IR_NOT_FETCHED: SignalToNoise = {
   reason: 'The impulse response was not fetched, so there is no tail to read the noise from. Fetch with include_ir: true to measure it.'
 };
 
+/** Most of REW's notes kept with a measurement, characters. */
+const MAX_NOTES_LENGTH = 2000;
+
 // Input schema
 export const ApiGetMeasurementInputSchema = z.object({
   measurement_uuid: MeasurementIdSchema
     .describe('UUID of the measurement in REW (8-4-4-4-12 hex), or its positive integer index'),
-  include_ir: z.boolean().default(false)
-    .describe('Include impulse response data'),
+  include_ir: z.boolean().default(true)
+    .describe('Fetch the impulse response too (default true). Decay, reflections and signal-to-noise need it; a measurement that has none is fetched without it and the result says so'),
   smoothing: z.enum(['none', '1/48', '1/24', '1/12', '1/6', '1/3', '1/1']).default('none')
     .describe('Frequency response smoothing'),
   store_measurement: z.boolean().default(true)
@@ -60,7 +65,9 @@ export interface ApiGetMeasurementResult {
     has_impulse_data: boolean;
     overall_level_db: number;
   };
-  /** The same checks an ingested file gets; not a fixed `high`. */
+  /** What REW recorded with the measurement: its title, date, notes, mic calibration and timing reference. */
+  rew_record: RewRecord;
+  /** The same checks an ingested file gets, and medium at most without a mic calibration file; not a fixed `high`. */
   data_quality: DataQuality;
   /** Per octave band from the impulse response's tail; `not_measured` (no figure) without one. */
   signal_to_noise: SignalToNoise;
@@ -75,6 +82,59 @@ export interface ApiGetMeasurementResult {
     range_2000_20000hz_db: number;
   };
   stored: boolean;
+}
+
+type ImpulseFetch =
+  | { status: 'fetched'; impulse_response: ImpulseResponseData }
+  | { status: 'unavailable'; reason: string }
+  | { status: 'not_requested' };
+
+/**
+ * The impulse response, or why REW gave none. A measurement without one (an
+ * imported response, an RTA capture) is still worth its frequency response; a
+ * REW that stopped answering is an error.
+ */
+async function fetchImpulseResponse(client: REWApiClient, uuid: string): Promise<ImpulseFetch> {
+  try {
+    const impulse_response = await client.getImpulseResponse(uuid);
+    return impulse_response.samples.length > 0
+      ? { status: 'fetched', impulse_response }
+      : { status: 'unavailable', reason: 'REW returned an empty impulse response for this measurement.' };
+  } catch (error) {
+    if (error instanceof REWApiError && ['NOT_FOUND', 'BAD_REQUEST', 'INVALID_RESPONSE'].includes(error.code)) {
+      return { status: 'unavailable', reason: `REW gave no impulse response for this measurement (${error.message}).` };
+    }
+    throw error;
+  }
+}
+
+function rewRecordOf(data: MeasurementData): RewRecord {
+  const { measured_at, notes, mic_calibration, timing_reference } = data.metadata;
+  return {
+    title: data.name,
+    ...(measured_at !== undefined && { measured_at }),
+    ...(notes !== undefined && { notes: notes.slice(0, MAX_NOTES_LENGTH) }),
+    mic_calibration,
+    ...(timing_reference !== undefined && { timing_reference })
+  };
+}
+
+/** The data quality with what REW's own record adds: no mic calibration file caps it at medium; a missing impulse response is stated. */
+function withCaptureChecks(quality: DataQuality, record: RewRecord, noImpulseResponse: string | undefined): DataQuality {
+  const warnings = [...quality.warnings];
+  let { confidence } = quality;
+  if (record.mic_calibration === 'none') {
+    warnings.push({ type: 'no_mic_calibration', message: NO_MIC_CALIBRATION_DETAIL, severity: 'warning' });
+    if (confidence === 'high') confidence = 'medium';
+  }
+  if (noImpulseResponse !== undefined) {
+    warnings.push({
+      type: 'no_impulse_response',
+      message: `${noImpulseResponse} Decay, reflections and signal-to-noise cannot be analysed.`,
+      severity: 'warning'
+    });
+  }
+  return { confidence, warnings };
 }
 
 /**
@@ -124,10 +184,8 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
     }
 
     // Get impulse response if requested
-    let impulseResponse = undefined;
-    if (validated.include_ir) {
-      impulseResponse = await client.getImpulseResponse(validated.measurement_uuid);
-    }
+    const ir = validated.include_ir ? await fetchImpulseResponse(client, validated.measurement_uuid) : { status: 'not_requested' as const };
+    const impulseResponse = ir.status === 'fetched' ? ir.impulse_response : undefined;
 
     // Calculate quick stats
     const quick_stats = calculateQuickStats(frequencyResponse);
@@ -138,8 +196,14 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
       frequencyResponseQuality(frequencyResponse.frequencies_hz, frequencyResponse.phase_degrees, true),
       ...(impulseResponse ? [impulseResponseQuality(impulseResponse.samples.length)] : [])
     );
-    const { data_quality, points_per_octave } = withResolutionCheck(checked, frequencyResponse);
-    const signal_to_noise = impulseResponse ? impulseSignalToNoise(impulseResponse) : IR_NOT_FETCHED;
+    const { data_quality: checkedQuality, points_per_octave } = withResolutionCheck(checked, frequencyResponse);
+    const rewRecord = rewRecordOf(measurementData);
+    const data_quality = withCaptureChecks(checkedQuality, rewRecord, ir.status === 'unavailable' ? ir.reason : undefined);
+    const signal_to_noise: SignalToNoise = impulseResponse
+      ? impulseSignalToNoise(impulseResponse)
+      : ir.status === 'unavailable'
+        ? { status: 'not_measured', reason: `There is no impulse response to read the noise from. ${ir.reason}` }
+        : IR_NOT_FETCHED;
     const rewSnr = measurementData.signal_to_noise_db;
 
     // Determine data type
@@ -170,7 +234,11 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
           notes: metadata.notes || `Fetched from REW API: ${measurementData.name}`
         },
         timestamp: new Date().toISOString(),
-        frequency_response: { ...frequencyResponse, points_per_octave },
+        frequency_response: {
+          ...frequencyResponse,
+          points_per_octave,
+          ...(rewRecord.timing_reference !== undefined && { timing_reference: rewRecord.timing_reference })
+        },
         impulse_response: impulseResponse || undefined,
         quick_stats,
         data_quality,
@@ -178,6 +246,7 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
           source_description: `REW API: ${measurementData.name}`,
           measurement_name: measurementData.name
         },
+        rew_record: rewRecord,
         rew_uuid: validated.measurement_uuid,
         ...(rewSnr !== undefined && { rew_signal_to_noise_db: rewSnr })
       };
@@ -202,6 +271,7 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
         overall_level_db: frequencyResponse.spl_db.reduce((a, b) => a + b, 0) / frequencyResponse.spl_db.length
       },
       quick_stats,
+      rew_record: rewRecord,
       data_quality,
       signal_to_noise,
       ...(rewSnr !== undefined && { rew_signal_to_noise: { broadband_db: rewSnr, note: REW_SNR_NOTE } }),

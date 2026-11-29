@@ -15,11 +15,19 @@ import {
 } from '../analysis/index.js';
 import { DECAY_CONFIDENCE_RANGE_DB, DECAY_UNCERTAINTY_FOR_CONFIDENCE } from '../analysis/decay.js';
 import type { DecayMethod, NoiseFloorEstimate } from '../analysis/index.js';
-import type { ToolResponse, ProblematicDecay, ConfidenceLevel, DetectedPeak } from '../types/index.js';
+import type { ToolResponse, ProblematicDecay, ConfidenceLevel, DetectedPeak, PossibleDecayCause } from '../types/index.js';
 import type { CannotAssess } from '../types/availability.js';
 import { tuiEventBus } from '../events/index.js';
 import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
 import { guardrailFields, limitation } from '../interpretation/guardrails.js';
+import { DEFAULT_TRANSITION_FREQUENCY_HZ } from '../analysis/rules.js';
+
+/**
+ * How far treatment shortens a decay depends on the absorber, its coverage and
+ * where the modes put pressure: none of that is in the impulse response.
+ */
+const DECAY_REDUCTION_UNPREDICTABLE =
+  'The reduction cannot be predicted from this measurement: it depends on the absorber, its size and where it goes; re-measure after treating';
 
 // Input schema
 export const DecayInputSchema = z.object({
@@ -107,6 +115,7 @@ export interface DecayResult extends GuardrailFields {
     /** 'not_measurable' when no analysed frequency gave a decay time. */
     quality: 'good' | 'acceptable' | 'needs_improvement' | 'poor' | 'not_measurable';
     primary_issue_hz?: number;
+    /** The longest decay found, as measured; names no cause. */
     dominant_problem?: string;
     /** Null when no decay time was measurable. */
     average_bass_t60_seconds: number | null;
@@ -206,9 +215,7 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
           threshold_seconds: threshold,
           excess_seconds: t60 - threshold,
           decay_character: character,
-          likely_cause: freq < 200
-            ? 'Room mode resonance'
-            : 'Acoustic treatment insufficient or absent',
+          possible_causes: possibleDecayCauses(freq, peak, peaks !== null),
           glm_impact: 'GLM cannot address decay time - requires physical room treatment'
         });
       } else {
@@ -284,12 +291,12 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
         priority: i + 1,
         target_frequency_hz: p.frequency_hz,
         action: p.frequency_hz < 200
-          ? 'Add bass trapping or repositioning'
-          : 'Add broadband absorption',
+          ? `Add absorption that works at ${p.frequency_hz.toFixed(0)} Hz (thick or tuned bass traps), then re-measure`
+          : 'Add broadband absorption, then re-measure',
         type: 'acoustic_treatment',
-        expected_improvement: `Reduce T60 from ${p.t60_seconds.toFixed(2)}s to ~${threshold.toFixed(2)}s`,
+        expected_improvement: DECAY_REDUCTION_UNPREDICTABLE,
         confidence: p.confidence,
-        note: p.likely_cause
+        note: p.possible_causes.map(c => c.evidence).join(' ')
       }));
     
     const noiseFloor = roundNoiseFloor(analyzeDecayCurve(measurement.impulse_response).noise_floor);
@@ -312,7 +319,9 @@ export async function executeDecay(input: DecayInput): Promise<ToolResponse<Deca
       overall_assessment: {
         quality,
         primary_issue_hz: problematic.length > 0 ? problematic[0].frequency_hz : undefined,
-        dominant_problem: problematic.length > 0 ? problematic[0].likely_cause : undefined,
+        dominant_problem: problematic.length > 0
+          ? `${problematic[0].t60_seconds.toFixed(2)} s at ${problematic[0].frequency_hz.toFixed(0)} Hz, over the ${threshold.toFixed(2)} s threshold`
+          : undefined,
         average_bass_t60_seconds: avgBassT60
       },
       recommendations,
@@ -427,6 +436,34 @@ function correlatedPeak(peaks: DetectedPeak[], frequencyHz: number): CorrelatedP
     deviation_db: largest.deviation_db,
     correlation_confidence: Math.abs(Math.log2(largest.frequency_hz / frequencyHz)) <= 1 / 6 ? 'high' : 'medium'
   };
+}
+
+/**
+ * What may make the decay at `frequencyHz` long. Below the default transition
+ * frequency a room mode is possible, with or without a response peak in the
+ * band; too little absorption is possible anywhere. Neither is confirmed by a
+ * decay time, so neither is graded above `possible`.
+ */
+function possibleDecayCauses(
+  frequencyHz: number,
+  peak: CorrelatedPeak | undefined,
+  hasFrequencyResponse: boolean
+): PossibleDecayCause[] {
+  const causes: PossibleDecayCause[] = [];
+  if (frequencyHz < DEFAULT_TRANSITION_FREQUENCY_HZ) {
+    const peakEvidence = peak
+      ? `the response has a ${peak.deviation_db.toFixed(1)} dB peak at ${peak.frequency_hz.toFixed(0)} Hz in this octave band, which fits a room mode but does not confirm one`
+      : hasFrequencyResponse
+        ? 'the response has no peak in this octave band to support it'
+        : 'the measurement has no frequency response to check for a peak';
+    causes.push({ cause: 'room_mode', grade: 'possible', evidence: `A room mode is possible at this frequency; ${peakEvidence}.` });
+  }
+  causes.push({
+    cause: 'insufficient_absorption',
+    grade: 'possible',
+    evidence: 'Too little absorption at this frequency is possible; the measurement does not show what treatment the room has.'
+  });
+  return causes;
 }
 
 /**

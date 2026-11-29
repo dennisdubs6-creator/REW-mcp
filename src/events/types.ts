@@ -6,6 +6,7 @@
  */
 
 import type { SequenceStep, SessionMeasurement } from '../session/index.js';
+import type { DecayCharacter, PossibleDecayCause } from '../types/index.js';
 import type { REWApiErrorCode } from '../api/rew-api-error.js';
 
 // ---------------------------------------------------------------------------
@@ -192,9 +193,9 @@ export interface AnalysisDecayCompletePayload {
   }>;
   problematic_frequencies: Array<{
     frequency_hz: number;
-    decay_character: 'modal_ringing' | 'severe_resonance' | 'extended_decay' | 'normal_decay';
+    decay_character: DecayCharacter;
     excess_seconds: number;
-    likely_cause?: string;
+    possible_causes: PossibleDecayCause[];
     severity: Severity;
     t60_seconds: number;
     threshold_seconds: number;

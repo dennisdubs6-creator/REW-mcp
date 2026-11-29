@@ -463,7 +463,7 @@ Axial modes are typically strongest and most problematic.
     }
   ],
 
-  // With an impulse response in the measurement (rew_api_get_measurement include_ir: true),
+  // With an impulse response in the measurement (rew_api_get_measurement fetches it by default),
   // signal_to_noise is measured per octave band and a null whose bottom is within 10 dB of
   // the noise in its band adds "depth_is_lower_bound": true and "noise_level_db": it is at
   // least depth_db deep, the call lists low_snr, and its depth raises no cause's grade

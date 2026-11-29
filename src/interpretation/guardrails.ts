@@ -42,6 +42,11 @@ const FREQUENCY_RESPONSE_WARNINGS = new Set(['insufficient_data', 'low_resolutio
 /** Ingest warnings about impulse-response data reported as `measurement_data_quality`. */
 const IMPULSE_RESPONSE_WARNINGS = new Set(['short_ir', 'response_length_mismatch', 'invalid_peak_index']);
 
+/** What a measurement without a microphone calibration file can and cannot show. */
+export const NO_MIC_CALIBRATION_DETAIL =
+  'REW applied no microphone calibration file, so the microphone\'s own response is in the measured levels: overall tonal ' +
+  'balance and comparison with a target are uncertain. Comparisons between measurements from the same microphone are not affected.';
+
 /** What one advice-producing call rested on. Every field is optional; give what the tool used. */
 export interface AdviceEvidence {
   /** Measurements whose frequency response the advice reads (resolution, data quality). */
@@ -96,6 +101,15 @@ export function lrNotAnalysedLimitation(leftId: string | undefined, rightId: str
   const given = leftId ? 'left' : 'right';
   const missing = leftId ? 'right_measurement_id' : 'left_measurement_id';
   return limitation('not_analysed', `L/R symmetry was not analysed: only the ${given} measurement was given; it also needs ${missing}.`);
+}
+
+/** Mains and sub phase were compared without knowing that they share a time reference. */
+export function timingReferenceUnknownLimitation(): ConfidenceLimitation {
+  return limitation(
+    'timing_reference_unknown',
+    'Sub integration: the measurements do not say whether they share a timing reference. Their relative phase, and so any ' +
+      'polarity, delay or summed response, holds only if both were taken with the same acoustic or loopback timing reference in REW.'
+  );
 }
 
 /** Sub integration skipped: no sub measurement was given. */
@@ -193,6 +207,9 @@ function frequencyResponseLimitations(m: StoredMeasurement): ConfidenceLimitatio
   const ppo = fr.points_per_octave ?? pointsPerOctave(fr.frequencies_hz);
   if (ppo < MIN_POINTS_PER_OCTAVE_FOR_PEAKS) {
     out.push(limitation('low_frequency_resolution', `${m.id}: ${lowResolutionWarning(ppo)}`));
+  }
+  if (m.rew_record?.mic_calibration === 'none') {
+    out.push(limitation('no_mic_calibration', `${m.id}: ${NO_MIC_CALIBRATION_DETAIL}`));
   }
   for (const w of m.data_quality.warnings) {
     if (FREQUENCY_RESPONSE_WARNINGS.has(w.type) && w.severity !== 'info') {
@@ -329,13 +346,14 @@ function subIntegrationLimitations(analysis: SubIntegrationAnalysis | undefined)
   if (timing.status === 'cannot_assess') {
     return [limitation('no_phase_data', `Sub integration: ${timing.reason}`)];
   }
+  const unknown = analysis.timing_reference === 'unknown' ? [timingReferenceUnknownLimitation()] : [];
   if (timing.status === 'ambiguous') {
-    return [limitation(
+    return [...unknown, limitation(
       'sub_delay_ambiguous',
       `Sub integration: ${timing.reason} No single delay or polarity is recommended; verify the alternatives with a combined measurement.`
     )];
   }
-  return [];
+  return unknown;
 }
 
 function signalToNoiseLimitations(evidence: AdviceEvidence['nullNoise']): ConfidenceLimitation[] {

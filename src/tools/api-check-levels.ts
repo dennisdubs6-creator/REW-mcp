@@ -7,6 +7,7 @@
 
 import { z } from 'zod';
 import { getActiveApiClient } from './api-connect.js';
+import type { REWApiClient } from '../api/rew-client.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
 
@@ -18,11 +19,17 @@ export const ApiCheckLevelsInputSchema = z.object({
 
 export type ApiCheckLevelsInput = z.infer<typeof ApiCheckLevelsInputSchema>;
 
-type LevelZone = 'CLIPPING' | 'HOT' | 'OPTIMAL' | 'LOW' | 'VERY_LOW';
+/**
+ * `NO_TEST_SIGNAL`: the level is low and REW's generator is not playing, so the
+ * reading is the room and the microphone's own noise and says nothing about gain.
+ */
+type LevelZone = 'CLIPPING' | 'HOT' | 'OPTIMAL' | 'LOW' | 'VERY_LOW' | 'NO_TEST_SIGNAL';
 
 export interface ApiCheckLevelsResult {
   zone: LevelZone;
   should_block_measurement: boolean;
+  /** Whether REW's generator was playing during the reading; `unknown` when REW did not say. */
+  test_signal: 'playing' | 'not_playing' | 'unknown';
   levels: {
     rms_db: number;
     peak_db: number;
@@ -40,9 +47,12 @@ export interface ApiCheckLevelsResult {
 /**
  * Determine level zone based on RMS and peak values
  */
-function determineLevelZone(rms: number, peak: number): LevelZone {
+function determineLevelZone(rms: number, peak: number, testSignal: ApiCheckLevelsResult['test_signal']): LevelZone {
   // Priority: Clipping first (SETV-02)
   if (peak > -3) return 'CLIPPING';
+
+  // A quiet reading with nothing playing is the noise floor, not a gain setting
+  if (rms < -20 && testSignal !== 'playing') return 'NO_TEST_SIGNAL';
 
   // RMS zones (SETV-01, SETV-03)
   if (rms > -10) return 'HOT';
@@ -81,6 +91,14 @@ function generateFeedback(zone: LevelZone, rms: number, targetRms: number): { st
         recommendation: `Increase mic gain by ${Math.abs(targetRms - rms).toFixed(1)} dB to reach target of ${targetRms} dBFS.`
       };
 
+    case 'NO_TEST_SIGNAL':
+      return {
+        status: 'No test signal playing',
+        recommendation:
+          `This is the noise floor (${rms.toFixed(1)} dBFS), not a level to set gain from: leave the mic gain where it is. ` +
+          'To check gain, play pink noise at your usual monitoring level (rew_api_calibrate_spl start, or the generator in REW) and read the level again while it plays.'
+      };
+
     case 'VERY_LOW':
       return {
         status: 'LEVEL TOO LOW',
@@ -101,6 +119,15 @@ function checkChannelMismatch(rmsLevels: number[]): string | undefined {
   }
 
   return undefined;
+}
+
+/** Whether REW's generator is playing; a status that cannot be read is unknown, not an error. */
+async function readTestSignal(client: REWApiClient): Promise<ApiCheckLevelsResult['test_signal']> {
+  try {
+    return (await client.getGeneratorStatus()).playing ? 'playing' : 'not_playing';
+  } catch {
+    return 'unknown';
+  }
 }
 
 /**
@@ -143,7 +170,8 @@ export async function executeApiCheckLevels(input: ApiCheckLevelsInput): Promise
       const maxPeak = Math.max(...levels.peak_levels);
 
       // Determine zone
-      const zone = determineLevelZone(avgRms, maxPeak);
+      const testSignal = await readTestSignal(client);
+      const zone = determineLevelZone(avgRms, maxPeak, testSignal);
 
       // Generate feedback
       const feedback = generateFeedback(zone, avgRms, targetRms);
@@ -162,6 +190,7 @@ export async function executeApiCheckLevels(input: ApiCheckLevelsInput): Promise
         data: {
           zone,
           should_block_measurement: shouldBlock,
+          test_signal: testSignal,
           levels: {
             rms_db: avgRms,
             peak_db: maxPeak,
