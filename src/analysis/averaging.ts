@@ -116,7 +116,7 @@ function calculateAverageLevel(
 /**
  * Find common frequency grid across measurements
  */
-function findCommonFrequencyGrid(
+export function findCommonFrequencyGrid(
   measurements: FrequencyResponseData[]
 ): number[] {
   if (measurements.length === 0) return [];
@@ -141,7 +141,7 @@ function findCommonFrequencyGrid(
 /**
  * Interpolate SPL and phase at a specific frequency (with phase wrap-around handling)
  */
-function interpolateSPL(
+export function interpolateSPL(
   fr: FrequencyResponseData,
   targetFreq: number
 ): { spl: number; phase: number } | null {

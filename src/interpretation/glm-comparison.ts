@@ -13,8 +13,8 @@
 import { detectIssues } from '../analysis/peaks-nulls.js';
 import { bandRangeDb } from '../analysis/band-stats.js';
 import { compareFeatures } from '../analysis/feature-matching.js';
+import { measuredRepeatability, repeatabilityPhrase } from '../analysis/repeatability.js';
 import {
-  FEATURE_MATCHING,
   FREQUENCY_RANGES,
   SEVERITY_BANDS_DB,
   SUB_BASS_FLATNESS_DB,
@@ -106,7 +106,8 @@ export function compareGLMCalibration(
   const comparison = compareFeatures(
     preMeasurement.frequency_response,
     postMeasurement.frequency_response,
-    FREQUENCY_RANGES.glm
+    FREQUENCY_RANGES.glm,
+    measuredRepeatability(preMeasurement, postMeasurement)
   );
   const postNulls = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm).nulls;
 
@@ -242,7 +243,7 @@ function observePeakChange(change: FeatureChange, percent: number): GLMObservati
     case 'unchanged':
       return {
         observation: `Peak at ${at} unchanged`,
-        explanation: `Changed by ${db(Math.abs(change.change_db))} (${pre} to ${post}), less than the ${FEATURE_MATCHING.unchanged_db} dB measurement repeatability - not counted as a correction; it may be outside what GLM targets`,
+        explanation: `Changed by ${db(Math.abs(change.change_db))} (${pre} to ${post}), less than ${repeatabilityPhrase(change.unchanged_bound_db, change.repeatability_std_dev_db)} - not counted as a correction; it may be outside what GLM targets`,
         is_expected: true
       };
     case 'worsened':
@@ -478,7 +479,8 @@ export function detectOvercorrectionWithComparison(
   const comparison = compareFeatures(
     preMeasurement.frequency_response,
     postMeasurement.frequency_response,
-    FREQUENCY_RANGES.glm
+    FREQUENCY_RANGES.glm,
+    measuredRepeatability(preMeasurement, postMeasurement)
   );
   return {
     bass_flatness: checkBassVariance(postMeasurement),

@@ -23,7 +23,8 @@ import {
   classifySeverity,
   type FrequencyRange
 } from './rules.js';
-import type { FrequencyResponseData, QFactor } from '../types/index.js';
+import { boundForStdDev, stdDevAt } from './repeatability.js';
+import type { FrequencyResponseData, MeasurementRepeatability, QFactor } from '../types/index.js';
 import type { DetectedIssue } from '../types/issues.js';
 import type {
   FeatureChange,
@@ -97,25 +98,35 @@ export function findFeature(
 }
 
 /**
- * The change in height or depth, dB, under which a feature counts as
- * unchanged: measurement repeatability, assumed to be
- * `FEATURE_MATCHING.unchanged_db`. Every unchanged decision goes through here.
+ * The change in height or depth, dB, under which a feature at `frequencyHz`
+ * counts as unchanged: the larger of `FEATURE_MATCHING.unchanged_db` (1 dB)
+ * and `repeatability_factor` (2) times the measured standard deviation there.
+ * Without measured `repeatability` covering the frequency, 1 dB is assumed.
+ * Every unchanged decision goes through here.
  */
-export function unchangedBoundDb(): number {
-  return FEATURE_MATCHING.unchanged_db;
+export function unchangedBoundDb(frequencyHz?: number, repeatability: MeasurementRepeatability[] = []): number {
+  return boundForStdDev(frequencyHz === undefined ? null : stdDevAt(repeatability, frequencyHz));
 }
 
 /** Largest depth change, dB, at which an after-feature still has about the depth of `before`. */
-function similarDepthDb(before: FeatureReading): number {
-  return Math.max(unchangedBoundDb(), FEATURE_MATCHING.moved_depth_fraction * Math.abs(before.magnitude_db));
+function similarDepthDb(before: FeatureReading, repeatability: MeasurementRepeatability[]): number {
+  return Math.max(
+    unchangedBoundDb(before.frequency_hz, repeatability),
+    FEATURE_MATCHING.moved_depth_fraction * Math.abs(before.magnitude_db)
+  );
 }
 
 /** Outcome of a before/after pair. */
-function outcomeOf(before: FeatureReading, after: FeatureReading, changeDb: number): FeatureOutcome {
+function outcomeOf(
+  before: FeatureReading,
+  after: FeatureReading,
+  changeDb: number,
+  repeatability: MeasurementRepeatability[]
+): FeatureOutcome {
   const shifted = after.detected &&
     octavesBetween(after.frequency_hz, before.frequency_hz) > FEATURE_MATCHING.same_frequency_octaves;
-  if (shifted && Math.abs(changeDb) < similarDepthDb(before)) return 'moved';
-  if (Math.abs(changeDb) < unchangedBoundDb()) return 'unchanged';
+  if (shifted && Math.abs(changeDb) < similarDepthDb(before, repeatability)) return 'moved';
+  if (Math.abs(changeDb) < unchangedBoundDb(before.frequency_hz, repeatability)) return 'unchanged';
   return changeDb > 0 ? 'improved' : 'worsened';
 }
 
@@ -148,35 +159,38 @@ function isNewFeature(after: DetectedIssue, beforeIssues: DetectedIssue[]): bool
  * Octaves from `before` to `after` when `after` could be `before` moved
  * (same kind, within `moved_window_octaves`, similar depth); null otherwise.
  */
-function moveDistance(before: FeatureReading, after: DetectedIssue): number | null {
+function moveDistance(before: FeatureReading, after: DetectedIssue, repeatability: MeasurementRepeatability[]): number | null {
   if (after.kind !== before.kind) return null;
   const distance = octavesBetween(after.frequency_hz, before.frequency_hz);
   if (distance > FEATURE_MATCHING.moved_window_octaves) return null;
-  return Math.abs(before.magnitude_db - after.magnitude_db) < similarDepthDb(before) ? distance : null;
+  return Math.abs(before.magnitude_db - after.magnitude_db) < similarDepthDb(before, repeatability) ? distance : null;
 }
 
 /** Whether the reading at the before-frequency shows the feature went away (measurably smaller there). */
 function wentAway(result: FeatureChange | FeatureNotCompared): result is FeatureChange {
-  return isFeatureChange(result) && result.change_db >= unchangedBoundDb();
+  return isFeatureChange(result) && result.change_db >= result.unchanged_bound_db;
 }
 
 /** Pair `before` with `after` (a matched feature or a reading at the before-frequency). */
-function changeOf(before: FeatureReading, after: FeatureReading): FeatureChange {
+function changeOf(before: FeatureReading, after: FeatureReading, repeatability: MeasurementRepeatability[]): FeatureChange {
   const changeDb = before.magnitude_db - after.magnitude_db;
   return {
     kind: before.kind,
-    outcome: outcomeOf(before, after, changeDb),
+    outcome: outcomeOf(before, after, changeDb, repeatability),
     before,
     after,
     change_db: changeDb,
-    frequency_shift_hz: after.frequency_hz - before.frequency_hz
+    frequency_shift_hz: after.frequency_hz - before.frequency_hz,
+    unchanged_bound_db: unchangedBoundDb(before.frequency_hz, repeatability),
+    repeatability_std_dev_db: stdDevAt(repeatability, before.frequency_hz)
   };
 }
 
 /** `before` paired with the after-measurement read at its frequency (no after-feature nearby). */
 function changeAgainstBaseline(
   before: FeatureReading,
-  afterFr: FrequencyResponseData
+  afterFr: FrequencyResponseData,
+  repeatability: MeasurementRepeatability[]
 ): FeatureChange | FeatureNotCompared {
   const after = readFeatureAt(afterFr, before.kind, before.frequency_hz, before.q_factor);
   if (!after) {
@@ -187,7 +201,7 @@ function changeAgainstBaseline(
       before
     };
   }
-  return changeOf(before, after);
+  return changeOf(before, after, repeatability);
 }
 
 /**
@@ -197,29 +211,32 @@ function changeAgainstBaseline(
  * after-feature of similar depth within `moved_window_octaves` is where it
  * moved to. `beforeIssues` (the before-measurement's issue list) tells new
  * after-features from ones that were already there; `afterIssues` defaults to
- * the shared issue list of `afterFr`.
+ * the shared issue list of `afterFr`. `repeatability` is the measured
+ * repeatability of the before- and after-measurements, where known; it sets
+ * the unchanged bound at each feature's frequency.
  */
 export function compareFeature(
   before: FeatureReading,
   beforeIssues: DetectedIssue[],
   afterFr: FrequencyResponseData,
-  afterIssues: DetectedIssue[] = detectIssues(afterFr).list.issues
+  afterIssues: DetectedIssue[] = detectIssues(afterFr).list.issues,
+  repeatability: MeasurementRepeatability[] = []
 ): FeatureChange | FeatureNotCompared {
   const match = findFeature(afterIssues, before.kind, before.frequency_hz, FEATURE_MATCHING.match_window_octaves);
-  if (match) return changeOf(before, readingOf(match));
+  if (match) return changeOf(before, readingOf(match), repeatability);
 
-  const atFrequency = changeAgainstBaseline(before, afterFr);
+  const atFrequency = changeAgainstBaseline(before, afterFr, repeatability);
   if (!wentAway(atFrequency)) return atFrequency;
   let moved: DetectedIssue | null = null;
   let movedDistance = Infinity;
   for (const after of afterIssues) {
-    const distance = moveDistance(before, after);
+    const distance = moveDistance(before, after, repeatability);
     if (distance !== null && distance < movedDistance && isNewFeature(after, beforeIssues)) {
       moved = after;
       movedDistance = distance;
     }
   }
-  return moved ? changeOf(before, readingOf(moved)) : atFrequency;
+  return moved ? changeOf(before, readingOf(moved), repeatability) : atFrequency;
 }
 
 /** Whether a comparison result is a change (rather than not measurable). */
@@ -234,11 +251,14 @@ export function isFeatureChange(result: FeatureChange | FeatureNotCompared): res
  * after-feature. A before-feature left unpaired and gone at its frequency is
  * then paired, closest first, with a new unpaired after-feature it could have
  * moved to. After-features left unpaired are listed as `appeared`.
+ * `repeatability` (of either measurement, where known) sets the unchanged
+ * bound at each feature's frequency.
  */
 export function compareFeatures(
   beforeFr: FrequencyResponseData,
   afterFr: FrequencyResponseData,
-  range: FrequencyRange = FREQUENCY_RANGES.full
+  range: FrequencyRange = FREQUENCY_RANGES.full,
+  repeatability: MeasurementRepeatability[] = []
 ): FeatureComparison {
   const beforeIssues = detectIssues(beforeFr, range).list.issues;
   const afterIssues = detectIssues(afterFr, range).list.issues;
@@ -266,15 +286,15 @@ export function compareFeatures(
   beforeIssues.forEach((issue, b) => {
     const a = afterFor.get(b);
     if (a !== undefined) {
-      results.set(b, changeOf(readingOf(issue), readingOf(afterIssues[a])));
+      results.set(b, changeOf(readingOf(issue), readingOf(afterIssues[a]), repeatability));
       return;
     }
-    const atFrequency = changeAgainstBaseline(readingOf(issue), afterFr);
+    const atFrequency = changeAgainstBaseline(readingOf(issue), afterFr, repeatability);
     results.set(b, atFrequency);
     if (!wentAway(atFrequency)) return;
     afterIssues.forEach((after, a) => {
       if (taken.has(a) || !isNewFeature(after, beforeIssues)) return;
-      const distance = moveDistance(readingOf(issue), after);
+      const distance = moveDistance(readingOf(issue), after, repeatability);
       if (distance !== null) moves.push({ b, a, distance });
     });
   });
@@ -282,7 +302,7 @@ export function compareFeatures(
   const movedBefore = new Set<number>();
   for (const { b, a } of moves) {
     if (movedBefore.has(b) || taken.has(a)) continue;
-    results.set(b, changeOf(readingOf(beforeIssues[b]), readingOf(afterIssues[a])));
+    results.set(b, changeOf(readingOf(beforeIssues[b]), readingOf(afterIssues[a]), repeatability));
     movedBefore.add(b);
     taken.add(a);
   }

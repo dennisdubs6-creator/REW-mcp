@@ -332,7 +332,7 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
 Pre- and post-GLM peaks and nulls (20–500 Hz) are paired by the shared feature matching used by `rew_optimize_room` validation (`docs/analysis-rules.md`, "Before/after feature matching"): same kind within 1/3 octave; when no post-GLM feature is detected nearby, the post level is read from the measurement at the pre-GLM frequency, never assumed to be 0 dB.
 
 - **Corrections** (`corrections_successfully_applied`): *improved* peaks reduced by at least 50% of their pre-GLM height. `effectiveness` grades the reduction: ≥ 75% highly effective, ≥ 50% effective.
-- **Behaviour notes**: partial improvements (≥ 1 dB but < 50%), *unchanged* peaks (< 1 dB change, whatever their size), *worsened* peaks, and *moved* peaks (similar height at a different frequency — not credited to GLM; re-measure and reassess).
+- **Behaviour notes**: partial improvements (≥ 1 dB but < 50%), *unchanged* peaks (< 1 dB change, or twice the measured repeatability when a measurement is an average of repeats, whatever their size), *worsened* peaks, and *moved* peaks (similar height at a different frequency — not credited to GLM; re-measure and reassess).
 - **Effectiveness score**: the mean measured reduction, 0–100% of pre-GLM height, over the pre-GLM peaks that did not move. With no peak to score (none detected, or all moved), or in post-only mode, `glm_effectiveness_assessment` is `{ "status": "not_measurable", "reason": "..." }`. No fixed score is ever substituted.
 - **Beyond GLM scope**: deep (≥ 10 dB) nulls in the post-GLM measurement.
 

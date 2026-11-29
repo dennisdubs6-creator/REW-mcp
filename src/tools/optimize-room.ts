@@ -20,6 +20,7 @@ import {
   generatePlacementRecommendation,
   generateSubRecommendation
 } from '../optimization/recommendations.js';
+import { measuredRepeatability } from '../analysis/repeatability.js';
 import {
   validateAdjustment,
   VALIDATION_CATEGORIES,
@@ -46,7 +47,9 @@ import {
   guardrailFields,
   limitation,
   lrNotAnalysedLimitation,
-  subNotAnalysedLimitation
+  repeatabilityNotMeasuredLimitation,
+  subNotAnalysedLimitation,
+  withinRepeatabilityLimitation
 } from '../interpretation/guardrails.js';
 
 // ============================================================================
@@ -409,7 +412,8 @@ function lrSeverity(deviationDb: number): 'significant' | 'moderate' | 'minor' {
  *
  * Compares the same feature in the pre and post measurements (shared feature
  * matching) and reports improved (resolved), slightly improved, unchanged
- * (under 1 dB), worsened or moved (up to an octave away).
+ * (under the larger of 1 dB and twice the measured repeatability; 1 dB when
+ * not measured), worsened or moved (up to an octave away).
  */
 async function validateAdjustmentAction(
   input: OptimizeRoomInput
@@ -455,6 +459,8 @@ async function validateAdjustmentAction(
   const gaps: ConfidenceLimitation[] = [];
   if (validationResult.improvement_type === 'not_measurable') {
     gaps.push(limitation('not_measurable', `${validationResult.metric_name}: ${validationResult.reason}`));
+  } else {
+    gaps.push(...validationRepeatabilityLimitations(validationResult));
   }
   const proxy = proxyMetricLimitation(input.target_category);
   if (proxy) gaps.push(proxy);
@@ -530,7 +536,12 @@ async function checkProgressAction(
   tuiEventBus.emit('optimization:progress', result);
 
   const featureComparison = preMeasurement
-    ? compareFeatures(preMeasurement.frequency_response, measurement.frequency_response)
+    ? compareFeatures(
+      preMeasurement.frequency_response,
+      measurement.frequency_response,
+      undefined,
+      measuredRepeatability(preMeasurement, measurement)
+    )
     : undefined;
   const detected = detectIssues(measurement.frequency_response).list;
 
@@ -545,6 +556,7 @@ async function checkProgressAction(
         `${featureComparison.not_compared[0].reason}`
     ));
   }
+  if (featureComparison) gaps.push(...progressRepeatabilityLimitations(featureComparison.changes));
 
   return {
     status: 'success',
@@ -576,6 +588,37 @@ function criteriaNotMeasured(result: SuccessCriteriaResult): ConfidenceLimitatio
     const reason = criterion.zone === 'not_measured' ? criterion.reason : '';
     return limitation('criterion_not_measured', `${name} was not measured and is left out of overall_zone and should_stop: ${reason}`);
   });
+}
+
+/** A validation's repeatability limitations: assumed 1 dB, or unchanged within the measured figure. */
+function validationRepeatabilityLimitations(result: ValidationResult): ConfidenceLimitation[] {
+  if (result.repeatability === 'assumed') return [repeatabilityNotMeasuredLimitation()];
+  if (result.improvement_type !== 'unchanged') return [];
+  return [withinRepeatabilityLimitation([{
+    label: result.metric_name,
+    change_db: result.improvement_db,
+    bound_db: result.unchanged_bound_db
+  }])];
+}
+
+/** check_progress feature changes: which assumed 1 dB, and which were unchanged within the measured figure. */
+function progressRepeatabilityLimitations(changes: FeatureChange[]): ConfidenceLimitation[] {
+  const gaps: ConfidenceLimitation[] = [];
+  const assumed = changes.filter(c => c.repeatability_std_dev_db === null);
+  if (assumed.length === changes.length && changes.length > 0) {
+    gaps.push(repeatabilityNotMeasuredLimitation());
+  } else if (assumed.length > 0) {
+    gaps.push(repeatabilityNotMeasuredLimitation(assumed.map(c => `${c.before.frequency_hz.toFixed(0)} Hz`).join(', ')));
+  }
+  const within = changes.filter(c => c.outcome === 'unchanged' && c.repeatability_std_dev_db !== null);
+  if (within.length > 0) {
+    gaps.push(withinRepeatabilityLimitation(within.map(c => ({
+      label: `${c.kind} at ${c.before.frequency_hz.toFixed(0)} Hz`,
+      change_db: c.change_db,
+      bound_db: c.unchanged_bound_db
+    }))));
+  }
+  return gaps;
 }
 
 /** Band-range validation categories stand in for an analysis the validation does not run. */

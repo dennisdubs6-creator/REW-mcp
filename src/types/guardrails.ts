@@ -33,7 +33,9 @@
  * - `proxy_metric`: the change was validated on a stand-in metric;
  * - `partial_comparison`: only part of what was given was compared;
  * - `alignment_fallback`: the target alignment band held no measurement points;
- * - `partial_range`: the requested range extends beyond the measured data.
+ * - `partial_range`: the requested range extends beyond the measured data;
+ * - `feature_within_repeatability`: a change is under twice the measured repeatability, so it counts as unchanged;
+ * - `repeatability_not_measured`: no measured repeatability, the 1 dB unchanged bound is assumed.
  */
 export type LimitationCode =
   | 'low_frequency_resolution'
@@ -62,7 +64,9 @@ export type LimitationCode =
   | 'proxy_metric'
   | 'partial_comparison'
   | 'alignment_fallback'
-  | 'partial_range';
+  | 'partial_range'
+  | 'feature_within_repeatability'
+  | 'repeatability_not_measured';
 
 export interface ConfidenceLimitation {
   code: LimitationCode;

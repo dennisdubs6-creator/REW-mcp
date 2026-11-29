@@ -133,6 +133,61 @@ export interface StoredMeasurement {
   parsed_file_metadata: ParsedFileMetadata;
   /** REW's UUID for a measurement fetched through the REW API; accepted wherever a measurement ID is. */
   rew_uuid?: string;
+  /**
+   * How much the repeated sweeps this measurement was averaged from differ
+   * (`rew_average_measurements` with `measurement_type: "repeats"`). Absent
+   * when it was not measured; validation then assumes 1 dB.
+   */
+  repeatability?: MeasurementRepeatability;
+}
+
+// ============================================================================
+// Repeatability
+// ============================================================================
+
+/** Repeatability in one third-octave band. */
+export interface RepeatabilityBand {
+  /** Nominal band centre, Hz (IEC 61260 base-10 series). */
+  center_hz: number;
+  /** Band edges, Hz: the exact centre × 10^(∓1/20). */
+  low_hz: number;
+  high_hz: number;
+  /**
+   * Sample standard deviation (N − 1) of the level-aligned sweeps, dB:
+   * the per-point variances across sweeps pooled over the band's points.
+   */
+  std_dev_db: number;
+  /** Frequency points in the band. */
+  points: number;
+}
+
+/** A sweep that differs from the others by much more than they differ among themselves. */
+export interface RepeatabilityOutlier {
+  measurement_id: string;
+  /** Band where it differs most, nominal centre Hz. */
+  band_center_hz: number;
+  /** Its RMS difference from the per-point median of all sweeps in that band, dB. */
+  deviation_db: number;
+}
+
+/**
+ * Measured repeatability of repeated sweeps of one position
+ * (docs/analysis-rules.md, "Measured repeatability").
+ */
+export interface MeasurementRepeatability {
+  /** Always the sample standard deviation with N − 1. */
+  statistic: 'sample_std_dev_db';
+  /** Number of sweeps the estimate rests on. */
+  sweeps: number;
+  /** The sweeps, in input order. */
+  source_measurement_ids: string[];
+  /** Band each sweep's mean level was aligned over before the spread was taken, Hz. */
+  level_alignment_range_hz: [number, number];
+  /** Per third-octave band, low to high. */
+  bands: RepeatabilityBand[];
+  /** The band with the largest standard deviation. */
+  worst_band: { center_hz: number; std_dev_db: number };
+  outliers: RepeatabilityOutlier[];
 }
 
 // ============================================================================

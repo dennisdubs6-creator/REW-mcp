@@ -169,8 +169,11 @@ export type FrequencyRange = readonly [number, number];
  *   before-feature (about what a placement change shifts a feature by) is the
  *   same feature; the nearest one wins.
  * - At the same frequency (within `same_frequency_octaves`), a change in
- *   depth under `unchanged_db` (measurement repeatability) is "unchanged",
- *   whatever the size of the feature; otherwise improved or worsened.
+ *   depth under the unchanged bound is "unchanged", whatever the size of
+ *   the feature; otherwise improved or worsened. The bound is the larger of
+ *   `unchanged_db` and `repeatability_factor` times the measured standard
+ *   deviation at the feature's frequency (`REPEATABILITY`); `unchanged_db`
+ *   (an assumed repeatability) when none was measured.
  * - Further away with a similar depth it has "moved". Similar is a change
  *   under `unchanged_db` or `moved_depth_fraction` of the before depth,
  *   whichever is larger: a feature's measured depth shifts by more than
@@ -189,7 +192,33 @@ export const FEATURE_MATCHING = {
   moved_window_octaves: 1,
   same_frequency_octaves: 1 / 12,
   unchanged_db: 1,
-  moved_depth_fraction: 0.25
+  moved_depth_fraction: 0.25,
+  /**
+   * With measured repeatability, the unchanged bound at a feature's frequency
+   * is the larger of `unchanged_db` and this many standard deviations there.
+   */
+  repeatability_factor: 2
+} as const;
+
+/**
+ * Measured repeatability of repeated sweeps (docs/analysis-rules.md,
+ * "Measured repeatability"):
+ *
+ * - third-octave bands from `lowest_band_hz` to `highest_band_hz` (nominal
+ *   centres), each holding at least `min_points_per_band` points of the
+ *   sweeps' common grid;
+ * - a sweep is an outlier in a band when its RMS difference from the
+ *   per-point median of all sweeps exceeds both `outlier_min_db` and
+ *   `outlier_factor` times the median of the other sweeps' differences;
+ *   needs at least `outlier_min_sweeps` sweeps.
+ */
+export const REPEATABILITY = {
+  lowest_band_hz: 20,
+  highest_band_hz: 20000,
+  min_points_per_band: 3,
+  outlier_min_db: 1.5,
+  outlier_factor: 3,
+  outlier_min_sweeps: 3
 } as const;
 
 // ============================================================================

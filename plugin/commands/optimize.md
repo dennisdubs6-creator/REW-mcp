@@ -51,7 +51,7 @@ Call `rew_optimize_room` with action `validate_adjustment`. Provide:
 Present the validation result (`improvement_type`), which compares the same feature before and after:
 - **Improved**: the feature is at least 1 dB smaller and resolved (under the 3 dB detection threshold, or at least one severity step lower). Tell the user how much (`pre_value_db` → `post_value_db`) and move to the next issue.
 - **Slightly improved** (`slightly_improved`): at least 1 dB smaller but still in the same severity band. A small improvement, not done: keep working on this issue (take the same adjustment further or try another) and validate again.
-- **Unchanged**: less than 1 dB of change, within measurement repeatability. The adjustment may not have been large enough, or this issue may not be addressable with this approach. Suggest an alternative.
+- **Unchanged**: less than the unchanged bound (`unchanged_bound_db`): 1 dB assumed, or twice the measured repeatability when the pre-measurement is an average of repeats (`rew_average_measurements` with `measurement_type: "repeats"`). `repeatability_not_measured` in the limitations means the 1 dB was assumed. The adjustment may not have been large enough, or this issue may not be addressable with this approach. Suggest an alternative.
 - **Worsened**: the feature is at least 1 dB larger. Tell the user to revert to the previous position and try a different direction.
 - **Moved**: the feature is still there at about the same depth, at a different frequency up to an octave away (`after_feature.frequency_hz`). It has shifted, not gone. Re-measure to confirm, then go back to step 1 with the new measurement to reassess.
 - **not_measurable**: the measurements have no data at the issue frequency; give the `reason` and re-measure.

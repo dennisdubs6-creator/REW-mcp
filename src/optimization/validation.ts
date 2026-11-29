@@ -16,11 +16,11 @@ import {
   isFeatureChange,
   isResolved,
   readFeatureAt,
-  readingOf,
-  unchangedBoundDb
+  readingOf
 } from '../analysis/feature-matching.js';
+import { boundForStdDev, measuredRepeatability, repeatabilityPhrase, worstStdDevIn } from '../analysis/repeatability.js';
 import { FEATURE_MATCHING, FREQUENCY_RANGES, classifySeverity, type FrequencyRange } from '../analysis/rules.js';
-import type { StoredMeasurement, FrequencyResponseData } from '../types/index.js';
+import type { StoredMeasurement, FrequencyResponseData, MeasurementRepeatability } from '../types/index.js';
 import type { FeatureChange, FeatureKind, FeatureOutcome, FeatureReading } from '../types/feature-matching.js';
 
 // ============================================================================
@@ -50,6 +50,12 @@ export interface ValidationResult {
   after_feature?: FeatureReading;
   /** How far the feature moved, Hz (feature categories only). */
   frequency_shift_hz?: number;
+  /** The change, dB, under which the result is unchanged: the larger of 1 dB and twice the measured standard deviation, or 1 dB assumed. */
+  unchanged_bound_db: number;
+  /** Whether that bound rests on measured repeatability or on the assumed 1 dB. */
+  repeatability: 'measured' | 'assumed';
+  /** Measured standard deviation at the issue frequency (or worst over the band), dB; null when assumed. */
+  repeatability_std_dev_db: number | null;
   summary: string;
   next_action: string;
   explanation: string;
@@ -100,15 +106,24 @@ export function validateAdjustment(
   targetIssue: TargetIssue
 ): ValidationResult | ValidationNotMeasurable {
   const metricName = getMetricName(targetIssue.category, targetIssue.frequency_hz);
+  const repeatability = measuredRepeatability(preMeasurement, postMeasurement);
   const kinds = featureKindsFor(targetIssue.category);
   if (kinds) {
-    return validateFeature(preMeasurement.frequency_response, postMeasurement.frequency_response, kinds, targetIssue.frequency_hz, metricName);
+    return validateFeature(
+      preMeasurement.frequency_response,
+      postMeasurement.frequency_response,
+      kinds,
+      targetIssue.frequency_hz,
+      metricName,
+      repeatability
+    );
   }
   const range = bandFor(targetIssue.category);
   return validateBandRange(
     bandRangeDb(preMeasurement.frequency_response, range),
     bandRangeDb(postMeasurement.frequency_response, range),
-    metricName
+    metricName,
+    worstStdDevIn(repeatability, range)
   );
 }
 
@@ -156,11 +171,12 @@ function validateFeature(
   postFr: FrequencyResponseData,
   kinds: FeatureKind[],
   frequencyHz: number,
-  metricName: string
+  metricName: string,
+  repeatability: MeasurementRepeatability[]
 ): ValidationResult | ValidationNotMeasurable {
   const preIssues = detectIssues(preFr).list.issues;
   const before = beforeFeature(preIssues, preFr, kinds, frequencyHz);
-  const result = before ? compareFeature(before, preIssues, postFr) : null;
+  const result = before ? compareFeature(before, preIssues, postFr, undefined, repeatability) : null;
   if (!before || !result || !isFeatureChange(result)) {
     const reason = result && !isFeatureChange(result)
       ? result.reason
@@ -185,6 +201,9 @@ function validateFeature(
     before_feature: result.before,
     after_feature: result.after,
     frequency_shift_hz: result.frequency_shift_hz,
+    unchanged_bound_db: result.unchanged_bound_db,
+    repeatability: result.repeatability_std_dev_db === null ? 'assumed' : 'measured',
+    repeatability_std_dev_db: result.repeatability_std_dev_db,
     summary: featureSummary(metricName, result, outcome),
     next_action: nextAction(outcome, result.after),
     explanation: featureExplanation(result, outcome)
@@ -218,23 +237,24 @@ function featureSummary(metricName: string, change: FeatureChange, outcome: Impr
     case 'worsened':
       return `${metricName} worsened: ${values} (${size} dB larger).${note}`;
     case 'unchanged':
-      return `${metricName} unchanged: ${values} (under the ${unchangedBoundDb()} dB repeatability threshold).${note}`;
+      return `${metricName} unchanged: ${values} (under ${repeatabilityPhrase(change.unchanged_bound_db, change.repeatability_std_dev_db)}).${note}`;
   }
 }
 
 function featureExplanation(change: FeatureChange, outcome: ImprovementType): string {
+  const repeatability = repeatabilityPhrase(change.unchanged_bound_db, change.repeatability_std_dev_db);
   switch (outcome) {
     case 'moved':
       return 'The same feature is present at a different frequency with about the same depth. Moving a speaker or the listening position shifts where boundary interference and modes land; it did not remove this one.';
     case 'improved':
-      return 'The same feature is measurably smaller than before, by more than measurement repeatability, and is now gone, under the detection threshold or at least one severity step lower.';
+      return `The same feature is measurably smaller than before, by more than ${repeatability}, and is now gone, under the detection threshold or at least one severity step lower.`;
     case 'slightly_improved':
-      return `The same feature is smaller than before by more than measurement repeatability, but it is still a ${classifySeverity(change.after.magnitude_db)} ${change.kind}, ` +
+      return `The same feature is smaller than before by more than ${repeatability}, but it is still a ${classifySeverity(change.after.magnitude_db)} ${change.kind}, ` +
         'in the same severity band as before. Only a feature that is gone, under the detection threshold or at least one severity step lower counts as resolved.';
     case 'worsened':
-      return 'The same feature is measurably larger than before, by more than measurement repeatability. Reverse the direction of your last change.';
+      return `The same feature is measurably larger than before, by more than ${repeatability}. Reverse the direction of your last change.`;
     case 'unchanged':
-      return 'The change is within measurement repeatability. The adjustment may not have affected the acoustic path causing this issue.';
+      return `The change is within ${repeatability}. The adjustment may not have affected the acoustic path causing this issue.`;
   }
 }
 
@@ -259,23 +279,25 @@ function bandFor(category: ValidationCategory): FrequencyRange {
   }
 }
 
-function validateBandRange(preValue: number, postValue: number, metricName: string): ValidationResult {
+function validateBandRange(preValue: number, postValue: number, metricName: string, stdDevDb: number | null): ValidationResult {
   const improvementDb = preValue - postValue;
-  const outcome: ImprovementType = Math.abs(improvementDb) < unchangedBoundDb()
+  const bound = boundForStdDev(stdDevDb);
+  const repeatability = repeatabilityPhrase(bound, stdDevDb).replace(' at this frequency', ' in this band');
+  const outcome: ImprovementType = Math.abs(improvementDb) < bound
     ? 'unchanged'
     : improvementDb > 0 ? 'improved' : 'worsened';
   const values = `${preValue.toFixed(1)} dB → ${postValue.toFixed(1)} dB band range`;
   const summaries: Record<ImprovementType, string> = {
     improved: `${metricName} improved: ${values} (${improvementDb.toFixed(1)} dB smaller).`,
     worsened: `${metricName} worsened: ${values} (${(-improvementDb).toFixed(1)} dB larger).`,
-    unchanged: `${metricName} unchanged: ${values} (under the ${unchangedBoundDb()} dB repeatability threshold).`,
+    unchanged: `${metricName} unchanged: ${values} (under ${repeatability}).`,
     moved: '',
     slightly_improved: ''
   };
   const explanations: Record<ImprovementType, string> = {
-    improved: 'The band range is measurably smaller than before, by more than measurement repeatability.',
-    worsened: 'The band range is measurably larger than before. Reverse the direction of your last change.',
-    unchanged: 'The change is within measurement repeatability. The adjustment may not have affected the dominant acoustic path.',
+    improved: `The band range is measurably smaller than before, by more than ${repeatability}.`,
+    worsened: `The band range is measurably larger than before, by more than ${repeatability}. Reverse the direction of your last change.`,
+    unchanged: `The change is within ${repeatability}. The adjustment may not have affected the dominant acoustic path.`,
     moved: '',
     slightly_improved: ''
   };
@@ -286,6 +308,9 @@ function validateBandRange(preValue: number, postValue: number, metricName: stri
     post_value_db: postValue,
     improvement_db: improvementDb,
     improvement_percent: percentOf(improvementDb, preValue),
+    unchanged_bound_db: bound,
+    repeatability: stdDevDb === null ? 'assumed' : 'measured',
+    repeatability_std_dev_db: stdDevDb,
     summary: summaries[outcome],
     next_action: nextAction(outcome),
     explanation: explanations[outcome]

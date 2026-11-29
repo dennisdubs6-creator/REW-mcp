@@ -10,7 +10,8 @@ import { z } from 'zod';
 import { measurementStore, measurementNotFound } from '../store/measurement.js';
 import { averageMeasurements, AveragingMethod } from '../analysis/averaging.js';
 import { calculateQuickStats } from '../analysis/peaks-nulls.js';
-import type { StoredMeasurement, ToolResponse, FrequencyResponseData } from '../types/index.js';
+import { measureRepeatability, repeatabilityNotes } from '../analysis/repeatability.js';
+import type { StoredMeasurement, ToolResponse, FrequencyResponseData, MeasurementRepeatability } from '../types/index.js';
 import { spatialAverageDescription } from '../interpretation/guardrails.js';
 
 // Input schema
@@ -19,6 +20,8 @@ export const AveragingInputSchema = z.object({
     .describe('IDs of measurements to average (2-16 measurements)'),
   method: z.enum(['rms', 'db', 'vector', 'rms_phase', 'db_phase']).default('rms')
     .describe('Averaging method. RMS recommended for spatial averaging (different positions). Vector requires phase/IR data.'),
+  measurement_type: z.enum(['positions', 'repeats']).default('positions')
+    .describe('"positions": different microphone positions (a spatial average). "repeats": repeated sweeps of one position; also measures their repeatability (standard deviation per third-octave band), stored on the average for validation.'),
   align_spl: z.boolean().default(true)
     .describe('Align SPL levels before averaging to compensate for distance differences'),
   alignment_range_hz: z.array(z.number()).length(2).default([200, 2000])
@@ -56,6 +59,11 @@ export interface AveragingToolResult {
     speaker_id: string;
     condition: string;
   }>;
+  /**
+   * With `measurement_type: "repeats"`: how much the sweeps differ, also
+   * stored on the averaged measurement. Null when it could not be measured.
+   */
+  repeatability?: (MeasurementRepeatability & { notes: string[] }) | null;
   warnings: string[];
 }
 
@@ -115,6 +123,14 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
       weighting: validated.weights
     });
 
+    // Repeatability of repeated sweeps of one position, level-aligned over the alignment range
+    const repeatability = validated.measurement_type === 'repeats'
+      ? measureRepeatability(frequencyResponses, measurements.map(m => m.id), validated.alignment_range_hz as [number, number])
+      : undefined;
+    if (repeatability === null) {
+      result.warnings.push('Repeatability could not be measured: the sweeps share no third-octave band with enough points.');
+    }
+
     // Calculate quick stats for the averaged result
     const quick_stats = calculateQuickStats(result.averaged_frequency_response);
 
@@ -139,6 +155,7 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
         frequency_response: result.averaged_frequency_response,
         impulse_response: undefined, // Averaging doesn't preserve IR
         quick_stats,
+        ...(repeatability && { repeatability }),
         data_quality: result.data_quality,
         parsed_file_metadata: {
           source_description: spatialAverageDescription(measurements.map(m => m.id))
@@ -164,6 +181,9 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
       alignment_offsets_db: result.alignment_offsets_db,
       quick_stats,
       source_measurements,
+      ...(repeatability !== undefined && {
+        repeatability: repeatability && { ...repeatability, notes: repeatabilityNotes(repeatability) }
+      }),
       warnings: result.warnings
     };
 

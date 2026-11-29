@@ -29,6 +29,12 @@ Implements REW's averaging methods for combining multiple measurements:
       "default": "rms",
       "description": "Averaging method"
     },
+    "measurement_type": {
+      "type": "string",
+      "enum": ["positions", "repeats"],
+      "default": "positions",
+      "description": "\"positions\": different microphone positions (a spatial average). \"repeats\": repeated sweeps of one position; also measures their repeatability, stored on the average for validation"
+    },
     "align_spl": {
       "type": "boolean",
       "default": true,
@@ -77,7 +83,25 @@ Returns averaged measurement with:
 - `alignment_offsets_db` - SPL alignment offsets applied, one per input
 - `quick_stats` - Bass/mid/treble statistics
 - `source_measurements` - `id`, `speaker_id` and `condition` of each input
+- `repeatability` - only with `measurement_type: "repeats"` (see below); `null` when no third-octave band held enough common points
 - `warnings` - Any issues detected
+
+### Repeatability (`measurement_type: "repeats"`)
+
+How much repeated sweeps of one position differ (docs/analysis-rules.md, "Measured repeatability"):
+
+- `statistic` - always `"sample_std_dev_db"`: the sample standard deviation (N − 1), in dB
+- `sweeps` - how many sweeps the estimate rests on
+- `source_measurement_ids` - the sweeps
+- `level_alignment_range_hz` - each sweep's mean level is aligned over `alignment_range_hz` before the spread is taken (whatever `align_spl` says), so a broadband level difference is not counted
+- `bands` - per IEC third-octave band, 20 Hz to 20 kHz, that holds at least 3 common points: `center_hz` (nominal), `low_hz`, `high_hz`, `std_dev_db`, `points`
+- `worst_band` - `center_hz` and `std_dev_db` of the band where the sweeps differ most. It is the figure to read, not a median over frequency: five sweeps that differ by 5 dB below 100 Hz and 0.1 dB above report about 5 dB
+- `outliers` - sweeps that differ from the per-point median of all sweeps by more than 1.5 dB and three times the other sweeps' median difference in some band, each with that band and its RMS difference; needs three or more sweeps
+- `notes` - with two sweeps, that the estimate rests on two sweeps; each outlier; and that repeats without re-seating the microphone measure noise and system repeatability, not position error
+
+The average is stored with these figures (`repeatability` on the stored measurement, without `notes`). `rew_optimize_room` (`validate_adjustment`, and `check_progress` with a `pre_measurement_id`) and the GLM pre/post comparison read them: a change under the larger of 1 dB and twice the standard deviation at a feature's frequency is unchanged. Take three to five repeats for a useful figure.
+
+The default, `"positions"`, reports no repeatability: spread across listening positions is a different quantity and is not used to judge before/after changes.
 
 An unknown ID returns `error_type: "measurement_not_found"`; the message
 lists the loaded IDs and the suggestion names the tools that load or list

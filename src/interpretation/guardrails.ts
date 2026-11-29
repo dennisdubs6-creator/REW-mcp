@@ -94,6 +94,33 @@ export function subNotAnalysedLimitation(): ConfidenceLimitation {
   return limitation('not_analysed', 'Sub integration was not analysed: no sub_measurement_id was given.');
 }
 
+/**
+ * The before/after comparison assumed the 1 dB unchanged bound because the
+ * measurements carry no measured repeatability (at `where`, when given).
+ */
+export function repeatabilityNotMeasuredLimitation(where?: string): ConfidenceLimitation {
+  return limitation(
+    'repeatability_not_measured',
+    `Measurement repeatability was not measured${where ? ` at ${where}` : ''}: a change under 1 dB is assumed to be unchanged, ` +
+      'and "more than measurement repeatability" means more than that assumed 1 dB. Average three to five repeated sweeps of the ' +
+      'position with rew_average_measurements (measurement_type "repeats") and compare the averages to use the measured figure.'
+  );
+}
+
+/** Changes counted as unchanged because they are under twice the measured repeatability at their frequency. */
+export function withinRepeatabilityLimitation(
+  features: Array<{ label: string; change_db: number; bound_db: number }>
+): ConfidenceLimitation {
+  const list = features
+    .map(f => `${f.label} changed ${Math.abs(f.change_db).toFixed(1)} dB, under ${f.bound_db.toFixed(1)} dB`)
+    .join('; ');
+  return limitation(
+    'feature_within_repeatability',
+    `Within measured repeatability, so counted as unchanged (${list}): the bound is the larger of 1 dB and twice the standard ` +
+      'deviation of the repeated sweeps at that frequency. A real change this small cannot be told from sweep-to-sweep variation.'
+  );
+}
+
 /** GLM interpreted from the post-GLM measurement alone (post-only heuristics). */
 export function glmPostOnlyLimitation(): ConfidenceLimitation {
   return limitation(
