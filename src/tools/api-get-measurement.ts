@@ -70,9 +70,9 @@ export interface ApiGetMeasurementResult {
     bass_avg_db: number;
     midrange_avg_db: number;
     treble_avg_db: number;
-    variance_20_200hz_db: number;
-    variance_200_2000hz_db: number;
-    variance_2000_20000hz_db: number;
+    range_20_200hz_db: number;
+    range_200_2000hz_db: number;
+    range_2000_20000hz_db: number;
   };
   stored: boolean;
 }

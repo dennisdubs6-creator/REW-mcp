@@ -4,12 +4,9 @@
 
 **AI-powered room acoustics analysis for studio monitoring**
 
-[![npm version](https://img.shields.io/npm/v/rew-mcp.svg?style=flat-square)](https://www.npmjs.com/package/rew-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D20-brightgreen?style=flat-square&logo=node.js)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
-[![CI](https://img.shields.io/github/actions/workflow/status/koltyj/rew-mcp/ci.yml?style=flat-square&label=CI)](https://github.com/koltyj/rew-mcp/actions)
-[![Tests](https://img.shields.io/badge/tests-vitest-brightgreen?style=flat-square)](https://github.com/koltyj/rew-mcp/actions)
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server that connects Claude to [Room EQ Wizard](https://www.roomeqwizard.com), turning raw measurements into actionable acoustics guidance.
 
@@ -33,6 +30,7 @@ REW MCP Server lets an LLM control Room EQ Wizard, analyze your measurements, an
 
 - **Guided calibration** — Mic gain staging, SPL calibration to 85 dB reference, L/R/Sub measurement sessions
 - **Plain language analysis** — Peaks, nulls, room modes, decay, reflections and L/R symmetry; peaks and nulls come with the possible causes the data supports and what to try, and values that cannot be computed are reported as not measured
+- **Room geometry (optional)** — Give the room's dimensions with a unit, and optionally where the speakers and the listening position are; nulls are then checked against the boundary nulls those positions predict, room-mode matches use the modes both positions couple to, and early reflections are matched to the surfaces that predict their delay
 - **GLM context** — For Genelec GLM users (when you say GLM is in use, or give a pre/post pair): what GLM corrected and what it cannot
 - **Placement optimization** — One change at a time, measure after each, and a verdict per feature: improved, unchanged (under 1 dB, or twice the measured repeatability), worsened, or moved
 - **27 MCP tools** — Offline analysis plus control of REW's API: measurements, signal generator, SPL meter, RTA, EQ, and more
@@ -49,61 +47,43 @@ REW MCP Server lets an LLM control Room EQ Wizard, analyze your measurements, an
 
 ### Install
 
-<table>
-<tr>
-<td width="50%">
+This fork is not published to npm: `npx rew-mcp` and `npm install rew-mcp` install the original project's 1.0.0, not this code. Clone and build it:
 
-**Claude Desktop**
+```bash
+git clone https://github.com/dennisdubs6-creator/REW-mcp.git
+cd REW-mcp
+npm install        # also builds dist/ (the prepare script)
+```
 
-Add to `claude_desktop_config.json`:
+Then point your MCP client at `dist/index.js`, using the absolute path of your clone. Keep the server name `rew-mcp`: the Claude Code plugin's hook matches tool names `mcp__rew-mcp__…`.
+
+**Claude Code**
+
+```bash
+claude mcp add rew-mcp -- node /absolute/path/to/REW-mcp/dist/index.js
+```
+
+**Claude Desktop, Cursor, VS Code and other MCP clients**
+
+Add a stdio server to the client's MCP configuration (for Claude Desktop, `claude_desktop_config.json`):
 
 ```json
 {
   "mcpServers": {
     "rew-mcp": {
-      "command": "npx",
-      "args": ["-y", "rew-mcp"]
+      "command": "node",
+      "args": ["/absolute/path/to/REW-mcp/dist/index.js"]
     }
   }
 }
 ```
 
-</td>
-<td width="50%">
+Environment variables, set in the server's environment (the `env` object of the entry above):
 
-**Claude Code**
-
-```bash
-claude mcp add rew-mcp -- npx -y rew-mcp
-```
-
-</td>
-</tr>
-<tr>
-<td>
-
-**Cursor**
-
-[![Install in Cursor](https://img.shields.io/badge/Cursor-Install_MCP-black?style=flat-square&logo=cursor)](https://cursor.com/install-mcp?name=rew-mcp&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInJldy1tY3AiXX0%3D)
-
-Or: Settings > Features > MCP Servers > `npx -y rew-mcp`
-
-</td>
-<td>
-
-**VS Code**
-
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP-0098FF?style=flat-square&logo=visualstudiocode)](https://insiders.vscode.dev/redirect/mcp/install?name=rew-mcp&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22rew-mcp%22%5D%7D)
-
-</td>
-</tr>
-</table>
-
-**Or via Smithery:**
-
-```bash
-npx -y @smithery/cli install rew-mcp --client claude
-```
+| Variable | Effect |
+|----------|--------|
+| `REW_MAX_LEVEL_DBFS` | Sets the cap on sweep and generator levels, in dBFS (default -12, never above 0) |
+| `REW_ALLOW_REMOTE_HOST=1` | Lets `rew_api_connect` reach a REW that is not on 127.0.0.1, localhost or ::1 |
 
 ---
 
@@ -139,11 +119,11 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 | `rew_analyze_room` | Full-room analysis with prioritized, fixability-ranked recommendations |
 | `rew_analyze_room_modes` | Detect peaks, nulls, and correlate with theoretical room modes |
 | `rew_analyze_decay` | Decay time (T60 from a T30 or T20 fit, 20–500 Hz) from the impulse response, cut off at the measured noise floor; "not measurable" where the dynamic range is too short. Long decays are checked against response peaks when the measurement has a frequency response |
-| `rew_analyze_impulse` | Early reflection detection and path estimation |
+| `rew_analyze_impulse` | Early reflection detection; with positions, the room surfaces whose path predicts each reflection's delay |
 | `rew_compare_measurements` | Before/after, placement, L/R symmetry, and with/without sub comparison |
 | `rew_compare_to_target` | Grade response against flat, REW room curve, Harman, B&K house, or custom curves |
 | `rew_interpret_with_glm_context` | For GLM users: what GLM can fix vs what requires physical changes |
-| `rew_average_measurements` | Spatial averaging (RMS, dB, vector, RMS + phase, dB + phase) |
+| `rew_average_measurements` | Spatial averaging (RMS, dB, vector, RMS + phase, dB + phase); with `measurement_type: "repeats"`, also the measured repeatability that validation uses |
 | `rew_optimize_room` | One-at-a-time placement optimization with validation |
 | `rew_ingest_measurement` | Parse REW text exports for offline analysis |
 
@@ -171,6 +151,27 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 
 The tools that play sound (`rew_api_measure`, `rew_api_generator`, `rew_api_calibrate_spl`, `rew_api_measure_workflow`, `rew_api_measurement_session`) never play above -12 dBFS. Only `REW_MAX_LEVEL_DBFS` in the server's environment changes that cap. Before playing, each one reads back the level set in REW and refuses if it is above the cap or cannot be checked. Every tool carries MCP annotations, so your client's permission prompt can tell a read from a sweep. See [SECURITY.md](SECURITY.md).
 
+### Room dimensions and positions
+
+`rew_analyze_room`, `rew_analyze_room_modes`, `rew_optimize_room` and `rew_analyze_impulse` take an optional `room_dimensions` with a required `unit` (`m` or `ft`). Inside it, `positions` is also optional: the listening position (the microphone) and each speaker's acoustic centre, measured from the floor at the front-left corner (front is the wall behind the main speakers; `length` runs front to rear).
+
+```json
+"room_dimensions": {
+  "length": 5, "width": 4, "height": 2.5, "unit": "m",
+  "positions": {
+    "listener": { "from_left": 2.0, "from_front": 3.0, "from_floor": 1.2 },
+    "speakers": {
+      "L": { "from_left": 1.4, "from_front": 0.6, "from_floor": 1.2 },
+      "R": { "from_left": 2.6, "from_front": 0.6, "from_floor": 1.2 }
+    }
+  }
+}
+```
+
+Without dimensions the server does not know the room, so room modes and speaker-boundary interference are only ever possible causes. Without positions it does not know where the speakers or the listener are. With them, a null is compared with the boundary nulls each wall predicts for that speaker, mode matches use only the modes both positions couple to, and early reflections are matched to the surfaces whose path predicts their delay. A combined measurement, or a speaker with no position, is analysed without positions and the output says why. See [Analysis Rules](docs/analysis-rules.md#speaker-and-listener-positions).
+
+Tools called with `chart: true` (`rew_analyze_room`, `rew_compare_measurements`, `rew_compare_to_target`, and `rew_optimize_room` `validate_adjustment`) also return an SVG chart of the response as a `chart://` resource.
+
 ### Prompts & Resources
 
 <details>
@@ -194,6 +195,7 @@ The tools that play sound (`rew_api_measure`, `rew_api_generator`, `rew_api_cali
 | `measurement://{measurement_id}` | Stored frequency response data and metadata |
 | `recommendations://{session_id}` | Not implemented: returns empty placeholders |
 | `history://{session_id}` | Measurement history and summaries |
+| `chart://{chart_id}` | SVG chart drawn by a tool called with `chart: true` |
 
 </details>
 
@@ -204,22 +206,20 @@ The tools that play sound (`rew_api_measure`, `rew_api_generator`, `rew_api_cali
 For [Claude Code](https://docs.anthropic.com/en/docs/claude-code) users, the included plugin adds guided workflows, domain knowledge, and quality automation on top of the MCP server.
 
 ```bash
-# From a cloned repo
-claude --plugin-dir ./plugin
-
-# Or from npm (installs both the MCP server and plugin)
-npm install -g rew-mcp
-claude --plugin-dir $(npm root -g)/rew-mcp/plugin
+# From your clone (see Install)
+claude --plugin-dir /absolute/path/to/REW-mcp/plugin
 ```
+
+Plugin commands are namespaced by the plugin's name, `rew-mcp-toolkit`.
 
 ### Commands
 
 | Command | Description |
 |---------|-------------|
-| `/rew:calibrate` | Full calibration workflow — levels, SPL, L/R/Sub, analysis, optimization |
-| `/rew:analyze` | Analyze measurements with prioritized recommendations |
-| `/rew:optimize` | Iterative placement optimization cycle |
-| `/rew:status` | Session state and next recommended step |
+| `/rew-mcp-toolkit:calibrate` | Full calibration workflow — levels, SPL, L/R/Sub, analysis, optimization |
+| `/rew-mcp-toolkit:analyze` | Analyze measurements with prioritized recommendations |
+| `/rew-mcp-toolkit:optimize` | Iterative placement optimization cycle |
+| `/rew-mcp-toolkit:status` | Session state and next recommended step |
 
 ### Skills & Automation
 

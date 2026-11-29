@@ -63,14 +63,15 @@ export const ApiMeasureWorkflowInputSchema = z.object({
     target_spl_db: z.number().min(60).max(100).optional()
       .describe('Target SPL for auto-calibration (e.g., 75 dB)'),
     output_channel: z.enum(['left', 'right', 'both']).default('left')
-      .describe('Output channel for measurement')
+      .describe('Accepted but not applied: the sweep plays on the output channel selected in REW. Choose the channel in REW before measuring')
   }).optional(),
 
   // Sequence options (for measure_sequence)
   sequence: z.object({
     measurements: z.array(z.object({
       name: z.string(),
-      output_channel: z.enum(['left', 'right', 'both']).optional(),
+      output_channel: z.enum(['left', 'right', 'both']).optional()
+        .describe('Accepted but not applied: each sweep plays on the output channel selected in REW'),
       notes: z.string().optional()
     })).optional()
       .describe('List of measurements to perform'),

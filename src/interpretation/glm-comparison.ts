@@ -163,9 +163,9 @@ export function compareGLMCalibration(
     });
   }
 
-  // quick_stats.variance_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
-  const preRange = preMeasurement.quick_stats.variance_20_200hz_db;
-  const postRange = postMeasurement.quick_stats.variance_20_200hz_db;
+  // quick_stats.range_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
+  const preRange = preMeasurement.quick_stats.range_20_200hz_db;
+  const postRange = postMeasurement.quick_stats.range_20_200hz_db;
   if (preRange - postRange > 2) {
     glm_observations.push({
       observation: 'Bass response smoothed significantly',
@@ -413,8 +413,8 @@ export function analyzePostOnly(postMeasurement: StoredMeasurement, room: GLMRoo
     .map(n => createGLMBeyondScope(n, room));
   const glm_observations: GLMObservation[] = [];
 
-  // quick_stats.variance_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
-  const bassRange = postMeasurement.quick_stats.variance_20_200hz_db;
+  // quick_stats.range_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
+  const bassRange = postMeasurement.quick_stats.range_20_200hz_db;
 
   if (bassRange < 6) {
     glm_observations.push({

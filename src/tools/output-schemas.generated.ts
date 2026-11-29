@@ -249,23 +249,26 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "treble_avg_db": {
             "type": "number"
           },
-          "variance_20_200hz_db": {
-            "type": "number"
+          "range_20_200hz_db": {
+            "type": "number",
+            "description": "Band range (max − min SPL), 20-200 Hz, dB."
           },
-          "variance_200_2000hz_db": {
-            "type": "number"
+          "range_200_2000hz_db": {
+            "type": "number",
+            "description": "Band range (max − min SPL), 200-2000 Hz, dB."
           },
-          "variance_2000_20000hz_db": {
-            "type": "number"
+          "range_2000_20000hz_db": {
+            "type": "number",
+            "description": "Band range (max − min SPL), 2000-20000 Hz, dB."
           }
         },
         "required": [
           "bass_avg_db",
           "midrange_avg_db",
           "treble_avg_db",
-          "variance_20_200hz_db",
-          "variance_200_2000hz_db",
-          "variance_2000_20000hz_db"
+          "range_20_200hz_db",
+          "range_200_2000hz_db",
+          "range_2000_20000hz_db"
         ]
       },
       "SignalToNoise": {
@@ -3667,13 +3670,13 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "treble_avg_db": {
             "type": "number"
           },
-          "variance_20_200hz_db": {
+          "range_20_200hz_db": {
             "type": "number"
           },
-          "variance_200_2000hz_db": {
+          "range_200_2000hz_db": {
             "type": "number"
           },
-          "variance_2000_20000hz_db": {
+          "range_2000_20000hz_db": {
             "type": "number"
           }
         },
@@ -3681,9 +3684,9 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "bass_avg_db",
           "midrange_avg_db",
           "treble_avg_db",
-          "variance_20_200hz_db",
-          "variance_200_2000hz_db",
-          "variance_2000_20000hz_db"
+          "range_20_200hz_db",
+          "range_200_2000hz_db",
+          "range_2000_20000hz_db"
         ]
       },
       "source_measurements": {

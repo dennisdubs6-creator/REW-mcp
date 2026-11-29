@@ -44,9 +44,9 @@ This document provides example LLM interaction patterns and expected MCP server 
     "bass_avg_db": 76.1,
     "midrange_avg_db": 75.1,
     "treble_avg_db": 75.0,
-    "variance_20_200hz_db": 16.3,
-    "variance_200_2000hz_db": 0.4,
-    "variance_2000_20000hz_db": 0.0
+    "range_20_200hz_db": 16.3,
+    "range_200_2000hz_db": 0.4,
+    "range_2000_20000hz_db": 0.0
   },
   "data_quality": { "confidence": "high", "warnings": [] },
   "parsed_file_metadata": { "measurement_name": "Measurement 1" }

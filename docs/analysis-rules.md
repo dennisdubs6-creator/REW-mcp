@@ -55,7 +55,7 @@ The modal and GLM tools report the same issue list restricted to their range.
 
 ### Band range
 
-"Range" is max − min SPL inside a band. Older field names called it "variance" (`quick_stats.variance_20_200hz_db` keeps that key); it is not a statistical variance. Progress zones: smoothness good ≤ 3 dB, acceptable ≤ 5 dB; crossover good ≤ 4 dB, acceptable ≤ 6 dB.
+"Range" is max − min SPL inside a band. Field names before 2.0.0 called it "variance" (`quick_stats.variance_20_200hz_db` is now `range_20_200hz_db`); it is not a statistical variance. Progress zones: smoothness good ≤ 3 dB, acceptable ≤ 5 dB; crossover good ≤ 4 dB, acceptable ≤ 6 dB.
 
 ### Left/right deviation
 

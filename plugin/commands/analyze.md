@@ -74,6 +74,6 @@ Present:
 ## Next Steps
 
 Based on the analysis results, recommend the appropriate next action:
-- If significant issues found: suggest `/rew:optimize` to start iterative correction
+- If significant issues found: suggest `/rew-mcp-toolkit:optimize` to start iterative correction
 - If moderate issues: suggest targeted adjustments from the recommendations list
 - If minor/negligible: congratulate the user -- the room is well-calibrated

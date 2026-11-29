@@ -689,21 +689,20 @@ export function calculateQuickStats(fr: FrequencyResponseData): {
   bass_avg_db: number;
   midrange_avg_db: number;
   treble_avg_db: number;
-  variance_20_200hz_db: number;
-  variance_200_2000hz_db: number;
-  variance_2000_20000hz_db: number;
+  range_20_200hz_db: number;
+  range_200_2000hz_db: number;
+  range_2000_20000hz_db: number;
 } {
   const bass = bandStats(fr, FREQUENCY_RANGES.bass);
   const midrange = bandStats(fr, FREQUENCY_RANGES.midrange);
   const treble = bandStats(fr, FREQUENCY_RANGES.treble);
 
-  // The stored quick-stats keys still say "variance"; the value is the band range.
   return {
     bass_avg_db: bass.average_db,
     midrange_avg_db: midrange.average_db,
     treble_avg_db: treble.average_db,
-    variance_20_200hz_db: bass.range_db,
-    variance_200_2000hz_db: midrange.range_db,
-    variance_2000_20000hz_db: treble.range_db
+    range_20_200hz_db: bass.range_db,
+    range_200_2000hz_db: midrange.range_db,
+    range_2000_20000hz_db: treble.range_db
   };
 }

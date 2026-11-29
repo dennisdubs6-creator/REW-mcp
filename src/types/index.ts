@@ -96,9 +96,12 @@ export interface QuickStats {
   bass_avg_db: number;
   midrange_avg_db: number;
   treble_avg_db: number;
-  variance_20_200hz_db: number;
-  variance_200_2000hz_db: number;
-  variance_2000_20000hz_db: number;
+  /** Band range (max − min SPL), 20-200 Hz, dB. */
+  range_20_200hz_db: number;
+  /** Band range (max − min SPL), 200-2000 Hz, dB. */
+  range_200_2000hz_db: number;
+  /** Band range (max − min SPL), 2000-20000 Hz, dB. */
+  range_2000_20000hz_db: number;
 }
 
 // ============================================================================

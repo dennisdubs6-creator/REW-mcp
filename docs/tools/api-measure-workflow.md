@@ -44,7 +44,7 @@ This tool provides end-to-end measurement workflow automation. It handles:
         "start_freq_hz": { "type": "number", "default": 20 },
         "end_freq_hz": { "type": "number", "default": 20000 },
         "target_spl_db": { "type": "number" },
-        "output_channel": { "type": "string", "enum": ["left", "right", "both"] }
+        "output_channel": { "type": "string", "enum": ["left", "right", "both"], "description": "Accepted but not applied: the sweep plays on the output channel selected in REW" }
       }
     },
     "sequence": {
@@ -56,7 +56,7 @@ This tool provides end-to-end measurement workflow automation. It handles:
             "type": "object",
             "properties": {
               "name": { "type": "string" },
-              "output_channel": { "type": "string" },
+              "output_channel": { "type": "string", "description": "Accepted but not applied" },
               "notes": { "type": "string" }
             }
           }
@@ -94,6 +94,15 @@ Execute a single sweep measurement at the level REW reads back.
 ### measure_sequence
 Execute multiple measurements in sequence (e.g., Left/Right speakers, multiple
 positions). The level is read back against the cap before every sweep.
+
+### Output channel
+`measurement.output_channel` and each `sequence.measurements[].output_channel`
+are accepted but not applied: no request sets REW's output channel, so every
+sweep plays on the output selected in REW. The entries of a sequence differ only
+in name and notes. To measure the left and right speakers, select the output in
+REW (or, on the Java driver, with `rew_api_audio` `set_output_mapping`) and run `measure` once per speaker; a sequence
+only switches speakers if someone changes the output in REW during
+`delay_between_ms`.
 
 ## Level cap
 
@@ -156,7 +165,8 @@ await rew_api_measure_workflow({
   }
 });
 
-// 6. Or execute a sequence
+// 6. Or execute a sequence (every sweep plays on the output selected in REW;
+//    output_channel is accepted but not applied, see "Output channel")
 await rew_api_measure_workflow({
   action: "measure_sequence",
   measurement: { level_dbfs: -12 },

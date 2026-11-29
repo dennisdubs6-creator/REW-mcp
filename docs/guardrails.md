@@ -93,11 +93,12 @@ All physical changes (speaker placement, acoustic treatment, EQ settings) are ex
 ```json
 {
   "comparison": {
-    "placement_a_variance_db": 8.2,
-    "placement_b_variance_db": 5.1,
-    "delta": -3.1
+    "band_name": "bass",
+    "reference_range_db": 8.2,
+    "comparison_range_db": 5.1,
+    "range_delta_db": -3.1
   },
-  "assessment": "Placement B shows lower frequency response variance in the 40-200 Hz range",
+  "assessment": "Placement B shows a smaller frequency response range (max − min SPL) in the bass band",
   "verdict": "Placement B is likely preferable for bass accuracy",
   "confidence": "high",
   "caveats": ["Assumes equal SPL normalization", "Does not account for imaging/stereo concerns"]

@@ -196,8 +196,8 @@ function buildGLMInterpretResult(
   interpretationType: 'pre_post_glm_comparison' | 'single_measurement',
   preMeasurement?: StoredMeasurement
 ): GLMInterpretResult {
-  // quick_stats.variance_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
-  const bassRange = postMeasurement.quick_stats.variance_20_200hz_db;
+  // quick_stats.range_20_200hz_db holds the 20-200 Hz band range (computed at ingest)
+  const bassRange = postMeasurement.quick_stats.range_20_200hz_db;
   const detected = detectIssues(postMeasurement.frequency_response, FREQUENCY_RANGES.glm);
   const remainingPeaks = detected.peaks;
 

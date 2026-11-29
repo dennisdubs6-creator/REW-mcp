@@ -89,7 +89,7 @@ Present the recommendation clearly:
 - Expected improvement
 - Confidence
 
-Tell the user they can run `/rew:optimize` to start the iterative optimization cycle based on these findings.
+Tell the user they can run `/rew-mcp-toolkit:optimize` to start the iterative optimization cycle based on these findings.
 
 ## Summary
 

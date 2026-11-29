@@ -10,7 +10,7 @@ Run the iterative room optimization loop. The core principle is: one change at a
 
 Call `rew_api_connect` with default parameters. If connection fails, stop and tell the user to launch REW with the API enabled.
 
-Check for an active measurement session by calling `rew_api_measurement_session` with action `get_status`. If a session exists, use it. If not, tell the user to run `/rew:calibrate` or `/rew:analyze` first so measurements are available, then stop.
+Check for an active measurement session by calling `rew_api_measurement_session` with action `get_status`. If a session exists, use it. If not, tell the user to run `/rew-mcp-toolkit:calibrate` or `/rew-mcp-toolkit:analyze` first so measurements are available, then stop.
 
 Call `rew_api_list_measurements` to see what measurements are available. Identify the most recent L/R/Sub measurements (their REW UUIDs, also listed in the session's `measurements`).
 
@@ -73,7 +73,7 @@ Present the progress assessment:
 
 If `should_stop` is true or the user is satisfied:
 - Present a final summary of all adjustments made and their results
-- Suggest running `/rew:analyze` for a fresh comprehensive analysis of the optimized room
+- Suggest running `/rew-mcp-toolkit:analyze` for a fresh comprehensive analysis of the optimized room
 - Congratulate the user
 
 If more recommendations remain and the user wants to continue:

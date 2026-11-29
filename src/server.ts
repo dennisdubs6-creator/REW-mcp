@@ -12,7 +12,7 @@ import { registerResources } from './resources/index.js';
 import { registerPrompts } from './prompts/index.js';
 
 /** The server's name and version, as sent in `initialize`. */
-export const SERVER_INFO = { name: 'rew-mcp', version: '1.0.0' } as const;
+export const SERVER_INFO = { name: 'rew-mcp', version: '2.0.0' } as const;
 
 /**
  * Only what the server implements (MCP 2025-11-25, "Capabilities"). The tool,

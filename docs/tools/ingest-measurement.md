@@ -118,9 +118,9 @@ Parses and stores REW measurement data for subsequent analysis.
           "bass_avg_db": { "type": "number" },
           "midrange_avg_db": { "type": "number" },
           "treble_avg_db": { "type": "number" },
-          "variance_20_200hz_db": { "type": "number" },
-          "variance_200_2000hz_db": { "type": "number" },
-          "variance_2000_20000hz_db": { "type": "number" }
+          "range_20_200hz_db": { "type": "number" },
+          "range_200_2000hz_db": { "type": "number" },
+          "range_2000_20000hz_db": { "type": "number" }
         }
       },
       "data_quality": {
@@ -208,9 +208,9 @@ On success the tool returns the result object below, as JSON text and as
     "bass_avg_db": 78.2,
     "midrange_avg_db": 75.1,
     "treble_avg_db": 72.8,
-    "variance_20_200hz_db": 8.4,
-    "variance_200_2000hz_db": 3.2,
-    "variance_2000_20000hz_db": 2.1
+    "range_20_200hz_db": 8.4,
+    "range_200_2000hz_db": 3.2,
+    "range_2000_20000hz_db": 2.1
   },
   "data_quality": {
     "confidence": "high",
@@ -290,8 +290,8 @@ Impulse-response exports can carry `assumed_sample_rate`,
 
 `bass_avg_db`, `midrange_avg_db` and `treble_avg_db` are the average SPL over
 20-200 Hz, 200-2000 Hz and 2-20 kHz. Despite their names, the
-`variance_20_200hz_db`, `variance_200_2000hz_db` and
-`variance_2000_20000hz_db` keys hold the band range (max − min SPL) of the
+`range_20_200hz_db`, `range_200_2000hz_db` and
+`range_2000_20000hz_db` keys hold the band range (max − min SPL) of the
 same bands. An impulse-response-only export has all quick stats at 0.
 
 ### Step 5: Store Measurement

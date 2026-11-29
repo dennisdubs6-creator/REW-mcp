@@ -186,6 +186,6 @@ describe('Quick Stats Calculation', () => {
     
     const stats = calculateQuickStats(fr);
     
-    expect(stats.variance_20_200hz_db).toBe(20);
+    expect(stats.range_20_200hz_db).toBe(20);
   });
 });

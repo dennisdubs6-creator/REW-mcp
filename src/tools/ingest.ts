@@ -57,9 +57,9 @@ export async function executeIngest(input: IngestInput): Promise<ToolResponse<In
         bass_avg_db: 0,
         midrange_avg_db: 0,
         treble_avg_db: 0,
-        variance_20_200hz_db: 0,
-        variance_200_2000hz_db: 0,
-        variance_2000_20000hz_db: 0
+        range_20_200hz_db: 0,
+        range_200_2000hz_db: 0,
+        range_2000_20000hz_db: 0
       };
     }
     

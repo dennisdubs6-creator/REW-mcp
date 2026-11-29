@@ -62,9 +62,9 @@ function makeStoredMeasurement(
       bass_avg_db: 80,
       midrange_avg_db: 80,
       treble_avg_db: 80,
-      variance_20_200hz_db: bassVar,
-      variance_200_2000hz_db: 2,
-      variance_2000_20000hz_db: 2
+      range_20_200hz_db: bassVar,
+      range_200_2000hz_db: 2,
+      range_2000_20000hz_db: 2
     },
     data_quality: { confidence: 'high', warnings: [] },
     parsed_file_metadata: { measurement_name: id },
@@ -625,9 +625,9 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
             bass_avg_db: 81,
             midrange_avg_db: 80,
             treble_avg_db: 80,
-            variance_20_200hz_db: 16,
-            variance_200_2000hz_db: 2,
-            variance_2000_20000hz_db: 2
+            range_20_200hz_db: 16,
+            range_200_2000hz_db: 2,
+            range_2000_20000hz_db: 2
           }
         }
       );

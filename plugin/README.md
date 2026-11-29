@@ -30,10 +30,10 @@ claude --plugin-dir /path/to/rew-mcp/plugin
 
 | Command | Description |
 |---------|-------------|
-| `/rew:calibrate [target_spl]` | Full calibration workflow — mic setup, level check, SPL calibration (default 85 dB), L/R/Sub measurement, room analysis, optimization guidance |
-| `/rew:analyze [file_path]` | Analyze room measurements with prioritized recommendations. Works with live REW data or imported text exports |
-| `/rew:optimize` | Iterative placement optimization — one recommendation at a time, measure, validate, repeat |
-| `/rew:status` | Show current session state, measurement progress, and recommended next step |
+| `/rew-mcp-toolkit:calibrate [target_spl]` | Full calibration workflow — mic setup, level check, SPL calibration (default 85 dB), L/R/Sub measurement, room analysis, optimization guidance |
+| `/rew-mcp-toolkit:analyze [file_path]` | Analyze room measurements with prioritized recommendations. Works with live REW data or imported text exports |
+| `/rew-mcp-toolkit:optimize` | Iterative placement optimization — one recommendation at a time, measure, validate, repeat |
+| `/rew-mcp-toolkit:status` | Show current session state, measurement progress, and recommended next step |
 
 ## Skills
 

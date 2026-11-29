@@ -24,16 +24,16 @@ Based on the gathered information, determine which state the user is in and what
 
 ### State: No Connection
 - REW is not running or API is not enabled.
-- Next step: "Launch REW with the -api flag and run `/rew:status` again."
+- Next step: "Launch REW with the -api flag and run `/rew-mcp-toolkit:status` again."
 
 ### State: Connected, No Measurements
 - REW is running but no measurements exist.
-- Next step: "Run `/rew:calibrate` to set up audio devices, calibrate SPL, and take initial measurements."
+- Next step: "Run `/rew-mcp-toolkit:calibrate` to set up audio devices, calibrate SPL, and take initial measurements."
 
 ### State: Measurements Exist, No Active Session
 - Measurements are loaded in REW but there is no active measurement session.
 - List the available measurements by name and type.
-- Next step: "Run `/rew:analyze` to analyze these measurements, or `/rew:calibrate` to start a fresh calibration session."
+- Next step: "Run `/rew-mcp-toolkit:analyze` to analyze these measurements, or `/rew-mcp-toolkit:calibrate` to start a fresh calibration session."
 
 ### State: Active Session, Measurements In Progress
 - A session is active and some measurements have been taken.
@@ -42,16 +42,16 @@ Based on the gathered information, determine which state the user is in and what
 
 ### State: Active Session, All Measurements Complete
 - Session exists with L/R (and optionally Sub) measurements complete.
-- Next step: "Run `/rew:analyze` to get a comprehensive room analysis with prioritized recommendations."
+- Next step: "Run `/rew-mcp-toolkit:analyze` to get a comprehensive room analysis with prioritized recommendations."
 
 ### State: Analysis Done, No Optimization
 - Measurements exist and analysis has been performed (infer from measurement count and names).
-- Next step: "Run `/rew:optimize` to start the iterative optimization cycle."
+- Next step: "Run `/rew-mcp-toolkit:optimize` to start the iterative optimization cycle."
 
 ### State: Optimization In Progress
 - An optimization workflow is active.
 - Show the current recommendation and progress toward the +/-3 dB target.
-- Next step: "Continue with `/rew:optimize` to get the next recommendation."
+- Next step: "Continue with `/rew-mcp-toolkit:optimize` to get the next recommendation."
 
 ## Step 4: Present Summary
 

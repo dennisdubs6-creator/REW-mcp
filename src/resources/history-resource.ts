@@ -87,7 +87,7 @@ export function readHistoryResource(sessionId: string): HistoryResourceData {
 
         const variance40_200 = bassCount >= 2
           ? maxBass40_200 - minBass40_200
-          : matching.quick_stats.variance_20_200hz_db;
+          : matching.quick_stats.range_20_200hz_db;
 
         summary.summary = {
           variance_40_200hz: variance40_200,
