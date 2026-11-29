@@ -1,0 +1,31 @@
+# 09: Decay fails closed and bands do not leak
+
+**What to build:** A decay time is reported only when the decay was measured above the noise, and a band's decay is not set by energy outside the band or by the band filter itself.
+
+See `.scratch/comparison-findings/spec.md`: "Decay (ticket 09)".
+
+**Blocked by:** none
+
+**Status:** ready-for-agent
+
+**Where:**
+- `src/analysis/decay.ts`: `searchNoiseFloor` (`:289`), the fallbacks in `analyzeDecayCurve` (`:381-384`, `:418`), `applyBandpassFilter` (`:751-807`), `calculateRT60Bands`.
+- `src/tools/decay.ts`.
+- Docs: `docs/analysis-rules.md`, `docs/tools/analyze-decay.md`.
+
+- [ ] For impulse responses with a 0.3 s or 0.6 s decay, `tailLevelDb` −10 to −30 and `noiseFloorDb` −25 to −60, no T20 or T30 at `high` or `medium` confidence is more than 30% from the truth, broadband or in any band. Today 161 of 456 such estimates are.
+- [ ] When no noise floor can be located and the decay is not still falling at the end, T20 and T30 are `not_measurable` with that reason.
+- [ ] `usable_decay_db` never exceeds the fixture's `truth.decayDynamicRangeDb` by more than 5 dB. Today it is 300 when the search fails.
+- [ ] A noise-free impulse response still reads its true decay, as now.
+- [ ] With a true 0.20 s decay and one 45 Hz mode ringing for 1.0 s, the 125 Hz and 250 Hz bands read within 25% of 0.20 s. Today 125 Hz reads 0.62 s at `high` confidence.
+- [ ] Each band's filter is run on a single-sample pulse. A band whose measured decay is under twice its filter's own decay is `not_measurable`, and the reason names the filter.
+- [ ] `calculateRT60Bands` has the same guard and a production caller, or is removed.
+- [ ] The ticket-12 tests from `.scratch/trustworthy-advice/` pass unchanged.
+- [ ] The docs state when a band is not measurable.
+- [ ] The full suite and lint pass.
+
+## Comments
+
+- Re-run at `ce834ac`: a 0.3 s room with the decay 5–20 dB above the noise reads 3.8–8.5 s at `high` confidence, with `usable_decay_db` 300 and the noise floor `not_measurable`.
+- The band-leak figures were measured during the comparison against the built `dist/`; `src/analysis/decay.ts` has not changed since.
+- REW can compute band decay itself ("Generate RT60", with a filter order and reverse filtering). Using it is left for later because it needs the live path.
