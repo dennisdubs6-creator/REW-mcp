@@ -69,7 +69,11 @@ export const DETECTION_THRESHOLDS = {
  * - A half-depth point is resolved when the baseline on its side lies at
  *   least `resolved_half_widths` feature half-widths away. Otherwise (the data
  *   end too close to the feature, or never return to half depth) the Q is
- *   'undetermined' and the frequency is the extremum's.
+ *   'undetermined'.
+ * - The flanks leave out every other peak and null's own exclusion window
+ *   (found at the default thresholds), so a neighbour does not move the baseline.
+ * - The reported frequency is the extremum: the midpoint of the feature's top,
+ *   the points within `top_depth_fraction` of its depth of the extreme level.
  * - Near either end of the data the exclusion shrinks to leave a twelfth of
  *   an octave of flank; candidates within a sixth of an octave of an end are
  *   not assessed.
@@ -82,7 +86,8 @@ export const DETECTION_BASELINE = {
   exclusion_feature_widths: 4,
   baseline_iterations: 3,
   max_baseline_slope_db_per_octave: 3,
-  resolved_half_widths: 1.5
+  resolved_half_widths: 1.5,
+  top_depth_fraction: 0.15
 } as const;
 
 /**

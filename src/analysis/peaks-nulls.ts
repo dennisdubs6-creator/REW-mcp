@@ -93,28 +93,86 @@ function smoothOctaves(frequencies: number[], spl: number[], widthOctaves: numbe
   });
 }
 
-function median(values: number[]): number {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = sorted.length >> 1;
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+/** The `k`-th smallest of `values` (0-based), reordering `values` in place (quickselect). */
+function selectKth(values: number[], k: number): number {
+  let lo = 0;
+  let hi = values.length - 1;
+  while (lo < hi) {
+    const pivot = values[(lo + hi) >> 1];
+    let i = lo;
+    let j = hi;
+    while (i <= j) {
+      while (values[i] < pivot) i++;
+      while (values[j] > pivot) j--;
+      if (i <= j) {
+        [values[i], values[j]] = [values[j], values[i]];
+        i++;
+        j--;
+      }
+    }
+    if (k <= j) hi = j;
+    else if (k >= i) lo = i;
+    else break;
+  }
+  return values[k];
 }
 
-/** Median level and median log-frequency of the points between `fromHz` and `toHz`; null when empty. */
+/** Median of `values`, reordering them in place. */
+function medianInPlace(values: number[]): number {
+  const mid = values.length >> 1;
+  const upper = selectKth(values, mid);
+  return values.length % 2 ? upper : (selectKth(values, mid - 1) + upper) / 2;
+}
+
+/** Index of the first frequency ≥ `hz`, or > `hz` when `strictly` (frequencies ascending). */
+function firstIndexFrom(frequencies: number[], hz: number, strictly = false): number {
+  let lo = 0;
+  let hi = frequencies.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (frequencies[mid] < hz || (strictly && frequencies[mid] === hz)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** A frequency range (Hz) that flanks leave out: another feature's own region. */
+type Mask = [number, number];
+
+/**
+ * Most points a flank's median is taken over. A denser flank (a linear-spaced
+ * export holds thousands of points per octave at the top) is read at an even
+ * stride through its points, which keeps the statistic and bounds the work.
+ */
+const MAX_FLANK_POINTS = 256;
+
+/**
+ * Median level and median log-frequency of the points between `fromHz` and
+ * `toHz`, leaving out points inside `masks` unless that leaves none; null
+ * when the range holds no data.
+ */
 function flankLevel(
   frequencies: number[],
   spl: number[],
   fromHz: number,
-  toHz: number
+  toHz: number,
+  masks: readonly Mask[] = []
 ): { octave: number; level: number } | null {
-  const levels: number[] = [];
-  const octaves: number[] = [];
-  for (let i = 0; i < frequencies.length; i++) {
-    if (frequencies[i] >= fromHz && frequencies[i] <= toHz) {
-      levels.push(spl[i]);
-      octaves.push(log2(frequencies[i]));
-    }
-  }
-  return levels.length > 0 ? { octave: median(octaves), level: median(levels) } : null;
+  const from = firstIndexFrom(frequencies, fromHz);
+  const to = firstIndexFrom(frequencies, toHz, true) - 1;
+  if (to < from) return null;
+  const stride = Math.ceil((to - from + 1) / MAX_FLANK_POINTS);
+  const all: number[] = [];
+  for (let i = from; i <= to; i += stride) all.push(i);
+  const inMask = (i: number): boolean => masks.some(([low, high]) => frequencies[i] >= low && frequencies[i] <= high);
+  const unmasked = masks.length > 0 ? all.filter(i => !inMask(i)) : all;
+  const indices = unmasked.length > 0 ? unmasked : all;
+  // The indices ascend with frequency, so the median octave is the middle one.
+  const mid = indices.length >> 1;
+  const octave = indices.length % 2
+    ? log2(frequencies[indices[mid]])
+    : (log2(frequencies[indices[mid - 1]]) + log2(frequencies[indices[mid]])) / 2;
+  return { octave, level: medianInPlace(indices.map(i => spl[i])) };
 }
 
 /** The baseline at a candidate and the flank levels it was drawn through. */
@@ -152,27 +210,32 @@ function exclusionFor(frequencies: number[], centreHz: number, halfWidth: number
 /**
  * Baseline around `centreHz`: the straight line (in log frequency) through the
  * median levels of the two flanks outside the excluded region, its slope
- * limited to a plausible tilt. Null when a flank holds no data.
+ * limited to a plausible tilt. A flank leaves out the `masks` (other
+ * features' own regions) unless nothing else is left in it. Null when a flank
+ * holds no data.
  */
 function flankBaseline(
   frequencies: number[],
   spl: number[],
   centreHz: number,
   level: number,
-  exclusion: Exclusion
+  exclusion: Exclusion,
+  masks: readonly Mask[] = []
 ): Baseline | null {
   const width = DETECTION_BASELINE.flank_width_octaves;
   const lower = flankLevel(
     frequencies,
     spl,
     centreHz / Math.pow(2, exclusion.below + width),
-    centreHz / Math.pow(2, exclusion.below)
+    centreHz / Math.pow(2, exclusion.below),
+    masks
   );
   const upper = flankLevel(
     frequencies,
     spl,
     centreHz * Math.pow(2, exclusion.above),
-    centreHz * Math.pow(2, exclusion.above + width)
+    centreHz * Math.pow(2, exclusion.above + width),
+    masks
   );
   if (lower && upper) {
     const maxSlope = DETECTION_BASELINE.max_baseline_slope_db_per_octave;
@@ -218,6 +281,44 @@ function halfDepthPoint(
 }
 
 /**
+ * Frequency of a feature's extremum: the midpoint (in log frequency) of its
+ * top, the run of points around the extreme point at `index` that lie within
+ * `top_depth_fraction` of the deviation of the extreme level, its ends
+ * interpolated between points. Ripple on the top is averaged instead of
+ * picked, and on an asymmetric feature the top sits at the extremum, not
+ * between the half-depth points. A dip inside the top (the curve climbing
+ * back by half that margin) ends it, so two peaks are never reported at the
+ * dip between them.
+ */
+function topCentreHz(frequencies: number[], spl: number[], index: number, deviation: number): number {
+  const sign = Math.sign(deviation);
+  const margin = DETECTION_BASELINE.top_depth_fraction * Math.abs(deviation);
+  const extreme = sign * spl[index];
+  const edgeOctave = (direction: 1 | -1): number => {
+    let lowest = extreme;
+    let lowestAt = index;
+    let last = index;
+    for (let i = index + direction; i >= 0 && i < frequencies.length; i += direction) {
+      const here = sign * spl[i];
+      if (here <= extreme - margin) {
+        const above = sign * spl[last];
+        const t = (above - (extreme - margin)) / (above - here);
+        return log2(frequencies[last]) + t * (log2(frequencies[i]) - log2(frequencies[last]));
+      }
+      if (here < lowest) {
+        lowest = here;
+        lowestAt = i;
+      } else if (here - lowest > margin / 2) {
+        return log2(frequencies[lowestAt]);
+      }
+      last = i;
+    }
+    return log2(frequencies[last]);
+  };
+  return Math.pow(2, (edgeOctave(-1) + edgeOctave(1)) / 2);
+}
+
+/**
  * Measure the candidate extremum at `index` against a baseline that excludes
  * the feature itself. The exclusion grows to the feature's own width over a
  * few passes, so broad features are not measured against their own skirts.
@@ -225,13 +326,21 @@ function halfDepthPoint(
  * `requiredDb`, so a level that is not a feature never reaches out to a
  * distant, unrelated baseline.
  */
-function measureFeature(frequencies: number[], spl: number[], index: number, requiredDb: number): Feature | null {
+function measureFeature(
+  frequencies: number[],
+  spl: number[],
+  index: number,
+  requiredDb: number,
+  masks: readonly Mask[] = []
+): Feature | null {
   const centreHz = frequencies[index];
   let exclusion = exclusionFor(frequencies, centreHz, 0);
   let feature: Feature | null = null;
+  // A neighbour's region is left out of the flanks; one that contains this candidate is its own (or the one it sits on).
+  const neighbours = masks.filter(([low, high]) => centreHz < low || centreHz > high);
 
   for (let pass = 0; pass < DETECTION_BASELINE.baseline_iterations; pass++) {
-    const baseline = flankBaseline(frequencies, spl, centreHz, spl[index], exclusion);
+    const baseline = flankBaseline(frequencies, spl, centreHz, spl[index], exclusion, neighbours);
     if (!baseline) return feature;
 
     const deviation = spl[index] - baseline.at(centreHz);
@@ -256,16 +365,15 @@ function measureFeature(frequencies: number[], spl: number[], index: number, req
       lowerHz ?? centreHz / Math.pow(2, halfWidth),
       upperHz ?? centreHz * Math.pow(2, halfWidth)
     ];
-    // Centre of a resolved feature: the geometric mean of its half-depth
-    // points, which ripple on the top of the feature barely moves.
-    const featureHz = bothResolved ? Math.sqrt(bandHz[0] * bandHz[1]) : centreHz;
+    // Q is measured at half depth, about the geometric mean of the half-depth points.
+    const halfDepthCentreHz = Math.sqrt(bandHz[0] * bandHz[1]);
 
     feature = {
-      frequency_hz: featureHz,
+      frequency_hz: topCentreHz(frequencies, spl, index, deviation),
       level_db: spl[index],
       deviation_db: deviation,
       prominence_db: sign * Math.min(...baseline.flank_levels.map(level => sign * (spl[index] - level))),
-      q_factor: bothResolved ? featureHz / (bandHz[1] - bandHz[0]) : 'undetermined',
+      q_factor: bothResolved ? halfDepthCentreHz / (bandHz[1] - bandHz[0]) : 'undetermined',
       band_hz: bandHz
     };
 
@@ -346,7 +454,8 @@ function detectFeatures(
   kind: FeatureKind,
   thresholdDb: number,
   minHz: number,
-  maxHz: number
+  maxHz: number,
+  masks: readonly Mask[] = []
 ): Feature[] {
   const { frequencies_hz: f, spl_db: spl } = fr;
   const smoothed = smoothOctaves(f, spl, DETECTION_BASELINE.light_smoothing_octaves);
@@ -365,7 +474,7 @@ function detectFeatures(
     // Read the level from the unsmoothed data: the most extreme point under the smoothing window.
     const index = extremeIndexNear(f, spl, i, sign, lowest, highest);
     const required = Math.abs(thresholdDb);
-    const feature = measureFeature(f, spl, index, required);
+    const feature = measureFeature(f, spl, index, required, masks);
     if (!feature) continue;
     // It must reach the threshold against its baseline and stand out from each flank by half of it.
     if (sign * feature.deviation_db >= required && sign * feature.prominence_db >= required / 2) candidates.push(feature);
@@ -382,6 +491,26 @@ function detectFeatures(
     if (!overlaps) kept.push(candidate);
   }
   return kept.sort((a, b) => a.frequency_hz - b.frequency_hz);
+}
+
+/**
+ * The region of every peak and null in `fr` (each one's own exclusion
+ * window), found over the whole data at the default thresholds. Detection
+ * leaves these out of a candidate's flanks, so a neighbouring feature does
+ * not move its baseline.
+ */
+function neighbourMasks(fr: FrequencyResponseData): Mask[] {
+  const f = fr.frequencies_hz;
+  const features = [
+    ...detectFeatures(fr, 'peak', DETECTION_THRESHOLDS.peak_db, 0, Infinity),
+    ...detectFeatures(fr, 'null', DETECTION_THRESHOLDS.null_db, 0, Infinity)
+  ];
+  return features.map(feature => {
+    const hz = feature.frequency_hz;
+    const halfWidth = Math.max(log2(hz / feature.band_hz[0]), log2(feature.band_hz[1] / hz), 0);
+    const window = exclusionFor(f, hz, halfWidth);
+    return [hz / Math.pow(2, window.below), hz * Math.pow(2, window.above)];
+  });
 }
 
 /**
@@ -442,7 +571,7 @@ export function detectPeaks(
   const minFreq = options.min_frequency_hz ?? FREQUENCY_RANGES.full[0];
   const maxFreq = options.max_frequency_hz ?? FREQUENCY_RANGES.full[1];
   
-  return detectFeatures(fr, 'peak', threshold, minFreq, maxFreq).map(p => ({
+  return detectFeatures(fr, 'peak', threshold, minFreq, maxFreq, neighbourMasks(fr)).map(p => ({
     frequency_hz: p.frequency_hz,
     level_db: p.level_db,
     deviation_db: p.deviation_db,
@@ -467,7 +596,7 @@ export function detectNulls(
   const minFreq = options.min_frequency_hz ?? FREQUENCY_RANGES.full[0];
   const maxFreq = options.max_frequency_hz ?? FREQUENCY_RANGES.full[1];
   
-  return detectFeatures(fr, 'null', threshold, minFreq, maxFreq).map(n => ({
+  return detectFeatures(fr, 'null', threshold, minFreq, maxFreq, neighbourMasks(fr)).map(n => ({
     frequency_hz: n.frequency_hz,
     level_db: n.level_db,
     depth_db: Math.abs(n.deviation_db),

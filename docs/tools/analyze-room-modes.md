@@ -519,7 +519,8 @@ In short:
    below and above the candidate. The window starts at ±1/4 octave and is
    widened to 4 × the feature's half-depth half-width (up to 2 octaves), so a
    broad feature is measured at its true depth rather than against its own
-   skirts.
+   skirts. The flanks leave out the other peaks and nulls, so a neighbour does
+   not change the depth.
 3. **Acceptance.** The deviation must reach the threshold (default ≥ +3 dB for
    a peak, ≤ −3 dB for a null; overridable with `analysis_options`), and the
    candidate must stand out from each flank by at least half the threshold. A
@@ -527,6 +528,9 @@ In short:
 4. **Q** is the parametric-EQ Q from the half-depth points. When a half-depth
    point is not resolved inside the data, `q_factor` is `"undetermined"` and
    the depth is a lower bound; no bandwidth is assumed.
+5. **Frequency** (`frequency_hz`) is the extremum: the middle of the feature's
+   top (the points within 15% of its depth of the extreme level), not the
+   midpoint of the half-depth points.
 
 ### Theoretical Mode Calculation
 

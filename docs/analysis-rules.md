@@ -172,6 +172,14 @@ The parameters below are `DETECTION_BASELINE` in `src/analysis/rules.ts`.
    depth. Its slope is limited to 3 dB/octave: past that (a speaker's roll-off
    knee) the line pivots on the flank whose level is nearer the candidate's,
    so a peak just above a roll-off is not measured from the bottom of the slope.
+   A flank leaves out every *other* peak and null's own region (its exclusion
+   window, from a first detection over the whole data at the default ±3 dB
+   thresholds), unless that leaves the flank empty; a region that contains the
+   candidate is not left out (it is the candidate itself, or the feature it
+   sits on). So a neighbour does not move the baseline: a +9 dB, Q 8 peak at
+   63 Hz reads 8.9 dB with a 15 dB null at 110 Hz beside it (10.9 dB before
+   neighbours were left out), 8.7 dB alone. A flank denser than 256 points (a
+   linear-spaced export) takes its median over an even stride of 256 of them.
 3. **Exclusion window.** The first pass excludes ±1/4 octave. Each further
    pass (3 in all) sets the exclusion to 4 × the feature's half-depth
    half-width (the wider side), between 1/4 and 2 octaves, and never so wide
@@ -186,9 +194,17 @@ The parameters below are `DETECTION_BASELINE` in `src/analysis/rules.ts`.
    that lies inside an already reported feature's half-depth band (or contains
    it) is the same feature and is dropped. Ripple on top of a peak gives one
    report, not several.
-6. **Frequency.** The geometric mean of the two half-depth points (ripple on
-   the feature's top barely moves it); when Q is undetermined, the frequency of
-   the extreme point.
+6. **Frequency.** The reported frequency is the feature's **extremum**: the
+   midpoint (in log frequency) of its top, the run of points either side of
+   the extreme point that lie within 15% of the feature's depth of the extreme
+   level (`top_depth_fraction`), each end interpolated between points. On a
+   symmetric feature that is its centre; on an asymmetric one (a room mode) it
+   is where the curve is highest, not the midpoint of the half-depth points,
+   which lands several percent to one side. Ripple on the top is averaged, not
+   picked. The top ends early at a dip, where the curve climbs back by half of
+   that 15% margin, so two close peaks are never reported at the dip between
+   them; they are reported as one feature at the higher top unless one lies
+   outside the other's half-depth band (step 5).
 
 ```python
 def detect(f, spl, kind, threshold_db=3.0):
@@ -209,15 +225,18 @@ def detect(f, spl, kind, threshold_db=3.0):
                 break
             exclusion = clamp_to_data(clamp(4 * half_width, 0.25, 2.0))
         if sign * deviation >= threshold_db and prominence(c) >= threshold_db / 2:
-            found.append(feature(c, deviation, f_lo, f_hi))
+            found.append(feature(top_centre(c, 0.15 * abs(deviation)), deviation, f_lo, f_hi))
     return one_per_feature(found)                   # deepest first
+# Flanks leave out the regions of the peaks and nulls a first pass of
+# detect() (without that step, at ±3 dB) finds elsewhere in the data.
 ```
 
 ### Q Factor Estimation
 
 Q is measured at the **half-depth points**, where the response returns halfway
 from the extreme to the baseline (the parametric-EQ definition, for peaks and
-nulls alike):
+nulls alike). Its centre is the half-depth points' geometric mean, not the
+reported frequency (step 6), so a symmetric feature's Q is unchanged:
 
 ```
 Q = f_centre / (f_upper − f_lower),   f_centre = sqrt(f_lower · f_upper)
@@ -249,11 +268,18 @@ may be missing or read shallower than they are.
 | 10 dB peak, Q 2, at 50 Hz | 9.4 dB |
 | 10 dB peak, Q 1, at 50 / 500 Hz | 8.4 / 9.5 dB |
 | 12 dB peak, Q 3, with ±1.5 dB ripple | one peak, within 3.5% of its frequency, Q 2.8–5.4 |
+| +9 dB peak, Q 8, at 63 Hz with a 15 dB, Q 8 null at 110 Hz | 8.9 dB at 63.0 Hz; the null 15.4 dB |
+| Modal sum of a 5 × 4 × 2.5 m room (96 points per octave) | every peak within 0.5% of a local maximum of the curve |
+| Peaks at 132.6 and 137.5 Hz, Q 25–40, with a dip between | each reported peak within 1% of a maximum, never at the dip |
+| Symmetric peaks and nulls above | frequency within 0.5% of the centre |
+| 32,768 linear-spaced points, 0.73 Hz to 24 kHz | `rew_analyze_room` in about 0.5 s (15 s before the flank median was bounded) |
 | Flat, ±1–2 dB/oct tilt, LR4/Butterworth high- and low-pass | no peaks or nulls |
 
 `src/ticket-05-true-depth-peaks-nulls.test.ts` asserts them at the tool seam
 (15 dB null within 1 dB, 10 dB Q 2 peak within 1 dB, ripple case within 4% and
-Q between 1.5 and 6, no features on the smooth responses).
+Q between 1.5 and 6, no features on the smooth responses);
+`src/ticket-cf-06-feature-frequency-and-baseline.test.ts` asserts the
+neighbour, modal-sum, close-peak and timing rows (under 2 s).
 
 ### Peak Classification
 
