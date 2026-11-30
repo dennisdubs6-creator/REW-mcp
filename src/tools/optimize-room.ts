@@ -153,6 +153,7 @@ export interface TreatmentSummary {
   reflections_weaker: number;
   reflections_unchanged: number;
   reflections_stronger: number;
+  reflections_not_measurable: number;
 }
 
 export interface ValidateTreatmentResult extends TreatmentComparison, GuardrailFields {
@@ -627,15 +628,20 @@ function validateTreatmentAction(input: OptimizeRoomInput): ToolResponse<Validat
       }
       found.push(m);
     }
-    if (new Set(found.map(m => m.id)).size < found.length) {
-      return { status: 'error', error_type: 'validation_error', message: 'A measurement was given twice for one position; before, after and return must be different measurements' };
-    }
     measurements.push(...found);
     positions.push({
       before: found[0].impulse_response!,
       after: found[1].impulse_response!,
       ...(found[2] && { returned: found[2].impulse_response! })
     });
+  }
+  if (new Set(measurements.map(m => m.id)).size < measurements.length) {
+    return {
+      status: 'error',
+      error_type: 'validation_error',
+      message: 'A measurement was given twice; before, after and return must be different measurements, and so must the positions',
+      suggestion: 'Give each measurement once: the same one counted twice adds no evidence'
+    };
   }
   const speakers = [...new Set(measurements.map(m => m.metadata.speaker_id))];
   if (speakers.length > 1) {
@@ -658,7 +664,8 @@ function validateTreatmentAction(input: OptimizeRoomInput): ToolResponse<Validat
     decay_not_measurable: decayOf('not_measurable').length,
     reflections_weaker: reflectionsOf('weaker'),
     reflections_unchanged: reflectionsOf('unchanged'),
-    reflections_stronger: reflectionsOf('stronger')
+    reflections_stronger: reflectionsOf('stronger'),
+    reflections_not_measurable: reflectionsOf('not_measurable')
   };
 
   const changed = [...comparison.decay, ...reflections].filter(x => 'attribution' in x && x.attribution !== undefined);
@@ -672,7 +679,8 @@ function validateTreatmentAction(input: OptimizeRoomInput): ToolResponse<Validat
     (counts.decay_not_measurable > 0 ? `Not measurable: ${bands('not_measurable')}. ` : '') +
     (Array.isArray(comparison.reflections)
       ? reflections.length > 0
-        ? `Of ${reflections.length} early reflection(s), ${counts.reflections_weaker} weaker, ${counts.reflections_unchanged} unchanged, ${counts.reflections_stronger} stronger. `
+        ? `Of ${reflections.length} early reflection(s), ${counts.reflections_weaker} weaker, ${counts.reflections_unchanged} unchanged, ${counts.reflections_stronger} stronger` +
+          (counts.reflections_not_measurable > 0 ? `, ${counts.reflections_not_measurable} not measurable. ` : '. ')
         : 'The before-measurement has no early reflection to follow. '
       : `Reflections were not compared: ${comparison.reflections.reason} `) +
     (notAttributed > 0 ? `${notAttributed} of the differences did not go away when the change was undone, so the change is not shown to have made them.` : '');
@@ -689,7 +697,7 @@ function validateTreatmentAction(input: OptimizeRoomInput): ToolResponse<Validat
         'with that much scatter. Measuring the same few microphone positions before and after (additional_positions) narrows it.'
     ));
   }
-  if (reflections.length > 0) {
+  if (counts.reflections_weaker + counts.reflections_unchanged + counts.reflections_stronger > 0) {
     gaps.push(limitation(
       'reflection_repeatability_assumed',
       `A reflection counts as changed from ${TREATMENT_VALIDATION.reflection_unchanged_db} dB, an assumed figure: how much its level ` +
@@ -709,7 +717,11 @@ function validateTreatmentAction(input: OptimizeRoomInput): ToolResponse<Validat
   const attributed = improvements.filter(x => 'attribution' in x && x.attribution === 'attributed').length;
   const worse = counts.decay_longer + counts.reflections_stronger;
   let next_action: string;
-  if (improvements.length === 0) {
+  if (comparison.decay.every(b => b.verdict === 'not_measurable') && reflections.every(r => r.verdict === 'not_measurable')) {
+    next_action = 'Nothing could be compared. Measure again with a louder or longer sweep in a quieter room, before and after.';
+  } else if (improvements.length === 0 && worse > 0) {
+    next_action = 'Worse and nowhere better: undo the change, or try a different place.';
+  } else if (improvements.length === 0) {
     next_action = 'No measurable improvement. Try more of it, or a different place, or measure at several positions to see smaller changes.';
   } else if (worse > 0) {
     next_action = 'Better in some places and worse in others: look at each before deciding to keep it.';

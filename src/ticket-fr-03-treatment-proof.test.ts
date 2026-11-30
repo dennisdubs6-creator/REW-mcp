@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { buildImpulseResponse, startRewServer, type ReflectionSpec, type RewTestServer, type ToolJson } from './test-support/index.js';
+import { buildFrequencyResponse, buildImpulseResponse, startRewServer, type ReflectionSpec, type RewTestServer, type ToolJson } from './test-support/index.js';
 import { compareTreatment, type TreatmentPosition } from './optimization/treatment.js';
 import type { ImpulseResponseData } from './types/index.js';
 
@@ -76,6 +76,13 @@ describe('decay', () => {
     expect(detected(4)).toBeGreaterThan(one);
   }, 60000);
 
+  it('that got longer is worse, and is not answered with more of the same', async () => {
+    const quietTail = (t60Seconds: number, seed: number) => buildImpulseResponse({ t60Seconds, seed, noiseFloorDb: -95, tailLevelDb: -34 });
+    const out = await validate(quietTail(0.35, 2), quietTail(0.9, 1));
+    expect(band(out, 500).verdict).toBe('longer');
+    expect(out.next_action).toMatch(/Worse/);
+  });
+
   it('a measurement too noisy to read is not measurable, never unchanged', async () => {
     const noisy = buildImpulseResponse({ t60Seconds: 0.5, seed: 8, noiseFloorDb: -35, tailLevelDb: -22 });
     const out = await validate(fixture(0.8, 1), noisy);
@@ -118,6 +125,24 @@ describe('reflections', () => {
   });
 });
 
+describe('the same room measured the same', () => {
+  it('shows no reflection change, even where two arrivals lie within the reading window', () => {
+    const f = buildImpulseResponse({ t60Seconds: 0.4, seed: 1, tailLevelDb: -40, reflections: [{ delayMs: 3, levelDb: -12 }, { delayMs: 3.4, levelDb: -5 }, { delayMs: 3.2, levelDb: -8 }] });
+    const same = { samples: f.samples, sample_rate_hz: 48000, peak_index: f.truth.peakIndex, start_time_s: 0, duration_s: 1 };
+    const { reflections } = compareTreatment([{ before: same, after: same }]);
+    expect(Array.isArray(reflections) && reflections.length).toBeGreaterThan(0);
+    expect((reflections as Array<{ verdict: string }>).every(r => r.verdict === 'unchanged')).toBe(true);
+  });
+
+  it('a silent response is not measurable', () => {
+    const before = ir(0.4, 1);
+    const silent = { ...before, samples: before.samples.map(() => 0) };
+    const { decay, reflections } = compareTreatment([{ before, after: silent }]);
+    expect(decay.every(b => b.verdict === 'not_measurable')).toBe(true);
+    expect((reflections as Array<{ verdict: string }>).every(r => r.verdict === 'not_measurable')).toBe(true);
+  });
+});
+
 describe('what it refuses', () => {
   it('different speakers, a measurement given twice, and one without an impulse response', async () => {
     const left = await rew.ingest(fixture(0.5, 1));
@@ -126,5 +151,12 @@ describe('what it refuses', () => {
     expect((await call({ pre_measurement_id: left, measurement_id: right })).json.message).toMatch(/different speakers/);
     expect((await call({ pre_measurement_id: left, measurement_id: left })).json.message).toMatch(/given twice/);
     expect((await call({ measurement_id: left })).json.message).toMatch(/pre_measurement_id/);
+    const after = await rew.ingest(fixture(0.3, 3));
+    const repeated = await call({
+      pre_measurement_id: left, measurement_id: after, additional_positions: [{ pre_measurement_id: left, measurement_id: after }]
+    });
+    expect(repeated.json.message).toMatch(/given twice/);
+    const responseOnly = await rew.ingest(buildFrequencyResponse({}));
+    expect((await call({ pre_measurement_id: left, measurement_id: responseOnly })).json.message).toMatch(/no impulse response/);
   });
 });

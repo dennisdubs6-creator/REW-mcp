@@ -273,10 +273,11 @@ export function detectReflections(
 
 /**
  * The level `delayMs` after the direct sound, dB relative to it: the largest
- * value of the trace {@link detectReflections} picks from, within
- * `windowMs` either side. Unlike a detected reflection it need not be a peak
- * or reach a threshold, so it says how strong what is left there is. Null when
- * the delay lies in the blanked time after the direct sound or past the data.
+ * |sample| within `windowMs` either side. Unlike a detected reflection it need
+ * not be a peak or reach a threshold, so it says how strong what is left there
+ * is. Null when the delay lies in the blanked time after the direct sound or
+ * past the data, the response is silent, or it is band-limited (its own ringing
+ * cannot be told from a reflection).
  */
 export function levelAtDelay(ir: ImpulseResponseData, delayMs: number, windowMs: number): number | null {
   const { samples, sample_rate_hz } = ir;
@@ -284,15 +285,12 @@ export function levelAtDelay(ir: ImpulseResponseData, delayMs: number, windowMs:
   const peakIndex = findDirectSound(ir).peak_sample_index;
   const search = reflectionSearch(ir);
   const toSamples = (ms: number): number => Math.round((ms / 1000) * sample_rate_hz);
-  const trace = search.method === 'envelope' && search.upper_band_edge_hz !== null
-    ? envelopeTrace(ir, peakIndex, peakIndex + toSamples(delayMs + windowMs) + 2, search.upper_band_edge_hz)
-    : sampleTrace(samples, peakIndex);
-  const first = trace.directIndex + toSamples(delayMs - windowMs);
-  const last = trace.directIndex + toSamples(delayMs + windowMs);
-  if (delayMs - windowMs < search.blanking_ms || last > trace.lastIndex) return null;
+  const last = peakIndex + toSamples(delayMs + windowMs);
+  const direct = Math.abs(samples[peakIndex]);
+  if (search.band_limited || direct === 0 || delayMs - windowMs < search.blanking_ms || last >= samples.length) return null;
   let largest = 0;
-  for (let i = first; i <= last; i++) largest = Math.max(largest, trace.levelAt(i));
-  return 20 * Math.log10(largest + 1e-10) - 20 * Math.log10(trace.directLevel + 1e-10);
+  for (let i = peakIndex + toSamples(delayMs - windowMs); i <= last; i++) largest = Math.max(largest, Math.abs(samples[i]));
+  return 20 * Math.log10(largest + 1e-10) - 20 * Math.log10(direct + 1e-10);
 }
 
 /**

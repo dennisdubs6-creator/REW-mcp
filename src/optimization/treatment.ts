@@ -92,10 +92,10 @@ function attributionOf(
 
 type Measured = Extract<DecayEstimate, { status: 'measured' }>;
 
-/** Every impulse response of a position read in the band by one method, or why not. */
-function readPosition(position: TreatmentPosition, centreHz: number): Measured[] | string {
+/** Every impulse response of a position read in the band by one method (`order`, first choice first), or why not. */
+function readPosition(position: TreatmentPosition, centreHz: number, first: readonly DecayMethod[] = ['t30', 't20']): Measured[] | string {
   const irs = [position.before, position.after, ...(position.returned ? [position.returned] : [])];
-  let order: readonly DecayMethod[] = ['t30', 't20'];
+  let order = first;
   for (let pass = 0; pass < 2; pass++) {
     const readings: Measured[] = [];
     for (const ir of irs) {
@@ -128,9 +128,10 @@ function compareDecayBand(positions: TreatmentPosition[], centreHz: number): Tre
   if (measured.length === 0) {
     return { center_hz: centreHz, verdict: 'not_measurable', reason: read.find(r => typeof r === 'string') ?? 'No position could be read' };
   }
-  // Positions read by one method only, the one most of them allow
-  const byT30 = measured.filter(r => r[0].method === 't30');
-  const used = byT30.length * 2 >= measured.length ? byT30 : measured.filter(r => r[0].method === 't20');
+  // One method for every position: T20 throughout when any of them needs it
+  const used = new Set(measured.map(r => r[0].method)).size === 1
+    ? measured
+    : positions.map(p => readPosition(p, centreHz, ['t20'])).filter((r): r is Measured[] => typeof r !== 'string');
   const before = meanReading(used.map(r => r[0]));
   const after = meanReading(used.map(r => r[1]));
   const returned = used.every(r => r.length === 3) ? meanReading(used.map(r => r[2])) : undefined;
@@ -166,11 +167,13 @@ function compareReflections({ before, after, returned }: TreatmentPosition): Tre
     .slice(0, max_reflections)
     .sort((a, b) => a.delay_ms - b.delay_ms)
     .map((reflection): TreatmentReflection => {
-      const { delay_ms, level_relative_db: beforeDb } = reflection;
+      const { delay_ms } = reflection;
+      // Every measurement read the same way, the before one too
+      const beforeDb = levelAtDelay(before, delay_ms, window);
       const afterDb = levelAtDelay(after, delay_ms, window);
       const returnedDb = returned ? levelAtDelay(returned, delay_ms, window) : undefined;
-      if (afterDb === null || returnedDb === null) {
-        return { delay_ms, verdict: 'not_measurable', reason: 'The delay is too close to the direct sound, or past the end of the data, to read it again.' };
+      if (beforeDb === null || afterDb === null || returnedDb === null) {
+        return { delay_ms, verdict: 'not_measurable', reason: 'The delay is too close to the direct sound, past the end of the data, or in a silent response, so it cannot be read in every measurement.' };
       }
       const changed = direction(beforeDb, afterDb, bound);
       const attribution = attributionOf(

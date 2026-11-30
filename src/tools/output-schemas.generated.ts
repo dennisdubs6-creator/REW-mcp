@@ -8146,6 +8146,9 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           },
           "reflections_stronger": {
             "type": "number"
+          },
+          "reflections_not_measurable": {
+            "type": "number"
           }
         },
         "required": [
@@ -8155,7 +8158,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "decay_not_measurable",
           "reflections_weaker",
           "reflections_unchanged",
-          "reflections_stronger"
+          "reflections_stronger",
+          "reflections_not_measurable"
         ]
       },
       "ValidateTreatmentResult": {
