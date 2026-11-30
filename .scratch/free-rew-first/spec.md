@@ -30,4 +30,4 @@ Every feature keeps the project's rule: no cause the data does not support, no i
 
 ## Out of scope
 
-A one-number room score, photo-to-layout, a treatment shopping shortlist (each is confident output with no measurement behind it). Package and registry names: comparison-findings ticket 16 is still `needs-info`.
+A one-number room score, photo-to-layout, a treatment shopping shortlist (each is confident output with no measurement behind it). Package and registry names: comparison-findings ticket 16 is `wontfix`, because this fork is not being published.

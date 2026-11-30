@@ -208,7 +208,6 @@ export interface AnalysisComparisonCompletePayload {
   overall_assessment: {
     verdict: AssessmentVerdict;
     confidence: Confidence;
-    improvement_score: number;
     summary: {
       bands_improved: number;
       bands_regressed: number;

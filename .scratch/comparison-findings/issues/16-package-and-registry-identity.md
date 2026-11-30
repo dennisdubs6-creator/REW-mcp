@@ -6,7 +6,7 @@ See `.scratch/comparison-findings/spec.md`: "Problem Statement" group 4.
 
 **Blocked by:** none
 
-**Status:** needs-info
+**Status:** wontfix
 
 Questions for the user:
 
@@ -34,3 +34,4 @@ Questions for the user:
 
 - The original's npm 1.0.0 is the only published version. It has dot-named tools, which Claude Code rejects.
 - Publishing as an MCP bundle to the official registry is how `daredoole/audio-calibration-mcp` is listed; no other REW server is.
+- Closed on 2026-11-30: the user will not publish this fork; it is for their own use for now. The questions above come back if that changes.

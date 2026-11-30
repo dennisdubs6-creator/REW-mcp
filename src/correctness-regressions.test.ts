@@ -707,7 +707,11 @@ describe('Correctness Regressions (Top 10 Failure Categories)', () => {
         frequency_range_hz: [25000, 30000]
       });
       expect(outOfRange.status).toBe('success');
-      expect(Number.isNaN(outOfRange.data!.overall_assessment.improvement_score)).toBe(false);
+      expect(outOfRange.data!.overall_assessment).toEqual({
+        verdict: 'unchanged',
+        confidence: 'low',
+        summary: { bands_improved: 0, bands_regressed: 0, bands_unchanged: 0 }
+      });
     });
 
     it('classifies worsening from 0 dB or beyond threshold as worsened and supports sbir', () => {

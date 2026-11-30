@@ -34,7 +34,6 @@ export type CompareInput = z.infer<typeof CompareInputSchema>;
 export interface ComparisonAssessment {
   verdict: AssessmentVerdict;
   confidence: ConfidenceLevel;
-  improvement_score: number;
   summary: {
     bands_improved: number;
     bands_regressed: number;
@@ -249,14 +248,12 @@ function comparePair(
   else if (improved > 0 && regressed > 0) verdict = 'mixed';
   else verdict = 'unchanged';
 
-  const score = bands.length > 0 ? (improved - regressed) / bands.length : 0;
   return {
     bands,
     without_data: withoutData,
     overall: {
       verdict,
       confidence: bands.length > 0 ? 'high' : 'low',
-      improvement_score: Math.max(0, Math.min(1, (score + 1) / 2)),
       summary: { bands_improved: improved, bands_regressed: regressed, bands_unchanged: unchanged }
     }
   };

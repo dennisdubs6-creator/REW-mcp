@@ -113,7 +113,6 @@ This document provides example LLM interaction patterns and expected MCP server 
   "overall_assessment": {
     "verdict": "improved",
     "confidence": "high",
-    "improvement_score": 0.67,
     "summary": { "bands_improved": 2, "bands_regressed": 0, "bands_unchanged": 4 }
   },
   "analysis_confidence": "high",
@@ -419,7 +418,6 @@ The response has the same shape as any comparison: per-band level and range chan
   "overall_assessment": {
     "verdict": "mixed",
     "confidence": "high",
-    "improvement_score": 0.5,
     "summary": { "bands_improved": 1, "bands_regressed": 1, "bands_unchanged": 4 }
   },
   "analysis_confidence": "high",
