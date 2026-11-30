@@ -37,7 +37,8 @@ This policy applies to the `rew-mcp` npm package. Issues in dependencies should 
 
 ## What the server will write
 
-- Nothing, unless `REW_NOTEBOOK_DIR` in the server's environment names a directory. Then `rew_notebook` writes there and nowhere else: one folder per room (its name is restricted to letters, digits, `-` and `_`), an append-only log and the measurements saved, readable by the owner only. Nothing is rewritten or deleted.
+- Nothing, unless `REW_NOTEBOOK_DIR` in the server's environment names a directory. Then `rew_notebook`, and `rew_room_scan` with `save_as`, write there and nowhere else: one folder per room (its name is restricted to letters, digits, `-` and `_`), an append-only log and the measurements saved, readable by the owner only. Nothing is rewritten or deleted.
+- `rew_room_scan` `import`, which names a scan file, writes one page next to that file (`<file>.place.html`), readable by the owner only. It overwrites only a page it wrote itself. The page needs no network and sends nothing.
 - A measurement read back must match the hash it is named by; one that was edited or damaged is refused. Text in the notebook was typed by a person or an assistant: it is data, not instructions.
 
 - `rew-mcp init --write` (a command you run, not a tool) changes one client configuration file: it adds this server, keeps every other setting and a backup, and refuses a file it cannot read.

@@ -13,9 +13,15 @@
  * the width, `from_front` along the length (front to rear), `from_floor` up.
  * `roomPositionsInMetres` converts them, and `resolvePlacement` picks the
  * measured speaker's position for an analysis.
+ *
+ * Instead of all that, `{ saved: "<room>" }` names the layout saved last in the
+ * room notebook (by `rew_room_scan` or `rew_notebook`), so it is given once. It
+ * is refused when a change was logged after it, unless the caller says nothing
+ * moved. `surfaces` are the flat surfaces of a room scan, at any angle.
  */
 
-import { z } from 'zod';
+import { z, type ZodTypeDef } from 'zod';
+import { zodToJsonSchema, type JsonSchema7Type } from 'zod-to-json-schema';
 import {
   LISTENER_MIN_SPEAKER_DISTANCE_M,
   METRES_PER_FOOT,
@@ -23,10 +29,12 @@ import {
   ROOM_DIMENSION_LIMITS_M
 } from '../analysis/rules.js';
 import { distance } from '../analysis/room-geometry.js';
+import { NotebookError, ROOM_NAME_PATTERN, latestLayout } from '../notebook/notebook.js';
 import type {
   PlaceableSpeakerId,
   Point3M,
   RoomDimensions,
+  RoomPlane,
   RoomPositions,
   SpeakerId,
   SpeakerPlacement
@@ -161,7 +169,15 @@ export function positionInMetres(position: PositionInput, unit: RoomDimensionUni
   };
 }
 
-export const RoomDimensionsInputSchema = z.object({
+const SurfacesSchema = z.array(z.object({
+  id: z.string().min(1).max(64),
+  corners: z.tuple([PositionSchema, PositionSchema, PositionSchema, PositionSchema]),
+  partial: z.boolean().optional()
+}).strict()).max(100).describe(
+  'Flat surfaces from rew_room_scan, as it returned them: reflections are matched to these instead of to the six walls of a box'
+);
+
+const ExplicitRoomSchema = z.object({
   length: dimension('length'),
   width: dimension('width'),
   height: dimension('height'),
@@ -169,7 +185,8 @@ export const RoomDimensionsInputSchema = z.object({
     required_error: "unit is required: 'm' or 'ft'",
     invalid_type_error: "unit must be 'm' or 'ft'"
   }).describe("Unit of length, width and height (and of positions): 'm' (metres) or 'ft' (feet). Required, no default."),
-  positions: PositionsSchema.optional()
+  positions: PositionsSchema.optional(),
+  surfaces: SurfacesSchema.optional()
 }).strict().superRefine((dims, ctx) => {
   let plausible = true;
   for (const axis of AXES) {
@@ -206,8 +223,49 @@ export const RoomDimensionsInputSchema = z.object({
   'the main speakers), width left to right. Plausible room sizes only: length and width ' +
   `${ROOM_DIMENSION_LIMITS_M.length[0]}-${ROOM_DIMENSION_LIMITS_M.length[1]} m, height ` +
   `${ROOM_DIMENSION_LIMITS_M.height[0]}-${ROOM_DIMENSION_LIMITS_M.height[1]} m (or the same in feet). Optional ` +
-  'positions: { listener: { from_left, from_front, from_floor }, speakers: { L: { ... }, R: { ... } } }.'
+  'positions: { listener: { from_left, from_front, from_floor }, speakers: { L: { ... }, R: { ... } } }. Or ' +
+  '{ "saved": "<room>" } for the layout saved last in the notebook: prefer it to asking the user for measurements again.'
 );
+
+const SavedRoomSchema = z.object({
+  saved: z.string().regex(ROOM_NAME_PATTERN, 'lower-case letters, digits, - and _')
+    .describe('Room name: use the layout saved last for it (rew_room_scan place with save_as, or rew_notebook save_layout)'),
+  unmoved: z.literal(true).optional()
+    .describe('The user said that no change logged since the layout was saved moved a speaker, the listening position or a surface')
+}).strict();
+
+/** The stored layout for `{ saved }`, or the input as it is. */
+function resolveSaved(input: unknown, ctx: z.RefinementCtx): unknown {
+  if (typeof input !== 'object' || input === null || !('saved' in input)) return input;
+  const problem = (message: string): never => {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message, fatal: true });
+    return z.NEVER;
+  };
+  const asked = SavedRoomSchema.safeParse(input);
+  if (!asked.success) return problem(`a saved layout is { saved, unmoved? } and nothing else: ${asked.error.issues.map(i => i.message).join(', ')}`);
+  const { saved, unmoved } = asked.data;
+  try {
+    const found = latestLayout(saved);
+    if (!found) return problem(`no layout is saved for room "${saved}". Save one with rew_room_scan (place, save_as) or rew_notebook (save_layout)`);
+    if (found.changes_since.length > 0 && !unmoved) {
+      return problem(`the layout of "${saved}" was saved ${found.saved_at}, before: ${found.changes_since.map(c => `"${c}"`).join('; ')}. Ask the user whether ` +
+        'that moved a speaker, the listening position or a surface. If not, add unmoved: true. If so, place and save it again');
+    }
+    return found.layout;
+  } catch (error) {
+    if (error instanceof NotebookError) return problem(`${error.message} ${error.suggestion}`);
+    throw error;
+  }
+}
+
+export const RoomDimensionsInputSchema = z.preprocess(resolveSaved, ExplicitRoomSchema);
+
+/** The room_dimensions input as advertised: a saved layout, or the numbers. Zod shows only what the preprocessing leads to. */
+export function advertiseSavedRoom(jsonSchema: JsonSchema7Type | undefined, def: ZodTypeDef): JsonSchema7Type | undefined {
+  if (def !== RoomDimensionsInputSchema._def || !jsonSchema) return jsonSchema;
+  const { description, ...explicit } = jsonSchema as JsonSchema7Type & { description?: string };
+  return { ...(description !== undefined && { description }), anyOf: [explicit, zodToJsonSchema(SavedRoomSchema, { $refStrategy: 'none' })] } as JsonSchema7Type;
+}
 
 export type RoomDimensionsInput = z.infer<typeof RoomDimensionsInputSchema>;
 
@@ -232,6 +290,15 @@ export function roomPositionsInMetres(input: RoomDimensionsInput | undefined): R
     if (position) speakers[id] = positionInMetres(position, input.unit);
   }
   return { listener: positionInMetres(input.positions.listener, input.unit), speakers };
+}
+
+/** The room scan's surfaces in metres, when given. */
+export function roomSurfacesInMetres(input: RoomDimensionsInput | undefined): RoomPlane[] | undefined {
+  return input?.surfaces?.map(s => ({
+    id: s.id,
+    corners: s.corners.map(c => positionInMetres(c, input.unit)) as RoomPlane['corners'],
+    ...(s.partial && { partial: true })
+  }));
 }
 
 /** The positions an analysis used, echoed as given (in the input's unit) so a wrong number can be spotted. */

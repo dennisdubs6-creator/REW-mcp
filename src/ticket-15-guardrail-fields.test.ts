@@ -28,6 +28,7 @@ import {
 const NOT_ADVICE: Record<string, string> = {
   rew_ingest_measurement:
     'Parses and stores a measurement; its data_quality warnings feed the confidence_limitations of the tools that analyse it',
+  rew_room_scan: 'Reads the room\'s geometry from a scan; the tools that use it carry geometry_predicted',
   rew_average_measurements: 'Builds a derived measurement (a spatial average); gives no advice about it',
   rew_api_connect: 'Live REW API: connection control',
   rew_api_list_measurements: 'Live REW API: lists what REW holds',

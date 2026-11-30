@@ -6,17 +6,18 @@
  * each reflection's extra path over the direct sound, its delay and the point
  * on the surface where it reflects. Everything here is a prediction from a
  * rigid, empty rectangular room with first-order reflections only
- * (docs/analysis-rules.md, "Room geometry"); nothing is measured.
+ * (docs/analysis-rules.md, "Room geometry"); nothing is measured. With a room
+ * scan, `scannedReflections` uses its surfaces instead of the six boundaries.
  *
  * All inputs and outputs are metres (`Point3M`: x from the left wall across the
  * width, y from the front wall along the length, z from the floor).
  */
 
-import type { Point3M, RoomDimensions, RoomSurface } from '../types/index.js';
+import type { Point3M, RoomDimensions, RoomPlane, RoomSurface } from '../types/index.js';
 import { GEOMETRY_PATH_UNCERTAINTY_M, SPEED_OF_SOUND_M_S } from './rules.js';
 
-export interface PredictedReflection {
-  surface: RoomSurface;
+export interface PredictedReflection<Surface extends string = RoomSurface> {
+  surface: Surface;
   /** The speaker mirrored in the surface. */
   image_source: Point3M;
   direct_path_m: number;
@@ -82,6 +83,79 @@ export function firstOrderReflections(source: Point3M, listener: Point3M, dimens
   });
 }
 
+/** How far outside a scanned surface's rectangle a reflection point may fall, for the click and scan errors. */
+const SURFACE_MARGIN_M = 0.1;
+/** How far past its rectangle a surface hides what is behind it: a scan trims edges, and leaves seams where surfaces meet. */
+const SEAM_M = 0.05;
+/** A surface this close to the speaker or the microphone is what it stands on or is built into, not a reflector. */
+const SURFACE_MIN_DISTANCE_M = 0.1;
+
+const minus = (a: Point3M, b: Point3M): Point3M => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+const dot = (a: Point3M, b: Point3M): number => a.x * b.x + a.y * b.y + a.z * b.z;
+const along = (a: Point3M, d: Point3M, t: number): Point3M => ({ x: a.x + t * d.x, y: a.y + t * d.y, z: a.z + t * d.z });
+
+/** A rectangle's corner, edges, and unit normal. */
+function plane(surface: RoomPlane): { corner: Point3M; u: Point3M; w: Point3M; normal: Point3M } {
+  const [corner, next, , last] = surface.corners;
+  const u = minus(next, corner), w = minus(last, corner);
+  const n = { x: u.y * w.z - u.z * w.y, y: u.z * w.x - u.x * w.z, z: u.x * w.y - u.y * w.x };
+  const length = Math.hypot(n.x, n.y, n.z) || 1;
+  return { corner, u, w, normal: { x: n.x / length, y: n.y / length, z: n.z / length } };
+}
+
+/** Whether a point in the rectangle's plane lies on it, `margin` metres outside included. */
+function onRectangle(p: Point3M, { corner, u, w }: ReturnType<typeof plane>, margin: number): boolean {
+  const d = minus(p, corner);
+  return [u, w].every(edge => {
+    const length = Math.sqrt(dot(edge, edge));
+    const at = dot(d, edge) / length;
+    return at >= -margin && at <= length + margin;
+  });
+}
+
+/** Whether the line from `a` to `b` passes through a scanned surface, away from both ends. A partial one hides nothing. */
+export function crossesSurface(a: Point3M, b: Point3M, surface: RoomPlane): boolean {
+  if (surface.partial) return false;
+  const p = plane(surface);
+  const direction = minus(b, a);
+  const rate = dot(direction, p.normal);
+  if (Math.abs(rate) < 1e-9) return false;
+  const t = dot(minus(p.corner, a), p.normal) / rate;
+  const length = Math.sqrt(dot(direction, direction));
+  if (t * length < SURFACE_MIN_DISTANCE_M || (1 - t) * length < SURFACE_MIN_DISTANCE_M) return false;
+  return onRectangle(along(a, direction, t), p, SEAM_M);
+}
+
+/**
+ * The first-order reflections of `source` heard at `listener` off scanned
+ * surfaces, which may stand at any angle: one for each surface that both are in
+ * front of, whose rectangle holds the reflection point, and that no other
+ * surface hides.
+ */
+export function scannedReflections(source: Point3M, listener: Point3M, surfaces: RoomPlane[]): PredictedReflection<string>[] {
+  const direct = distance(source, listener);
+  return surfaces.flatMap(surface => {
+    const p = plane(surface);
+    const fromSource = dot(minus(source, p.corner), p.normal);
+    const fromListener = dot(minus(listener, p.corner), p.normal);
+    if (fromSource * fromListener <= 0 || Math.min(Math.abs(fromSource), Math.abs(fromListener)) < SURFACE_MIN_DISTANCE_M) return [];
+    const image = along(source, p.normal, -2 * fromSource);
+    const point = along(image, minus(listener, image), fromSource / (fromSource + fromListener));
+    if (!onRectangle(point, p, SURFACE_MARGIN_M)) return [];
+    if (surfaces.some(o => o !== surface && (crossesSurface(source, point, o) || crossesSurface(point, listener, o)))) return [];
+    const reflected = distance(image, listener);
+    return [{
+      surface: surface.id,
+      image_source: image,
+      direct_path_m: direct,
+      reflected_path_m: reflected,
+      path_difference_m: reflected - direct,
+      delay_ms: ((reflected - direct) / SPEED_OF_SOUND_M_S) * 1000,
+      reflection_point: point
+    }];
+  });
+}
+
 /** The first boundary null a reflection predicts, with its range from the position uncertainty. */
 export function predictedBoundaryNull(reflection: PredictedReflection): PredictedNull {
   const delta = reflection.path_difference_m;
@@ -105,6 +179,6 @@ export function deepestBoundaryNullDb(reflection: PredictedReflection): number {
 }
 
 /** "front wall" */
-export function surfaceName(surface: RoomSurface): string {
-  return surface.replace('_', ' ');
+export function surfaceName(surface: string): string {
+  return surface.replaceAll('_', ' ');
 }

@@ -68,6 +68,8 @@ export interface AdviceEvidence {
    * in `gaps`. Leave undefined for tools that take none.
    */
   roomPositions?: RoomPositionsEvidence;
+  /** Reflections were predicted from the surfaces of a room scan, not from a box. */
+  scannedSurfaces?: boolean;
   /** Candidate-cause assessments of the reported peaks and nulls. */
   causes?: Array<CauseAssessment | undefined>;
   /** The reported peaks and nulls (for undetermined Q). */
@@ -186,7 +188,7 @@ export function guardrailFields(evidence: AdviceEvidence): GuardrailFields {
     ...distinct(evidence.impulseResponses).flatMap(impulseResponseLimitations),
     ...positionLimitations(evidence.listeningPosition),
     ...roomDimensionLimitations(evidence.roomDimensionsGiven),
-    ...geometryLimitations(evidence.roomPositions),
+    ...geometryLimitations(evidence.roomPositions, evidence.scannedSurfaces),
     ...causeLimitations(evidence.causes, evidence.roomDimensionsGiven, evidence.roomPositions),
     ...qLimitations(evidence.features),
     ...[evidence.subIntegration ?? []].flat().flatMap(subIntegrationLimitations),
@@ -292,8 +294,16 @@ function roomDimensionLimitations(given: boolean | undefined): ConfidenceLimitat
   )];
 }
 
-function geometryLimitations(roomPositions: AdviceEvidence['roomPositions']): ConfidenceLimitation[] {
+function geometryLimitations(roomPositions: AdviceEvidence['roomPositions'], scannedSurfaces = false): ConfidenceLimitation[] {
   if (roomPositions !== 'used') return [];
+  if (scannedSurfaces) {
+    return [limitation(
+      'geometry_predicted',
+      'Reflection surfaces are predicted from the surfaces of a room scan and the positions clicked in it (about ±0.1 m): ' +
+        'flat rigid rectangles, first-order reflections only, point sources. Surfaces smaller than 0.3 m², curved ones, and ' +
+        'what the scan did not see are not modelled, so each prediction is a hypothesis to confirm with a mirror at the reflection point.'
+    )];
+  }
   return [limitation(
     'geometry_predicted',
     'Boundary nulls and reflection surfaces are predicted from the given speaker and listener positions in an idealised ' +

@@ -2818,14 +2818,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
         "type": "object",
         "properties": {
           "surface": {
-            "enum": [
-              "front_wall",
-              "rear_wall",
-              "left_wall",
-              "right_wall",
-              "floor",
-              "ceiling"
-            ]
+            "type": "string",
+            "description": "A room boundary (`RoomSurface`), or the id of a surface from a room scan."
           },
           "predicted_delay_ms": {
             "type": "number",

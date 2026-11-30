@@ -18,7 +18,7 @@ import {
   calculateClarityMetrics
 } from '../analysis/index.js';
 import { reflectionSearch, type ReflectionSearch } from '../analysis/reflections.js';
-import { firstOrderReflections, surfaceName, type PredictedReflection } from '../analysis/room-geometry.js';
+import { firstOrderReflections, scannedReflections, surfaceName, type PredictedReflection } from '../analysis/room-geometry.js';
 import { GEOMETRY_DELAY_TOLERANCE_MS } from '../analysis/rules.js';
 import type {
   ToolResponse,
@@ -34,6 +34,7 @@ import {
   positionsEvidence,
   resolvePlacement,
   roomDimensionsInMetres,
+  roomSurfacesInMetres,
   type PlacementResolution,
   type RoomDimensionUnit,
   type RoomPositionsUsed
@@ -151,7 +152,7 @@ function impulseGaps(
 /** Every predicted reflection within tolerance of `delayMs`, best match first. */
 function surfaceCandidates(
   delayMs: number,
-  predictions: PredictedReflection[],
+  predictions: PredictedReflection<string>[],
   unit: RoomDimensionUnit
 ): ReflectionSurfaceCandidate[] {
   return predictions
@@ -168,7 +169,7 @@ function surfaceCandidates(
 }
 
 /** likely_source from the matched surfaces: their names, or unmatched. */
-function sourceFromCandidates(delayMs: number, candidates: ReflectionSurfaceCandidate[]): NonNullable<EarlyReflection['likely_source']> {
+function sourceFromCandidates(delayMs: number, candidates: ReflectionSurfaceCandidate[], scanned: boolean): NonNullable<EarlyReflection['likely_source']> {
   const at = `${delayMs.toFixed(2)} ms after the direct sound`;
   if (candidates.length === 0) {
     return {
@@ -192,8 +193,8 @@ function sourceFromCandidates(delayMs: number, candidates: ReflectionSurfaceCand
     surface: surface.charAt(0).toUpperCase() + surface.slice(1),
     confidence: 'medium',
     reasoning:
-      `Measured ${at}; the given positions predict ${described.join(' and ')}. A prediction from a rigid rectangular ` +
-      'room: confirm with a mirror at the reflection point before treating it.'
+      `Measured ${at}; the given positions predict ${described.join(' and ')}. A prediction from ` +
+      `${scanned ? 'the room scan' : 'a rigid rectangular room'}: confirm with a mirror at the reflection point before treating it.`
   };
 }
 
@@ -239,11 +240,14 @@ export async function executeImpulse(input: ImpulseInput, speakerId?: SpeakerId)
       threshold_db: reflectionThresholdDb
     });
 
-    // With the measured speaker's position, the six first-order reflections the room predicts
+    // With the measured speaker's position, the first-order reflections predicted off the scanned surfaces, or a box's six
+    const scannedM = roomSurfacesInMetres(validated.room_dimensions);
     const placement = resolvePlacement(validated.room_dimensions, speakerId ?? measurement.metadata.speaker_id);
     const dimensionsM = roomDimensionsInMetres(validated.room_dimensions);
     const predictions = placement.status === 'used' && dimensionsM
-      ? firstOrderReflections(placement.placement.source, placement.placement.listener, dimensionsM)
+      ? scannedM
+        ? scannedReflections(placement.placement.source, placement.placement.listener, scannedM)
+        : firstOrderReflections(placement.placement.source, placement.placement.listener, dimensionsM)
       : undefined;
 
     // Enhance reflections with surface estimates and comb filter analysis
@@ -252,7 +256,7 @@ export async function executeImpulse(input: ImpulseInput, speakerId?: SpeakerId)
         ? surfaceCandidates(r.delay_ms, predictions, validated.room_dimensions.unit)
         : undefined;
       const surface = candidates
-        ? sourceFromCandidates(r.delay_ms, candidates)
+        ? sourceFromCandidates(r.delay_ms, candidates, scannedM !== undefined)
         : estimateReflectingSurface(r.estimated_path_length_m);
       const combFilter = analyzeCombFiltering(r.delay_ms);
       const treat = candidates === undefined
@@ -413,6 +417,7 @@ export async function executeImpulse(input: ImpulseInput, speakerId?: SpeakerId)
       ...guardrailFields({
         impulseResponses: [measurement],
         roomPositions: positionsEvidence(placement),
+        scannedSurfaces: scannedM !== undefined,
         gaps: impulseGaps(searchNote, enhancedReflections.length, placement)
       })
     };

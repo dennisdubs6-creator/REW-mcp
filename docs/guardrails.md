@@ -144,7 +144,7 @@ Every analysis result must include a confidence indicator. Every advice-producin
 | `mode_correlation_not_informative` | Room modes are so dense near a feature that a match is likely by chance |
 | `q_undetermined` | A feature's Q could not be measured |
 | `not_analysed` | A section was skipped because its input was not given (L/R symmetry, sub integration), or room positions were given but not for the measured speaker (or the measurement is `Combined`) |
-| `geometry_predicted` | Boundary nulls or reflection surfaces were predicted from the given speaker and listener positions: a rigid rectangular room, first-order reflections, point sources, positions ±0.1 m; furniture, openings and wall flexing not modelled |
+| `geometry_predicted` | Boundary nulls or reflection surfaces were predicted from the given speaker and listener positions: a rigid rectangular room, first-order reflections, point sources, positions ±0.1 m; furniture, openings and wall flexing not modelled. With a room scan, reflections are predicted from its surfaces instead and the text says so |
 | `no_phase_data` | Sub phase, polarity and delay cannot be assessed |
 | `sub_delay_ambiguous` | The sub delay could be off by whole cycles |
 | `criterion_not_measured` | A progress criterion had no measurement and is left out of the verdict |

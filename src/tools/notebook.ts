@@ -15,9 +15,11 @@ import {
   listRooms,
   loadMeasurement,
   logText,
+  latestLayout,
   logVerdict,
   notebookIdOf,
   readLog,
+  saveLayout,
   saveMeasurement,
   type MeasurementEntry,
   type NotebookEntry
@@ -30,14 +32,14 @@ import type { StoredMeasurement, ToolResponse } from '../types/index.js';
 const VERDICT_ACTIONS = ['validate_adjustment', 'validate_treatment', 'evaluate_experiment'] as const;
 
 export const NotebookInputSchema = z.object({
-  action: z.enum(['list_rooms', 'open', 'save_measurement', 'load_measurements', 'log', 'record_verdict'])
-    .describe('list_rooms; open (what is known about a room, to continue); save_measurement; load_measurements (back into this server); log (a change, plan or note); record_verdict (run a validation and keep its result)'),
+  action: z.enum(['list_rooms', 'open', 'save_measurement', 'load_measurements', 'save_layout', 'log', 'record_verdict'])
+    .describe('list_rooms; open (what is known about a room, to continue); save_measurement; load_measurements (back into this server); save_layout (the room and positions as they are now, so later calls can pass room_dimensions { saved: room }); log (a change, plan or note); record_verdict (run a validation and keep its result)'),
   room: z.string().regex(ROOM_NAME_PATTERN, 'lower-case letters, digits, - and _').default('default')
     .describe('Which room (default "default"): lower-case letters, digits, - and _'),
   measurement_id: z.string().optional().describe('save_measurement: the measurement to save'),
   note: z.string().max(2000).optional().describe('save_measurement: anything to remember about it'),
   room_dimensions: RoomDimensionsInputSchema.optional()
-    .describe('save_measurement: the room and positions when THIS measurement was taken. Kept with it and never used for another one'),
+    .describe('save_measurement: the room and positions when THIS measurement was taken. Kept with it and never used for another one. save_layout: the room and positions now'),
   notebook_ids: z.array(z.string()).max(50).optional()
     .describe('load_measurements: which to load (default: the latest of each speaker)'),
   entry: z.enum(['change', 'plan', 'note']).optional()
@@ -77,6 +79,8 @@ export interface NotebookResult {
   entries_total?: number;
   /** Lines of the log that could not be read; they are left as they are. */
   unreadable_lines?: number;
+  /** The room's saved layout, when there is one: when it was saved, and the changes logged since. */
+  saved_layout?: { saved_at: string; source: string; changes_since: string[] };
   /** Changes logged since the last measurement was saved: not measured yet. */
   unmeasured_changes?: string[];
   /** The latest plan, when nothing was done since. */
@@ -107,6 +111,11 @@ export async function executeNotebook(input: NotebookInput): Promise<ToolRespons
         return save(validated);
       case 'load_measurements':
         return load(validated.room, validated.notebook_ids);
+      case 'save_layout': {
+        if (!validated.room_dimensions?.positions) return failed('validation_error', 'save_layout needs room_dimensions with positions');
+        const entry = saveLayout(validated.room, validated.room_dimensions, 'given');
+        return ok({ action: 'save_layout', room: validated.room, entry: withoutSurfaces(entry), message: `Saved. Pass room_dimensions { "saved": "${validated.room}" } from now on, until something moves.` });
+      }
       case 'log': {
         if (!validated.entry || !validated.text) return failed('validation_error', 'log needs entry and text');
         const entry = logText(validated.room, validated.entry, validated.text);
@@ -115,7 +124,7 @@ export async function executeNotebook(input: NotebookInput): Promise<ToolRespons
           room: validated.room,
           entry,
           message: validated.entry === 'change'
-            ? 'Logged. Every measurement saved before this now shows the change beside it: measure again before comparing.'
+            ? 'Logged. Every measurement saved before this now shows the change beside it, and the saved layout is questioned: measure again before comparing.'
             : 'Logged.'
         });
       }
@@ -169,6 +178,12 @@ function changesIn(entries: NotebookEntry[]): string[] {
   return entries.flatMap(e => (e.type === 'change' ? [e.text] : []));
 }
 
+/** An entry for showing: a layout's scanned surfaces run to thousands of numbers. */
+function withoutSurfaces(entry: NotebookEntry): NotebookEntry {
+  if (!('layout' in entry) || !Array.isArray(entry.layout?.surfaces)) return entry;
+  return { ...entry, layout: { ...entry.layout, surfaces: `${entry.layout.surfaces.length} scanned surfaces, not shown` } };
+}
+
 function lastIndex(entries: NotebookEntry[], type: NotebookEntry['type']): number {
   return entries.map(e => e.type).lastIndexOf(type);
 }
@@ -177,6 +192,7 @@ function open(room: string, maxEntries: number): ToolResponse<NotebookResult> {
   const { entries, unreadable_lines } = readLog(room);
   const measurements = measurementsOf(entries);
   const unmeasured = changesIn(entries.slice(lastIndex(entries, 'measurement') + 1));
+  const layout = latestLayout(room);
   const planAt = lastIndex(entries, 'plan');
   const plan = planAt === -1 ? undefined : entries[planAt];
   // A plan is open until something is changed, measured or judged after it
@@ -187,10 +203,11 @@ function open(room: string, maxEntries: number): ToolResponse<NotebookResult> {
     action: 'open',
     room,
     measurements,
-    timeline: entries.slice(-maxEntries),
+    timeline: entries.slice(-maxEntries).map(withoutSurfaces),
     entries_total: entries.length,
     unreadable_lines,
     unmeasured_changes: unmeasured,
+    ...(layout && { saved_layout: { saved_at: layout.saved_at, source: layout.source, changes_since: layout.changes_since } }),
     ...(planOpen && plan?.type === 'plan' && { open_plan: plan.text }),
     message: entries.length === 0
       ? `Room "${room}" has nothing in it yet.` + (unreadable_lines > 0 ? ` ${unreadable_lines} line(s) could not be read.` : '')

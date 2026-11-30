@@ -63,6 +63,10 @@ The computed demo room (image sources, a small loudspeaker's roll-off, a noise f
 
 The opt-in room notebook on disk (`REW_NOTEBOOK_DIR`): an append-only log per room and the measurements saved in it, named by their content. Everything else the server holds is in memory.
 
+### `src/room-scan/`
+
+A phone scan of the room: `mesh-file.ts` reads PLY, OBJ and GLB, `surfaces.ts` finds flat surfaces (seeded RANSAC, so a file always gives the same result), `scan-room.ts` puts them and the clicked points in the room's frame, and `place-page.ts` writes the page to click on.
+
 ### `src/session/` and `src/store/`
 
 Session orchestration and in-memory data storage used by multi-step calibration and measurement flows.

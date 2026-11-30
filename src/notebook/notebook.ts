@@ -8,7 +8,9 @@
  *
  * A layout (room size and positions) belongs to the measurement it was saved
  * with. It is never carried over to another measurement, and a change logged
- * after the measurement is reported beside it.
+ * after the measurement is reported beside it. A room's own saved layout is
+ * another thing: the room as it is now, used only when a call asks for it by
+ * name, and questioned as soon as a change is logged after it.
  */
 
 import { createHash, randomUUID } from 'node:crypto';
@@ -50,6 +52,14 @@ const EntrySchema = z.discriminatedUnion('type', [
     layout: z.record(z.unknown()).optional()
   }),
   z.object({ ...base, type: z.enum(['change', 'plan', 'note']), text: z.string() }),
+  z.object({
+    ...base,
+    type: z.literal('layout'),
+    /** The room_dimensions argument with positions, as it is now: until a change is logged. */
+    layout: z.record(z.unknown()),
+    /** Where the numbers came from. */
+    source: z.enum(['room_scan', 'given'])
+  }),
   z.object({
     ...base,
     type: z.literal('verdict'),
@@ -177,6 +187,24 @@ export function readLog(room: string): { entries: NotebookEntry[]; unreadable_li
 
 export function logText(room: string, type: 'change' | 'plan' | 'note', text: string): NotebookEntry {
   return append(room, { type, text });
+}
+
+export function saveLayout(room: string, layout: Record<string, unknown>, source: 'room_scan' | 'given'): NotebookEntry {
+  return append(room, { type: 'layout', layout, source });
+}
+
+/** The layout saved last for a room, with the changes logged after it: it may no longer describe the room. */
+export function latestLayout(room: string): { layout: Record<string, unknown>; source: 'room_scan' | 'given'; saved_at: string; changes_since: string[] } | undefined {
+  const { entries } = readLog(room);
+  const index = entries.map(e => e.type).lastIndexOf('layout');
+  const entry = entries[index];
+  if (entry?.type !== 'layout') return undefined;
+  return {
+    layout: entry.layout,
+    source: entry.source,
+    saved_at: entry.at,
+    changes_since: entries.slice(index + 1).flatMap(e => (e.type === 'change' ? [e.text] : []))
+  };
 }
 
 export function logVerdict(room: string, verdict: Omit<VerdictEntry, 'v' | 'id' | 'at' | 'type'>): VerdictEntry {

@@ -118,7 +118,7 @@ Environment variables, set in the server's environment (the `env` object of the 
 | Variable | Effect |
 |----------|--------|
 | `REW_MAX_LEVEL_DBFS` | Sets the cap on sweep and generator levels, in dBFS (default -12, never above 0) |
-| `REW_NOTEBOOK_DIR` | Turns the room notebook on and says where it is kept: an absolute path. Without it the server writes nothing to disk |
+| `REW_NOTEBOOK_DIR` | Turns the room notebook on and says where it is kept: an absolute path. Without it the server writes nothing to disk, except the page `rew_room_scan` puts next to a scan |
 | `REW_ALLOW_REMOTE_HOST=1` | Lets `rew_api_connect` reach a REW that is not on 127.0.0.1, localhost or ::1 |
 
 ---
@@ -164,6 +164,7 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 | `rew_average_measurements` | Spatial averaging (RMS, dB, vector, RMS + phase, dB + phase); with `measurement_type: "repeats"`, also the measured repeatability that validation uses |
 | `rew_demo_room` | A computed room (left and right, no sub) to try the tools on without REW or a microphone. Synthetic, and every result made from it says so |
 | `rew_notebook` | Keeps a room's measurements (each with the layout it was taken in), changes, plans and verdicts on your disk across restarts. Off unless `REW_NOTEBOOK_DIR` is set |
+| `rew_room_scan` | Your room from a phone scan instead of a tape measure: every flat surface and where it is, at any angle, with the speakers and microphone placed by three clicks. Saved, it is given once. See [room scan](docs/tools/room-scan.md) |
 | `rew_optimize_room` | One-at-a-time placement optimization with validation; `validate_treatment` tells whether traps or panels shortened decay or weakened a reflection by more than the readings scatter; `propose_experiment` and `evaluate_experiment` test whether a null is a boundary's or stays, by one small speaker move with the predictions stated first |
 | `rew_ingest_measurement` | Parse REW text exports for offline analysis |
 
@@ -208,6 +209,8 @@ The tools that play sound (`rew_api_measure`, `rew_api_generator`, `rew_api_cali
   }
 }
 ```
+
+You do not have to measure this: [`rew_room_scan`](docs/tools/room-scan.md) makes it from a phone scan, and a saved layout (scanned, or typed once into `rew_notebook` `save_layout`) is passed as `"room_dimensions": { "saved": "studio" }`.
 
 Without dimensions the server does not know the room, so room modes and speaker-boundary interference are only ever possible causes. Without positions it does not know where the speakers or the listener are. With them, a null is compared with the boundary nulls each wall predicts for that speaker, mode matches use only the modes both positions couple to, and early reflections are matched to the surfaces whose path predicts their delay. A combined measurement, or a speaker with no position, is analysed without positions and the output says why. See [Analysis Rules](docs/analysis-rules.md#speaker-and-listener-positions).
 
