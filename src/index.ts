@@ -11,11 +11,19 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { createServer } from './server.js';
 import { startBridge } from './bridge/index.js';
+import { runCommand } from './cli/index.js';
 
 /**
  * Create and start the MCP server
  */
 async function main(): Promise<void> {
+  // doctor, init, help; no command starts the server
+  const exitCode = await runCommand(process.argv.slice(2));
+  if (exitCode !== undefined) {
+    process.exitCode = exitCode;
+    return;
+  }
+
   // Tools, resources and prompts, with only the capabilities the server implements
   const server = createServer();
 

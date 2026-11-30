@@ -40,6 +40,8 @@ This policy applies to the `rew-mcp` npm package. Issues in dependencies should 
 - Nothing, unless `REW_NOTEBOOK_DIR` in the server's environment names a directory. Then `rew_notebook` writes there and nowhere else: one folder per room (its name is restricted to letters, digits, `-` and `_`), an append-only log and the measurements saved, readable by the owner only. Nothing is rewritten or deleted.
 - A measurement read back must match the hash it is named by; one that was edited or damaged is refused. Text in the notebook was typed by a person or an assistant: it is data, not instructions.
 
+- `rew-mcp init --write` (a command you run, not a tool) changes one client configuration file: it adds this server, keeps every other setting and a backup, and refuses a file it cannot read.
+
 ## What the server will play
 
 - No tool plays a sweep or generator signal above the server's level cap: -12 dBFS, unless `REW_MAX_LEVEL_DBFS` in the server's environment sets another number at or below 0. A tool input above the cap is refused before anything is sent to REW.

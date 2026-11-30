@@ -152,6 +152,7 @@ Every analysis result must include a confidence indicator. Every advice-producin
 | `not_measurable` | A requested value could not be computed (a validation, the GLM effectiveness score) |
 | `reflection_repeatability_assumed` | A reflection's 2 dB unchanged bound is assumed, not measured (`rew_optimize_room` `validate_treatment`) |
 | `change_not_attributed` | A before/after difference was not tested by undoing the change and measuring again (`rew_optimize_room` `validate_treatment`) |
+| `synthetic_demo` | The input is the computed demo room (`rew_demo_room`), not a measurement; in every advice output made from it, averages included |
 | `experiment_assumptions` | What an experiment's predictions assume, and how often they were wrong on synthetic rooms (`rew_optimize_room` `propose_experiment`, `evaluate_experiment`) |
 | `decay_not_measurable`, `decay_low_confidence`, `decay_band_scatter`, `noise_floor_not_found` | Decay times missing, resting on T20 (less than 35 dB usable decay), in a band too narrow for one IR to read within 10 % (ISO 3382-2 Annex A), or no noise floor found |
 | `no_frequency_response` | Decay could not be checked against response peaks |

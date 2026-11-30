@@ -160,8 +160,12 @@ export async function executeCheckup(input: CheckupInput): Promise<ToolResponse<
         });
         continue;
       }
-      gaps.push(...await addDecay(drafts, notAssessed, speakerId, measurement));
-      gaps.push(...await addReflections(drafts, speakerId, measurement, validated.room_dimensions));
+      // The checkup says itself, once, that the demo room is synthetic
+      const limitations = [
+        ...await addDecay(drafts, notAssessed, speakerId, measurement),
+        ...await addReflections(drafts, speakerId, measurement, validated.room_dimensions)
+      ];
+      gaps.push(...limitations.filter(l => l.code !== 'synthetic_demo'));
     }
 
     // Left against right

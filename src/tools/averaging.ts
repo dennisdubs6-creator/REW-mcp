@@ -155,6 +155,8 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
         frequency_response: result.averaged_frequency_response,
         impulse_response: undefined, // Averaging doesn't preserve IR
         quick_stats,
+        // An average that rests on the demo room is not a measurement either
+        ...(measurements.some(m => m.synthetic) && { synthetic: true as const }),
         ...(repeatability && { repeatability }),
         data_quality: result.data_quality,
         parsed_file_metadata: {

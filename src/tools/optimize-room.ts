@@ -871,8 +871,9 @@ function proposeExperimentAction(input: OptimizeRoomInput): ToolResponse<Propose
   const target = readingOf(found);
 
   let otherSpeaker: OtherSpeakerEvidence | undefined;
+  let other: StoredMeasurement | undefined;
   if (input.other_speaker_measurement_id) {
-    const other = measurementStore.get(input.other_speaker_measurement_id);
+    other = measurementStore.get(input.other_speaker_measurement_id);
     if (!other) return measurementNotFound(input.other_speaker_measurement_id, 'Other speaker measurement');
     otherSpeaker = otherSpeakerEvidence(target, measurement, other);
   }
@@ -880,7 +881,7 @@ function proposeExperimentAction(input: OptimizeRoomInput): ToolResponse<Propose
   const maxMoveM = input.max_move === undefined ? EXPERIMENT.default_max_move_m : input.max_move * (unit === 'ft' ? METRES_PER_FOOT : 1);
   const proposal = proposeExperiment(target.frequency_hz, placement, dimensionsM, maxMoveM);
   const guardrails = guardrailFields({
-    frequencyResponses: [measurement],
+    frequencyResponses: [measurement, other],
     roomDimensionsGiven: true,
     roomPositions: 'used',
     gaps: [limitation('experiment_assumptions', EXPERIMENT_SPREAD)]

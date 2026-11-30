@@ -181,6 +181,7 @@ export function glmEffectivenessLimitations(effectiveness: GLMEffectiveness | No
  */
 export function guardrailFields(evidence: AdviceEvidence): GuardrailFields {
   const limitations: ConfidenceLimitation[] = [
+    ...syntheticLimitations([...(evidence.frequencyResponses ?? []), ...(evidence.impulseResponses ?? [])]),
     ...distinct(evidence.frequencyResponses).flatMap(frequencyResponseLimitations),
     ...distinct(evidence.impulseResponses).flatMap(impulseResponseLimitations),
     ...positionLimitations(evidence.listeningPosition),
@@ -202,6 +203,16 @@ export function guardrailFields(evidence: AdviceEvidence): GuardrailFields {
   });
 
   return { human_judgment_required: true, confidence_limitations };
+}
+
+/** Says so when anything the advice rests on is the computed demo room. */
+function syntheticLimitations(measurements: Array<StoredMeasurement | undefined>): ConfidenceLimitation[] {
+  const ids = distinct(measurements).filter(m => m.synthetic).map(m => m.id);
+  if (ids.length === 0) return [];
+  return [limitation(
+    'synthetic_demo',
+    `${ids.join(', ')}: the computed demo room (rew_demo_room), not a measurement. Nothing here says anything about a real room.`
+  )];
 }
 
 /** Measurements once each, by id, skipping absent ones. */
