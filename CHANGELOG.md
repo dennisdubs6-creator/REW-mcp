@@ -34,8 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not; reads only), `rew-mcp init` (how to add the server to a client; `--write`
   adds it to Claude Desktop with a backup), and `npm run bundle` (a Claude Desktop
   bundle).
-- **Demo room** (`rew_demo_room`): a computed room to try everything on without
-  REW or a microphone; every result made from it carries `synthetic_demo`.
+- **Demo room** (`rew_demo_room`): a computed left and right to try the tools on
+  without REW or a microphone; every result made from it carries `synthetic_demo`.
 - **Room notebook** (`rew_notebook`, off unless `REW_NOTEBOOK_DIR` is set):
   measurements with the layout each was taken in, changes, plans and the
   server's verdicts, kept on disk across restarts.

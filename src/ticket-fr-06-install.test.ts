@@ -13,7 +13,7 @@ import { setupServer } from 'msw/node';
 import { doctor, runChecks } from './cli/doctor.js';
 import { claudeDesktopConfigPath, entryFile, init, nodeCommand, writeConfig } from './cli/init.js';
 import { runCommand } from './cli/index.js';
-import { startRewServer, type RewTestServer, type ToolJson } from './test-support/index.js';
+import { buildFrequencyResponse, nullAt, startRewServer, type RewTestServer, type ToolJson } from './test-support/index.js';
 
 const REW = 'http://127.0.0.1:4735';
 const requests: string[] = [];
@@ -113,6 +113,32 @@ describe('init', () => {
     expect(read().mcpServers['rew-mcp']).toEqual({ command: nodeCommand(), args: [entryFile()], env: { REW_MAX_LEVEL_DBFS: '-20' } });
   });
 
+  it('never takes an option for a file name', () => {
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      for (const args of [['--config', '--write'], ['--write', '--config', '--replace'], ['--write', '--config'], ['--write', '--config', file, '--config', file], ['--wrte']]) {
+        expect(init(args, () => undefined)).toBe(1);
+      }
+      expect(fs.readdirSync(dir)).toEqual([]);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
+  it('writes through a link, and refuses one that leads nowhere', () => {
+    const real = path.join(dir, 'real.json');
+    fs.writeFileSync(real, '{}');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.symlinkSync(real, file);
+    expect(write().code).toBe(0);
+    expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(fs.readFileSync(real, 'utf8')).mcpServers).toHaveProperty('rew-mcp');
+    fs.rmSync(real);
+    expect(write().code).toBe(1);
+    expect(fs.existsSync(real)).toBe(false);
+  });
+
   it('never overwrites a file it cannot read', () => {
     for (const text of ['{ "mcpServers": ', '[]', '{"mcpServers": 3}']) {
       put(text);
@@ -171,7 +197,17 @@ describe('the demo room', () => {
       await rew.callOk('rew_optimize_room', { action: 'get_recommendation', measurement_id: left }),
       await rew.callOk('rew_optimize_room', { action: 'check_progress', measurement_id: left })
     ];
+    expect(codes(checkup).filter(c => c === 'synthetic_demo')).toHaveLength(1);
     for (const out of [checkup, proof, ...others]) expect(codes(out)).toContain('synthetic_demo');
+  });
+
+  it('is named when only the other speaker of an experiment is synthetic', async () => {
+    const real = await rew.ingest(buildFrequencyResponse({ features: [nullAt(100, 12, 4)] }));
+    const { measurements, room_dimensions } = await rew.callOk('rew_demo_room');
+    const out = await rew.callOk('rew_optimize_room', {
+      action: 'propose_experiment', measurement_id: real, target_frequency_hz: 100, room_dimensions, other_speaker_measurement_id: measurements[1].measurement_id
+    });
+    expect(out.confidence_limitations.find((l: ToolJson) => l.code === 'synthetic_demo').detail).toContain(measurements[1].measurement_id);
   });
 
   it('shows the reflections its geometry has', async () => {

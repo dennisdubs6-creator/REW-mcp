@@ -41,6 +41,7 @@ function checkNotebook(): Check {
   }
   if (!fs.existsSync(dir)) return { status: 'info', what: `Room notebook: ${dir} (created when something is saved)` };
   try {
+    if (!fs.statSync(dir).isDirectory()) return { status: 'warn', what: `Room notebook: ${dir} is not a directory`, fix: 'Choose a directory you own' };
     fs.accessSync(dir, fs.constants.R_OK | fs.constants.W_OK);
     return { status: 'ok', what: `Room notebook: ${dir}` };
   } catch {
@@ -73,8 +74,8 @@ export async function runChecks(api: Partial<REWApiConfig> = {}): Promise<Check[
 
   const driver = await tryRead(() => client.getAudioDriver());
   const input = driver?.toLowerCase() === 'java' ? await tryRead(() => client.getJavaInputDevice()) : undefined;
-  if (input !== undefined) checks.push({ status: 'info', what: `Input device in REW: ${input} (check that it is the measurement microphone)` });
-  else if (driver !== undefined) checks.push({ status: 'info', what: `Audio driver in REW: ${driver} (its devices are set in REW)` });
+  if (input) checks.push({ status: 'info', what: `Input device in REW: ${input} (check that it is the measurement microphone)` });
+  else if (driver) checks.push({ status: 'info', what: `Audio driver in REW: ${driver} (its devices are set in REW)` });
 
   const calibration = (await tryRead(() => client.getInputCalibration()))?.calDataAllInputs?.calFilePath;
   checks.push(calibration !== undefined && calibration.trim() !== '' && !/^no cal file$/i.test(calibration.trim())

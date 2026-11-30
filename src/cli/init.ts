@@ -4,6 +4,7 @@
  * backup and every other setting.
  */
 
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -19,7 +20,6 @@ export function entryFile(): string {
 interface ServerEntry {
   command: string;
   args: string[];
-  env?: Record<string, string>;
 }
 
 /**
@@ -57,7 +57,11 @@ function isObject(value: unknown): value is Record<string, unknown> {
  * elsewhere is left alone unless `replace`; its other settings (env) are kept.
  * A file that is not a JSON object is never overwritten.
  */
-export function writeConfig(file: string, entry: ServerEntry, replace: boolean): { changed: boolean; backup?: string; message: string } {
+export function writeConfig(given: string, entry: ServerEntry, replace: boolean): { changed: boolean; backup?: string; message: string } {
+  // A link is written through, not replaced; one that leads nowhere is refused
+  const isLink = fs.lstatSync(given, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+  if (isLink && !fs.existsSync(given)) throw new Error(`${given} is a link to a file that does not exist, so it was not changed.`);
+  const file = isLink ? fs.realpathSync(given) : given;
   let config: Record<string, unknown> = {};
   const exists = fs.existsSync(file);
   if (exists) {
@@ -90,9 +94,14 @@ export function writeConfig(file: string, entry: ServerEntry, replace: boolean):
     backup = `${file}.before-rew-mcp-${new Date().toISOString().replace(/[:.]/g, '-')}`;
     fs.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
   }
-  const partial = `${file}.${process.pid}.partial`;
-  fs.writeFileSync(partial, `${JSON.stringify(updated, null, 2)}\n`, exists ? { mode: fs.statSync(file).mode & 0o777 } : {});
-  fs.renameSync(partial, file);
+  const partial = `${file}.${randomUUID()}.partial`;
+  try {
+    fs.writeFileSync(partial, `${JSON.stringify(updated, null, 2)}\n`, { flag: 'wx', ...(exists && { mode: fs.statSync(file).mode & 0o777 }) });
+    fs.renameSync(partial, file);
+  } catch (error) {
+    fs.rmSync(partial, { force: true });
+    throw error;
+  }
   return { changed: true, ...(backup !== undefined && { backup }), message: `Added ${SERVER_INFO.name} to ${file}. Restart the client.` };
 }
 
@@ -102,19 +111,28 @@ function shellQuoted(text: string): string {
 
 /** Print how to add the server, or write it with `--write`; returns the exit code. */
 export function init(args: string[], print: (line: string) => void = printLine): number {
-  const known = ['--write', '--replace', '--config'];
-  const at = args.indexOf('--config');
-  const configFile = at === -1 ? undefined : args[at + 1];
-  const unknown = args.filter((a, i) => !known.includes(a) && !(at !== -1 && i === at + 1));
-  if (unknown.length > 0 || (at !== -1 && configFile === undefined)) {
-    print(unknown.length > 0 ? `Unknown option: ${unknown.join(' ')}` : '--config needs a file');
+  const flags = new Set<string>();
+  let configFile: string | undefined;
+  let problem: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--config') {
+      const value = args[++i];
+      if (configFile !== undefined) problem = '--config is given twice';
+      else if (value === undefined || value.startsWith('-')) problem = '--config needs a file';
+      else configFile = value;
+    } else if (args[i] === '--write' || args[i] === '--replace') flags.add(args[i]);
+    else problem = `Unknown option: ${args[i]}`;
+    if (problem !== undefined) break;
+  }
+  if (problem !== undefined) {
+    print(problem);
     print('Usage: rew-mcp init [--write] [--replace] [--config <file>]');
     return 1;
   }
   // The Node that runs this, so a client that does not see the shell's PATH still finds it
   const entry: ServerEntry = { command: nodeCommand(), args: [entryFile()] };
 
-  if (!args.includes('--write')) {
+  if (!flags.has('--write')) {
     print('Claude Code:');
     print(`  claude mcp add ${SERVER_INFO.name} -- ${shellQuoted(entry.command)} ${shellQuoted(entry.args[0])}`);
     print('');
@@ -130,7 +148,7 @@ export function init(args: string[], print: (line: string) => void = printLine):
     return 1;
   }
   try {
-    const result = writeConfig(file, entry, args.includes('--replace'));
+    const result = writeConfig(file, entry, flags.has('--replace'));
     print(result.message);
     if (result.backup !== undefined) print(`Backup: ${result.backup}`);
     return 0;

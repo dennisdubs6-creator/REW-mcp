@@ -22,9 +22,10 @@ fs.mkdirSync(staging, { recursive: true });
 for (const item of ['dist', 'LICENSE', 'README.md', 'package.json', 'package-lock.json']) {
   fs.cpSync(path.join(root, item), path.join(staging, item), { recursive: true });
 }
-const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+// Windows runs npm and npx through its shell
+const shell = process.platform === 'win32';
 // No install scripts: nothing but the published files of the locked versions goes in
-execFileSync(npm, ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: staging, stdio: 'inherit' });
+execFileSync('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: staging, stdio: 'inherit', shell });
 
 // The tools the built server lists, so the manifest cannot drift from it
 const { createServer } = await import(pathToFileURL(path.join(staging, 'dist', 'server.js')).href);
@@ -70,8 +71,9 @@ const manifest = {
 };
 fs.writeFileSync(path.join(staging, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 
-const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-execFileSync(npx, ['-y', MCPB, 'validate', path.join(staging, 'manifest.json')], { stdio: 'inherit' });
-execFileSync(npx, ['-y', MCPB, 'pack', staging, output], { stdio: 'inherit' });
+// Relative paths, so a space in the clone's path needs no quoting
+const bundleDir = path.join(root, 'bundle');
+execFileSync('npx', ['-y', MCPB, 'validate', 'staging/manifest.json'], { cwd: bundleDir, stdio: 'inherit', shell });
+execFileSync('npx', ['-y', MCPB, 'pack', 'staging', path.basename(output)], { cwd: bundleDir, stdio: 'inherit', shell });
 fs.rmSync(staging, { recursive: true, force: true });
 console.log(`\n${output}`);

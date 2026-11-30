@@ -45,7 +45,7 @@ REW MCP Server lets an LLM control Room EQ Wizard, analyze your measurements, an
 
 | You have | Start with | What works |
 |----------|------------|------------|
-| Nothing yet | "Show me the demo room" (`rew_demo_room`) | Every analysis, on a computed room |
+| Nothing yet | "Show me the demo room" (`rew_demo_room`) | Every analysis but sub integration, on a computed room |
 | REW (free) and a measurement mic | "Help me measure my room" (`rew_api_capture`, then `rew_checkup`) | Everything. You press Measure in REW; the assistant finds the sweep |
 | REW Pro | The same, or let the assistant start the sweeps (`rew_api_measurement_session`) | Everything |
 | REW text exports | "Analyze this export" (`rew_ingest_measurement`) | Every analysis the export holds data for: decay and reflections need the impulse response |
@@ -84,7 +84,7 @@ node dist/index.js init            # or: node dist/index.js init --write
 node dist/index.js doctor
 ```
 
-Or build a bundle and open it with Claude Desktop, with nothing else to install:
+Or build a Claude Desktop bundle, which carries the server and its dependencies (opening it in Claude Desktop itself has not been tried yet):
 
 ```bash
 npm run bundle     # writes bundle/rew-mcp-<version>.mcpb
@@ -162,7 +162,7 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 | `rew_compare_to_target` | Grade response against flat, REW room curve, Harman, B&K house, or custom curves |
 | `rew_interpret_with_glm_context` | For GLM users: what GLM can fix vs what requires physical changes |
 | `rew_average_measurements` | Spatial averaging (RMS, dB, vector, RMS + phase, dB + phase); with `measurement_type: "repeats"`, also the measured repeatability that validation uses |
-| `rew_demo_room` | A computed room to try everything on without REW or a microphone. Synthetic, and every result made from it says so |
+| `rew_demo_room` | A computed room (left and right, no sub) to try the tools on without REW or a microphone. Synthetic, and every result made from it says so |
 | `rew_notebook` | Keeps a room's measurements (each with the layout it was taken in), changes, plans and verdicts on your disk across restarts. Off unless `REW_NOTEBOOK_DIR` is set |
 | `rew_optimize_room` | One-at-a-time placement optimization with validation; `validate_treatment` tells whether traps or panels shortened decay or weakened a reflection by more than the readings scatter; `propose_experiment` and `evaluate_experiment` test whether a null is a boundary's or stays, by one small speaker move with the predictions stated first |
 | `rew_ingest_measurement` | Parse REW text exports for offline analysis |
