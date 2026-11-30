@@ -81,6 +81,18 @@ A broadband level offset is separated from frequency-dependent asymmetry. The of
 - Band-range categories compare the band range before and after under the same unchanged rule, with the largest measured standard deviation over the band's third-octave bands; they cannot be *moved*.
 - **Repeatability in the output.** `validate_adjustment` reports `unchanged_bound_db`, `repeatability` (`measured` or `assumed`) and `repeatability_std_dev_db`. With measured repeatability, an *unchanged* result carries the limitation `feature_within_repeatability` (as do *unchanged* `feature_changes` in `check_progress`). Without it, the output carries `repeatability_not_measured`, and every text that compares a change with repeatability says the 1 dB was assumed ("the assumed 1 dB measurement repeatability (not measured)").
 
+### Experiments
+
+`EXPERIMENT` in `src/analysis/rules.ts`; implemented in `src/analysis/experiments.ts` and used by `rew_optimize_room` `propose_experiment` and `evaluate_experiment`.
+
+- **Idea.** A boundary null's frequency follows the path difference of its reflection; a room mode's stays when the speaker moves. `propose_experiment` finds the smallest speaker move along the floor (5 cm steps, 0.3 m unless `max_move` allows more, at least 0.15 m from a wall) whose predictions do not overlap, and states each prediction before anything is moved.
+- **Boundaries considered**: those whose predicted first cancellation (±0.2 m on the path difference) covers the null. None: no experiment.
+- **Prediction.** The measured null fixes the path difference if that boundary made it, `c / (2f)`, and only the geometry's change of it is added, so most of the tape-measure error cancels. The range covers every combination of ±0.1 m in both positions and ±0.03 m in the move, plus 2 % for reading the frequency. `stays` is ±1/12 octave.
+- **`distinguishes`**: boundaries whose range does not overlap `stays`. The others are `does_not_distinguish`, are never judged, and are said to be untested.
+- **Outcome** of the measurement after the move: `moved_as_predicted` (the null left, and a null that was not there before and is at least half as deep is in a boundary's range), `stayed`, `neither`, `both` or `not_measurable`. A boundary is supported only when no other considered boundary's range, widened by 1/12 octave, holds the new null.
+- **Causes.** A supported boundary is `likely`, or `possible` when the null is deeper than its reflection can cut. A null that stayed makes the boundaries tested `unlikely` and a room mode no more than `possible`. `neither` and `both` change nothing.
+- **How often it is wrong**: single reflections in the four room layouts with ±7 cm tape errors, ±2 cm move errors and 0.3 dB noise: 6 of 230 supported boundaries and 13 of 389 spoken against were wrong. Most of the wrong ones were higher cancellations, which the prediction takes for first ones. With all six reflections together, of 73 nulls tested 42 were `neither`, 24 `stayed`, 5 `moved_as_predicted` and 2 undecided between boundaries: in a small room most experiments on a crowded null will not decide. Reported as `experiment_assumptions`.
+
 ### Treatment validation
 
 `TREATMENT_VALIDATION` in `src/analysis/rules.ts`; implemented in `src/optimization/treatment.ts` and used by `rew_optimize_room` `validate_treatment`.

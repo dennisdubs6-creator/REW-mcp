@@ -29,6 +29,7 @@
  * - `decay_band_scatter`: decay times in bands too narrow for one IR to read reliably (ISO 3382-2 Annex A);
  * - `reflection_repeatability_assumed`: a reflection's unchanged bound is assumed, not measured;
  * - `change_not_attributed`: a before/after change was not tested by undoing it, so something else may have made it;
+ * - `experiment_assumptions`: what an experiment's predictions assume and how often they were wrong on synthetic rooms;
  * - `noise_floor_not_found`: no stationary noise floor at the end of the IR;
  * - `no_frequency_response`: the measurement has no frequency response to correlate with;
  * - `glm_post_only`: GLM interpreted from the post-GLM measurement alone;
@@ -67,6 +68,7 @@ export type LimitationCode =
   | 'decay_band_scatter'
   | 'reflection_repeatability_assumed'
   | 'change_not_attributed'
+  | 'experiment_assumptions'
   | 'noise_floor_not_found'
   | 'no_frequency_response'
   | 'glm_post_only'

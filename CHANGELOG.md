@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are refused.
 - **One-call checkup** (`rew_checkup`): response, decay, reflections, left
   against right and sub in one short list.
+- **Experiments** (`rew_optimize_room` `propose_experiment` and
+  `evaluate_experiment`): the smallest speaker move that tells a boundary null
+  from one that stays, each prediction stated before the move, and what the
+  measurement after it shows.
 - **Treatment validation** (`rew_optimize_room` `validate_treatment`): whether
   decay shortened per octave band or early reflections weakened by more than the
   readings scatter, and, with the change undone and measured again, whether it
