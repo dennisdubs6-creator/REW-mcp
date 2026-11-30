@@ -150,6 +150,8 @@ Every analysis result must include a confidence indicator. Every advice-producin
 | `criterion_not_measured` | A progress criterion had no measurement and is left out of the verdict |
 | `features_not_compared` | A pre-measurement feature could not be read in the current measurement |
 | `not_measurable` | A requested value could not be computed (a validation, the GLM effectiveness score) |
+| `reflection_repeatability_assumed` | A reflection's 2 dB unchanged bound is assumed, not measured (`rew_optimize_room` `validate_treatment`) |
+| `change_not_attributed` | A before/after difference was not tested by undoing the change and measuring again (`rew_optimize_room` `validate_treatment`) |
 | `decay_not_measurable`, `decay_low_confidence`, `decay_band_scatter`, `noise_floor_not_found` | Decay times missing, resting on T20 (less than 35 dB usable decay), in a band too narrow for one IR to read within 10 % (ISO 3382-2 Annex A), or no noise floor found |
 | `no_frequency_response` | Decay could not be checked against response peaks |
 | `glm_post_only` | GLM interpreted from the post-GLM measurement alone |
@@ -161,7 +163,7 @@ Every analysis result must include a confidence indicator. Every advice-producin
 | `low_snr` | A null's bottom is within 10 dB of the noise in its octave band (the impulse response's tail, not the room's ambient noise; `docs/analysis-rules.md` "Signal-to-noise"), so it is reported as at least its measured depth, and its depth raises no cause's grade (`rew_analyze_room`, `rew_analyze_room_modes`, `rew_optimize_room` `get_recommendation`) |
 | `snr_not_measured` | No per-band signal-to-noise: the measurement has no impulse response, no band shows a noise floor, or a null's band has no figure. Null depths are not checked against the noise; no figure is reported and none is assumed |
 
-**Advice-producing tools** (every one carries both fields, enforced by `src/ticket-15-guardrail-fields.test.ts`, which also fails when a newly registered tool is not classified): `rew_checkup`, `rew_analyze_room`, `rew_optimize_room` (all three actions), `rew_analyze_room_modes`, `rew_analyze_decay`, `rew_analyze_impulse`, `rew_interpret_with_glm_context`, `rew_compare_to_target`, `rew_compare_measurements`. Not advice: `rew_ingest_measurement` (parses and stores; its warnings feed the limitations above), `rew_average_measurements` (builds a derived measurement) and the live `rew_api_*` tools (REW control and data transfer; `rew_api_check_levels` and `rew_api_calibrate_spl` guide measurement set-up, not the room).
+**Advice-producing tools** (every one carries both fields, enforced by `src/ticket-15-guardrail-fields.test.ts`, which also fails when a newly registered tool is not classified): `rew_checkup`, `rew_analyze_room`, `rew_optimize_room` (all four actions), `rew_analyze_room_modes`, `rew_analyze_decay`, `rew_analyze_impulse`, `rew_interpret_with_glm_context`, `rew_compare_to_target`, `rew_compare_measurements`. Not advice: `rew_ingest_measurement` (parses and stores; its warnings feed the limitations above), `rew_average_measurements` (builds a derived measurement) and the live `rew_api_*` tools (REW control and data transfer; `rew_api_check_levels` and `rew_api_calibrate_spl` guide measurement set-up, not the room).
 
 > **Not implemented:** `confidence_factors` (the reasons for confidence) is not emitted. The limitations above are the disclosed half of this requirement.
 

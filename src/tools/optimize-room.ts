@@ -13,7 +13,7 @@ import { signalToNoiseOf } from '../analysis/signal-to-noise.js';
 import type { SignalToNoise } from '../types/signal-to-noise.js';
 import { compareFeatures } from '../analysis/feature-matching.js';
 import { broadbandLevelOffset, channelDeviation, deviationAfterOffset } from '../analysis/band-stats.js';
-import { FREQUENCY_RANGES, LR_DEVIATION_DB, LR_LEVEL_TRIM_MIN_DB } from '../analysis/rules.js';
+import { FREQUENCY_RANGES, LR_DEVIATION_DB, LR_LEVEL_TRIM_MIN_DB, TREATMENT_VALIDATION } from '../analysis/rules.js';
 import { assessCauses, causePlacement } from '../analysis/causes.js';
 import { analyzeSubIntegration, timingComparability, type SubIntegrationAnalysis } from '../analysis/sub-integration.js';
 import { adviseOnFeature } from '../interpretation/feature-advice.js';
@@ -31,6 +31,7 @@ import {
   type ValidationNotMeasurable,
   type TargetIssue
 } from '../optimization/validation.js';
+import { compareTreatment, type TreatmentComparison, type TreatmentDecayBand, type TreatmentPosition } from '../optimization/treatment.js';
 import {
   evaluateSuccessCriteria,
   type SuccessCriteriaResult
@@ -63,7 +64,7 @@ import type { ChartMarker } from '../charts/response-chart.js';
 // ============================================================================
 
 export const OptimizeRoomInputSchema = z.object({
-  action: z.enum(['get_recommendation', 'validate_adjustment', 'check_progress'])
+  action: z.enum(['get_recommendation', 'validate_adjustment', 'validate_treatment', 'check_progress'])
     .describe('Action to perform'),
 
   // Common parameters
@@ -72,11 +73,21 @@ export const OptimizeRoomInputSchema = z.object({
 
   // For validation action
   pre_measurement_id: z.string().optional()
-    .describe('Pre-adjustment measurement: required for validate_adjustment; for check_progress, adds what happened to each feature since then'),
+    .describe('Pre-adjustment measurement: required for validate_adjustment and validate_treatment; for check_progress, adds what happened to each feature since then'),
   target_frequency_hz: z.number().optional()
     .describe('Frequency of issue being validated'),
   target_category: z.enum(VALIDATION_CATEGORIES).optional()
     .describe("Category of issue being validated: the recommendation's issue_category (peak, null, sbir, room_modes, sub_integration, lr_symmetry)"),
+
+  // For validate_treatment
+  return_measurement_id: z.string().optional()
+    .describe('validate_treatment: a measurement taken after the change was undone (the trial absorber taken out again). A difference then counts as caused by the change only when it went away'),
+  additional_positions: z.array(z.object({
+    pre_measurement_id: z.string(),
+    measurement_id: z.string(),
+    return_measurement_id: z.string().optional()
+  }).strict()).max(7).optional()
+    .describe('validate_treatment: the same comparison at other microphone positions, each measured before and after in the same place. Decay is averaged over them, which narrows its scatter'),
 
   // For recommendation and progress
   left_measurement_id: z.string().optional()
@@ -133,8 +144,29 @@ export interface CheckProgressResult extends SuccessCriteriaResult, GuardrailFie
   features_not_compared?: FeatureNotCompared[];
 }
 
+/** How many bands or reflections have each outcome. */
+export interface TreatmentSummary {
+  decay_shorter: number;
+  decay_unchanged: number;
+  decay_longer: number;
+  decay_not_measurable: number;
+  reflections_weaker: number;
+  reflections_unchanged: number;
+  reflections_stronger: number;
+  reflections_not_measurable: number;
+}
+
+export interface ValidateTreatmentResult extends TreatmentComparison, GuardrailFields {
+  summary: string;
+  counts: TreatmentSummary;
+  /** Microphone positions given. */
+  positions: number;
+  next_action: string;
+}
+
 export type OptimizeRoomResult =
   | GetRecommendationResult
+  | ValidateTreatmentResult
   | ValidateAdjustmentResult
   | CheckProgressResult;
 
@@ -166,6 +198,9 @@ export async function executeOptimizeRoom(
 
       case 'validate_adjustment':
         return await validateAdjustmentAction(validated);
+
+      case 'validate_treatment':
+        return validateTreatmentAction(validated);
 
       case 'check_progress':
         return await checkProgressAction(validated);
@@ -543,6 +578,172 @@ function validationChart(
     markers,
     frequency_lines_hz: [targetFrequencyHz]
   });
+}
+
+// ============================================================================
+// Action: validate_treatment
+// ============================================================================
+
+/**
+ * Whether decay shortened or early reflections weakened by more than the
+ * readings scatter, and, when the change was undone and measured again,
+ * whether the change made the difference.
+ */
+function validateTreatmentAction(input: OptimizeRoomInput): ToolResponse<ValidateTreatmentResult> {
+  if (!input.pre_measurement_id) {
+    return { status: 'error', error_type: 'validation_error', message: 'validate_treatment action requires pre_measurement_id parameter' };
+  }
+  const given = [
+    { pre_measurement_id: input.pre_measurement_id, measurement_id: input.measurement_id, return_measurement_id: input.return_measurement_id },
+    ...(input.additional_positions ?? [])
+  ];
+  if (new Set(given.map(p => p.return_measurement_id === undefined)).size > 1) {
+    return {
+      status: 'error',
+      error_type: 'validation_error',
+      message: 'return_measurement_id is given for some positions and not for others',
+      suggestion: 'Give it for every position, or for none'
+    };
+  }
+
+  const measurements: StoredMeasurement[] = [];
+  const positions: TreatmentPosition[] = [];
+  for (const { pre_measurement_id, measurement_id, return_measurement_id } of given) {
+    const ids: Array<[string, string]> = [
+      [pre_measurement_id, 'Pre-treatment measurement'],
+      [measurement_id, 'Post-treatment measurement'],
+      ...(return_measurement_id !== undefined ? [[return_measurement_id, 'Return measurement'] as [string, string]] : [])
+    ];
+    const found: StoredMeasurement[] = [];
+    for (const [id, role] of ids) {
+      const m = measurementStore.get(id);
+      if (!m) return measurementNotFound(id, role);
+      if (!m.impulse_response) {
+        return {
+          status: 'error',
+          error_type: 'insufficient_data',
+          message: `${role} '${id}' has no impulse response`,
+          suggestion: 'Decay and reflections need impulse responses: fetch with rew_api_get_measurement, or export with the impulse response'
+        };
+      }
+      found.push(m);
+    }
+    measurements.push(...found);
+    positions.push({
+      before: found[0].impulse_response!,
+      after: found[1].impulse_response!,
+      ...(found[2] && { returned: found[2].impulse_response! })
+    });
+  }
+  if (new Set(measurements.map(m => m.id)).size < measurements.length) {
+    return {
+      status: 'error',
+      error_type: 'validation_error',
+      message: 'A measurement was given twice; before, after and return must be different measurements, and so must the positions',
+      suggestion: 'Give each measurement once: the same one counted twice adds no evidence'
+    };
+  }
+  const speakers = [...new Set(measurements.map(m => m.metadata.speaker_id))];
+  if (speakers.length > 1) {
+    return {
+      status: 'error',
+      error_type: 'validation_error',
+      message: `The measurements are of different speakers (${speakers.join(', ')}); each speaker excites the room differently`,
+      suggestion: 'Compare measurements of the same speaker, before and after'
+    };
+  }
+
+  const comparison = compareTreatment(positions);
+  const reflections = Array.isArray(comparison.reflections) ? comparison.reflections : [];
+  const decayOf = (verdict: string): TreatmentDecayBand[] => comparison.decay.filter(b => b.verdict === verdict);
+  const reflectionsOf = (verdict: string): number => reflections.filter(r => r.verdict === verdict).length;
+  const counts: TreatmentSummary = {
+    decay_shorter: decayOf('shorter').length,
+    decay_unchanged: decayOf('unchanged').length,
+    decay_longer: decayOf('longer').length,
+    decay_not_measurable: decayOf('not_measurable').length,
+    reflections_weaker: reflectionsOf('weaker'),
+    reflections_unchanged: reflectionsOf('unchanged'),
+    reflections_stronger: reflectionsOf('stronger'),
+    reflections_not_measurable: reflectionsOf('not_measurable')
+  };
+
+  const changed = [...comparison.decay, ...reflections].filter(x => 'attribution' in x && x.attribution !== undefined);
+  const untested = changed.some(x => 'attribution' in x && x.attribution === 'not_tested');
+  const notAttributed = changed.filter(x => 'attribution' in x && x.attribution === 'not_attributed').length;
+  const bands = (verdict: string): string => decayOf(verdict).map(b => `${b.center_hz} Hz`).join(', ');
+  const summary =
+    (counts.decay_shorter > 0 ? `Decay is shorter in ${bands('shorter')}. ` : 'No octave band shows a shorter decay than the readings scatter. ') +
+    (counts.decay_longer > 0 ? `It is longer in ${bands('longer')}. ` : '') +
+    (counts.decay_unchanged > 0 ? `Unchanged within scatter: ${bands('unchanged')}. ` : '') +
+    (counts.decay_not_measurable > 0 ? `Not measurable: ${bands('not_measurable')}. ` : '') +
+    (Array.isArray(comparison.reflections)
+      ? reflections.length > 0
+        ? `Of ${reflections.length} early reflection(s), ${counts.reflections_weaker} weaker, ${counts.reflections_unchanged} unchanged, ${counts.reflections_stronger} stronger` +
+          (counts.reflections_not_measurable > 0 ? `, ${counts.reflections_not_measurable} not measurable. ` : '. ')
+        : 'The before-measurement has no early reflection to follow. '
+      : `Reflections were not compared: ${comparison.reflections.reason} `) +
+    (notAttributed > 0 ? `${notAttributed} of the differences did not go away when the change was undone, so the change is not shown to have made them.` : '');
+
+  const gaps: ConfidenceLimitation[] = [];
+  if (counts.decay_not_measurable > 0) {
+    const first = comparison.decay.find(b => b.verdict === 'not_measurable');
+    gaps.push(limitation('decay_not_measurable', `No decay comparison in ${bands('not_measurable')}; for example: ${first && 'reason' in first ? first.reason : ''}`));
+  }
+  if (counts.decay_unchanged > 0) {
+    gaps.push(limitation(
+      'decay_band_scatter',
+      'An unchanged band may still have changed by less than its unchanged_bound_seconds: one impulse response reads a narrow band ' +
+        'with that much scatter. Measuring the same few microphone positions before and after (additional_positions) narrows it.'
+    ));
+  }
+  if (counts.reflections_weaker + counts.reflections_unchanged + counts.reflections_stronger > 0) {
+    gaps.push(limitation(
+      'reflection_repeatability_assumed',
+      `A reflection counts as changed from ${TREATMENT_VALIDATION.reflection_unchanged_db} dB, an assumed figure: how much its level ` +
+        'varies when nothing changes was not measured, and moving the microphone by a few centimetres can change it by more.'
+    ));
+  }
+  if (untested) {
+    gaps.push(limitation(
+      'change_not_attributed',
+      'The change was not undone and measured again, so a difference may come from the microphone, the level or the room rather ' +
+        'than the treatment. Before buying, try it: measure, put the absorber in, measure, take it out, measure again ' +
+        '(return_measurement_id).'
+    ));
+  }
+
+  const improvements = [...comparison.decay, ...reflections].filter(x => x.verdict === 'shorter' || x.verdict === 'weaker');
+  const attributed = improvements.filter(x => 'attribution' in x && x.attribution === 'attributed').length;
+  const worse = counts.decay_longer + counts.reflections_stronger;
+  let next_action: string;
+  if (comparison.decay.every(b => b.verdict === 'not_measurable') && reflections.every(r => r.verdict === 'not_measurable')) {
+    next_action = 'Nothing could be compared. Measure again with a louder or longer sweep in a quieter room, before and after.';
+  } else if (improvements.length === 0 && worse > 0) {
+    next_action = 'Worse and nowhere better: undo the change, or try a different place.';
+  } else if (improvements.length === 0) {
+    next_action = 'No measurable improvement. Try more of it, or a different place, or measure at several positions to see smaller changes.';
+  } else if (worse > 0) {
+    next_action = 'Better in some places and worse in others: look at each before deciding to keep it.';
+  } else if (untested) {
+    next_action = 'Take the treatment out and measure again to show that it made the difference, then keep it.';
+  } else if (attributed > 0) {
+    next_action = `Keep it: ${attributed} of ${improvements.length} improvement(s) went away when it was taken out.`;
+  } else {
+    next_action = 'Check that the microphone and speakers did not move between measurements, then repeat all three.';
+  }
+
+  return {
+    status: 'success',
+    data: {
+      summary: summary.trim(),
+      counts,
+      positions: positions.length,
+      ...comparison,
+      next_action,
+      ...guardrailFields({ impulseResponses: measurements, gaps })
+    }
+  };
 }
 
 // ============================================================================

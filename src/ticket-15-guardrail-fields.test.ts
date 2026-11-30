@@ -253,6 +253,22 @@ describe('ticket 15: guardrail fields on every advice output', () => {
       resolvedCodes: ['low_frequency_resolution', 'single_measurement_position', 'not_measurable']
     },
 
+    'rew_optimize_room:validate_treatment': {
+      sparse: async () => rew.callOk('rew_optimize_room', {
+        action: 'validate_treatment',
+        pre_measurement_id: await rew.ingest(buildImpulseResponse({ t60Seconds: 0.9, noiseFloorDb: -80, seed: 5, reflections: [{ delayMs: 3, levelDb: -5 }] })),
+        measurement_id: await rew.ingest(buildImpulseResponse({ t60Seconds: 0.4, noiseFloorDb: -80, seed: 6 }))
+      }),
+      sparseCodes: ['change_not_attributed', 'reflection_repeatability_assumed'],
+      full: async () => rew.callOk('rew_optimize_room', {
+        action: 'validate_treatment',
+        pre_measurement_id: await rew.ingest(buildImpulseResponse({ t60Seconds: 0.9, noiseFloorDb: -80, seed: 5 })),
+        measurement_id: await rew.ingest(buildImpulseResponse({ t60Seconds: 0.4, noiseFloorDb: -80, seed: 6 })),
+        return_measurement_id: await rew.ingest(buildImpulseResponse({ t60Seconds: 0.9, noiseFloorDb: -80, seed: 7 }))
+      }),
+      resolvedCodes: ['change_not_attributed']
+    },
+
     'rew_optimize_room:check_progress': {
       sparse: async () => {
         const id = await rew.ingest(sparseResponse());

@@ -47,6 +47,7 @@ Every tool that plays sound (`rew_api_measure` sweep/spl, `rew_api_generator` st
 
 - **`rew_optimize_room`** -- Iterative optimization guidance. Three actions:
   - `get_recommendation` -- Return the single highest-priority placement or settings recommendation. One at a time for scientific rigor.
+  - `validate_treatment` -- Before/after decay per octave band and early reflections, against the readings' scatter; `return_measurement_id` (the change undone) shows whether it made the difference, `additional_positions` narrows the bass.
   - `validate_adjustment` -- Compare pre/post measurement at a target frequency to classify what happened to the same feature: improved (resolved: gone or a severity step lower), slightly_improved (smaller, same severity band: keep working on it), unchanged (under 1 dB, or twice the measured repeatability of an average of repeats), worsened, or moved (same depth, different frequency up to an octave away: re-measure and reassess). Only improved means move on.
   - `check_progress` -- Evaluate zone-based success criteria (smoothness 40-200 Hz, L/R balance, sub integration); with `pre_measurement_id`, also lists `feature_changes` (each earlier peak/null's outcome). Returns `should_stop` when every measured criterion is in the "good" zone; criteria without the measurements they need are `not_measured` and excluded.
 

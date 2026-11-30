@@ -27,6 +27,8 @@
  * - `decay_not_measurable`: no decay time at some analysed frequencies;
  * - `decay_low_confidence`: decay times resting on T20 / little usable decay;
  * - `decay_band_scatter`: decay times in bands too narrow for one IR to read reliably (ISO 3382-2 Annex A);
+ * - `reflection_repeatability_assumed`: a reflection's unchanged bound is assumed, not measured;
+ * - `change_not_attributed`: a before/after change was not tested by undoing it, so something else may have made it;
  * - `noise_floor_not_found`: no stationary noise floor at the end of the IR;
  * - `no_frequency_response`: the measurement has no frequency response to correlate with;
  * - `glm_post_only`: GLM interpreted from the post-GLM measurement alone;
@@ -63,6 +65,8 @@ export type LimitationCode =
   | 'decay_not_measurable'
   | 'decay_low_confidence'
   | 'decay_band_scatter'
+  | 'reflection_repeatability_assumed'
+  | 'change_not_attributed'
   | 'noise_floor_not_found'
   | 'no_frequency_response'
   | 'glm_post_only'

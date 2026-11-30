@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are refused.
 - **One-call checkup** (`rew_checkup`): response, decay, reflections, left
   against right and sub in one short list.
+- **Treatment validation** (`rew_optimize_room` `validate_treatment`): whether
+  decay shortened per octave band or early reflections weakened by more than the
+  readings scatter, and, with the change undone and measured again, whether it
+  made the difference.
 - Session profiles `stereo_sub`, `stereo` and `mono`, and measuring a channel
   again, in both session tools.
 - `rew_api_get_measurement` returns and stores `rew_record`: REW's title, date,

@@ -226,6 +226,27 @@ export const REPEATABILITY = {
   outlier_min_sweeps: 3
 } as const;
 
+/**
+ * Treatment before and after (docs/analysis-rules.md, "Treatment validation"):
+ *
+ * - decay is compared in these octave bands;
+ * - a decay changed when the difference exceeds `decay_factor` times the
+ *   combined standard deviation of the two readings (ISO 3382-2 Annex A);
+ * - a reflection changed when its level did by more than
+ *   `reflection_unchanged_db`, assumed and not measured, read within
+ *   `reflection_window_ms` of the same delay;
+ * - reflections from `reflection_threshold_db` up are followed, at most
+ *   `max_reflections`, strongest first.
+ */
+export const TREATMENT_VALIDATION = {
+  decay_bands_hz: [31.5, 63, 125, 250, 500, 1000, 2000, 4000],
+  decay_factor: 2,
+  reflection_unchanged_db: 2,
+  reflection_window_ms: 0.25,
+  reflection_threshold_db: -20,
+  max_reflections: 6
+} as const;
+
 // ============================================================================
 // Band smoothness and balance zones
 // ============================================================================
