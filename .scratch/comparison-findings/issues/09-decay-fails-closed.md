@@ -6,7 +6,7 @@ See `.scratch/comparison-findings/spec.md`: "Decay (ticket 09)".
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Where:**
 - `src/analysis/decay.ts`: `searchNoiseFloor` (`:289`), the fallbacks in `analyzeDecayCurve` (`:381-384`, `:418`), `applyBandpassFilter` (`:751-807`), `calculateRT60Bands`.
@@ -30,4 +30,4 @@ See `.scratch/comparison-findings/spec.md`: "Decay (ticket 09)".
 - The band-leak figures were measured during the comparison against the built `dist/`; `src/analysis/decay.ts` has not changed since.
 - REW can compute band decay itself ("Generate RT60", with a filter order and reverse filtering). Using it is left for later because it needs the live path.
 - Implementation (ticket 09 agent): every box is met except the `usable_decay_db` bound, which holds broadband (within 1 dB of `truth.decayDynamicRangeDb` over the grid) and at `high`/`medium` confidence in every band, but not for 5 of 437 `low`-confidence band readings, which exceed it by 5.8–8.6 dB (46 and 162 Hz, 0.3 s decay, tail 30 dB under the direct sound, noise -50 to -60 dB). In a narrow band the direct sound cannot be told apart from the start of a decay that weak; against each band's own range, computed from the fixture's tail and noise separately, the worst excess is about 5.5 dB. Conservative margins that would close it break the unchanged ticket-12 test at 250 Hz, whose band range for seed 1 is already 2 dB under the broadband truth. `src/ticket-cf-09-decay-fails-closed.test.ts` asserts the broadband bound, the bound at `high`/`medium`, and under 10 dB everywhere.
-
+- Closed on 2026-11-30 with the `usable_decay_db` box left unticked: the user left the decision to the agent, which accepted the limit. The bound holds broadband and at `high`/`medium` confidence; the 5 of 437 exceptions are all at `low` confidence, and closing them would break the unchanged ticket-12 test. `src/ticket-cf-09-decay-fails-closed.test.ts` holds them under 10 dB.

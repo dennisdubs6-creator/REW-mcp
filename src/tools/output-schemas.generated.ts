@@ -481,9 +481,6 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "uncertain"
             ]
           },
-          "improvement_score": {
-            "type": "number"
-          },
           "summary": {
             "type": "object",
             "properties": {
@@ -507,7 +504,6 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
         "required": [
           "verdict",
           "confidence",
-          "improvement_score",
           "summary"
         ]
       },

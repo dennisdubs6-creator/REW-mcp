@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: `rew_compare_measurements` no longer gives `improvement_score`.**
+  It was a count of bands scaled to 0-1; the verdict and the band counts say the
+  same without reading as a measured quality.
 - **Decay names no cause and promises no figure.** `rew_analyze_decay` reports
   `possible_causes` (each graded `possible`) instead of `likely_cause`,
   `decay_character` values describe the measurement

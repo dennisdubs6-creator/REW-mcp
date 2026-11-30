@@ -94,7 +94,6 @@ Compares two or more measurements to identify improvements, regressions, and unc
         "properties": {
           "verdict": { "type": "string", "enum": ["improved", "slightly_improved", "unchanged", "mixed", "slightly_regressed", "regressed"] },
           "confidence": { "type": "string", "enum": ["high", "low"], "description": "low when no band had data in both measurements" },
-          "improvement_score": { "type": "number", "minimum": 0, "maximum": 1 },
           "summary": {
             "type": "object",
             "properties": {
@@ -221,7 +220,6 @@ no `chart` field.
   "overall_assessment": {
     "verdict": "improved",
     "confidence": "high",
-    "improvement_score": 1,
     "summary": {
       "bands_improved": 2,
       "bands_regressed": 0,
@@ -286,9 +284,6 @@ improved and (slightly) regressed:
 - `regressed` when regressed > 2 × improved; `slightly_regressed` when
   regressed > improved;
 - `mixed` when both are non-zero and equal; otherwise `unchanged`.
-
-`improvement_score` is `((improved − regressed) / bands + 1) / 2`, clamped to
-0-1 (0.5 = no net change).
 
 ## Usage Examples
 
