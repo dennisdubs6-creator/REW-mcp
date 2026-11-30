@@ -152,7 +152,7 @@ function generateSummary(data: LRSymmetryData): string {
 
   const offset = data.level_offset;
   if (offset.trim_recommended && offset.louder !== 'neither') {
-    summary += ` Most of it is a broadband level offset (${offset.louder} ${Math.abs(offset.offset_db).toFixed(1)} dB louder across the range), which a level trim corrects;` +
+    summary += ` Most of the level deviation is a broadband offset (${offset.louder} ${Math.abs(offset.offset_db).toFixed(1)} dB louder across the range), which a level trim corrects;` +
       ` the level match that remains is ${data.frequency_dependent.rating}.`;
   }
 
