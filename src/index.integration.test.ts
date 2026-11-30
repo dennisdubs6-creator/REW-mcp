@@ -38,10 +38,10 @@ describe('MCP Server Integration', () => {
   });
 
   describe('Tool Registration', () => {
-    it('should register exactly 29 tools', async () => {
+    it('should register exactly 30 tools', async () => {
       const { tools } = await mcpClient.listTools();
 
-      expect(tools).toHaveLength(29);
+      expect(tools).toHaveLength(30);
     });
 
     it('should register all expected tool names', async () => {

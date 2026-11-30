@@ -81,6 +81,10 @@ Present the recommendation clearly:
 
 Tell the user they can run `/rew-mcp-toolkit:optimize` to start the iterative optimization cycle based on these findings.
 
+## Keep It
+
+If the user wants to continue later, offer the room notebook. Call `rew_notebook` `list_rooms`; if it answers `notebook_disabled`, tell them how its suggestion says to turn it on and go on without it. Otherwise `save_measurement` for each channel, with `room_dimensions` as they were for these measurements, and `log` the recommendation as a `plan`.
+
 ## Summary
 
 Present a final calibration summary:

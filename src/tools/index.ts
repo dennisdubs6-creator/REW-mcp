@@ -34,6 +34,8 @@ import { executeApiMeasureWorkflow, ApiMeasureWorkflowInputSchema } from './api-
 import { executeApiCalibrateSPL, ApiCalibrateSPLInputSchema } from './api-calibrate-spl.js';
 import { executeApiCheckLevels, ApiCheckLevelsInputSchema } from './api-check-levels.js';
 import { executeApiCapture, ApiCaptureInputSchema } from './api-capture.js';
+import { executeNotebook, NotebookInputSchema } from './notebook.js';
+import { NOTEBOOK_DIR_ENV } from '../notebook/notebook.js';
 import { executeCheckup, CheckupInputSchema } from './checkup.js';
 import { executeApiMeasurementSession, ApiMeasurementSessionInputSchema } from './api-measurement-session.js';
 import { executeAnalyzeRoom, AnalyzeRoomInputSchema } from './analyze-room.js';
@@ -109,6 +111,7 @@ const TOOL_HANDLERS: Record<string, (args: any) => Promise<ToolResponse<unknown>
   rew_api_measurement_session: executeApiMeasurementSession,
   rew_api_capture: executeApiCapture,
   rew_checkup: executeCheckup,
+  rew_notebook: executeNotebook,
   rew_analyze_room: executeAnalyzeRoom,
   rew_optimize_room: executeOptimizeRoom,
   rew_api_measurement_commands: executeApiMeasurementCommands,
@@ -337,6 +340,13 @@ export function registerTools(server: Server): void {
           description: 'Start here after measuring. One call over a capture session, or the left/right/mono/sub measurements given: peaks and nulls (20-500 Hz), decay, early reflections, left against right and sub integration, merged into one short list, most severe first, with graded candidate causes and what could not be assessed. Each finding is from the same analysis the detailed tools run; details names those calls.',
           inputSchema: zodToJsonSchema(CheckupInputSchema),
           annotations: annotate('Room Checkup', ADDS_TO_STORE)
+        },
+        {
+          name: 'rew_notebook',
+          title: 'Room Notebook',
+          description: `Keep a room's history across restarts, on the user's own disk. Off unless ${NOTEBOOK_DIR_ENV} is set in the server's environment. Actions: list_rooms, open (what was measured, changed, planned and found, to continue), save_measurement (with the layout it was taken in, which belongs to it alone), load_measurements (back into this server), log (a change, plan or note), record_verdict (run a rew_optimize_room validation and keep its result). Append-only: nothing is rewritten or deleted.`,
+          inputSchema: zodToJsonSchema(NotebookInputSchema),
+          annotations: annotate('Room Notebook', ADDS_TO_STORE)
         },
         {
           name: 'rew_optimize_room',

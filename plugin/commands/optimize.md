@@ -58,6 +58,8 @@ Present the validation result (`improvement_type`), which compares the same feat
 
 When a null could be a boundary's reflection or a room mode, and the user can give the room's size and the speaker and listener positions, offer an experiment: action `propose_experiment`. Tell the user every prediction before they move anything. After the move and a new measurement of the same speaker, call `evaluate_experiment` with `moved_to` as measured. `neither` and `both` are results: report them as undecided, do not pick a cause.
 
+If the notebook is on, `rew_notebook` `log` each change when the user makes it, and use `record_verdict` with the validation's arguments instead of calling the validation alone, so the result (a failure too) is kept.
+
 For treatment (traps, panels) use action `validate_treatment` with `pre_measurement_id` and `measurement_id` instead: it compares decay per octave band and each early reflection. Suggest a trial first: measure, put a borrowed or temporary absorber in, measure, take it out, measure again (`return_measurement_id`). Report `not_measurable` and `unchanged` as they are; an unchanged band may have changed by less than its bound.
 
 When `after_feature.detected` is false, no feature is detected near the original frequency any more; `post_value_db` is the level the new measurement actually has there.

@@ -51,6 +51,10 @@ Reusable MCP prompts for common workflows such as gain staging, measurement sess
 
 MCP resources that expose session state, measurement payloads, recommendation state, and history over URI-based access.
 
+### `src/notebook/`
+
+The opt-in room notebook on disk (`REW_NOTEBOOK_DIR`): an append-only log per room and the measurements saved in it, named by their content. Everything else the server holds is in memory.
+
 ### `src/session/` and `src/store/`
 
 Session orchestration and in-memory data storage used by multi-step calibration and measurement flows.

@@ -35,7 +35,7 @@ REW MCP Server lets an LLM control Room EQ Wizard, analyze your measurements, an
 - **GLM context** — For Genelec GLM users (when you say GLM is in use, or give a pre/post pair): what GLM corrected and what it cannot
 - **Placement optimization** — One change at a time, measure after each, and a verdict per feature: improved, unchanged (under 1 dB, or twice the measured repeatability), worsened, or moved
 - **Works with free REW** — You press Measure in REW; the server finds the sweep, asks which speaker played, and checks it. REW Pro is needed only for sweeps the assistant starts itself
-- **29 MCP tools** — Offline analysis plus control of REW's API: measurements, signal generator, SPL meter, RTA, EQ, and more
+- **30 MCP tools** — Offline analysis plus control of REW's API: measurements, signal generator, SPL meter, RTA, EQ, and more
 
 ---
 
@@ -86,6 +86,7 @@ Environment variables, set in the server's environment (the `env` object of the 
 | Variable | Effect |
 |----------|--------|
 | `REW_MAX_LEVEL_DBFS` | Sets the cap on sweep and generator levels, in dBFS (default -12, never above 0) |
+| `REW_NOTEBOOK_DIR` | Turns the room notebook on and says where it is kept: an absolute path. Without it the server writes nothing to disk |
 | `REW_ALLOW_REMOTE_HOST=1` | Lets `rew_api_connect` reach a REW that is not on 127.0.0.1, localhost or ::1 |
 
 ---
@@ -129,6 +130,7 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 | `rew_compare_to_target` | Grade response against flat, REW room curve, Harman, B&K house, or custom curves |
 | `rew_interpret_with_glm_context` | For GLM users: what GLM can fix vs what requires physical changes |
 | `rew_average_measurements` | Spatial averaging (RMS, dB, vector, RMS + phase, dB + phase); with `measurement_type: "repeats"`, also the measured repeatability that validation uses |
+| `rew_notebook` | Keeps a room's measurements (each with the layout it was taken in), changes, plans and verdicts on your disk across restarts. Off unless `REW_NOTEBOOK_DIR` is set |
 | `rew_optimize_room` | One-at-a-time placement optimization with validation; `validate_treatment` tells whether traps or panels shortened decay or weakened a reflection by more than the readings scatter; `propose_experiment` and `evaluate_experiment` test whether a null is a boundary's or stays, by one small speaker move with the predictions stated first |
 | `rew_ingest_measurement` | Parse REW text exports for offline analysis |
 
