@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { scannedReflections } from './analysis/room-geometry.js';
+import type { RoomPlane } from './types/index.js';
 import { buildImpulseResponse, startRewServer, type RewTestServer, type ToolJson } from './test-support/index.js';
 import { boxRoom, buildRoomScan, glbFile, objFile, plyFile, type ScanFixture, type ScanFixtureSpec } from './test-support/room-scan.js';
 
@@ -231,6 +233,16 @@ describe('reflections off what was scanned', () => {
   });
 });
 
+describe('a speaker near a scanned wall', () => {
+  const wall = (x: number, id: string): RoomPlane => ({
+    id, corners: [{ x, y: 0, z: 0 }, { x, y: 4, z: 0 }, { x, y: 4, z: 2.5 }, { x, y: 0, z: 2.5 }]
+  });
+  it.each([[0.095, ['left_wall']], [0.07, []]])('keeps the reflection of one %d m away only when it can be told from the direct sound', (from, expected) => {
+    const found = scannedReflections({ x: from, y: 2, z: 1.2 }, { x: from + 1, y: 2, z: 1.2 }, [wall(0, 'left_wall')]);
+    expect(found.map(r => r.surface)).toEqual(expected);
+  });
+});
+
 describe('a layout given once', () => {
   const GIVEN = {
     length: 5, width: 4, height: 2.5, unit: 'm',
@@ -288,6 +300,12 @@ describe('a layout given once', () => {
       expect(room.anyOf, name).toHaveLength(2);
       expect(room.anyOf[0].required).toContain('unit');
       expect(room.anyOf[1].required).toEqual(['saved']);
+    }
+    // Every reference in every advertised schema leads somewhere
+    for (const { name, inputSchema } of tools) {
+      for (const [, pointer] of JSON.stringify(inputSchema).matchAll(/"\$ref":"#\/([^"]*)"/g)) {
+        expect(pointer.split('/').reduce<ToolJson>((at, key) => at?.[key], inputSchema), `${name} #/${pointer}`).toBeDefined();
+      }
     }
   });
 });

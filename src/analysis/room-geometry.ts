@@ -14,6 +14,7 @@
  */
 
 import type { Point3M, RoomDimensions, RoomPlane, RoomSurface } from '../types/index.js';
+import { FULL_RANGE_BLANKING_MS } from './reflections.js';
 import { GEOMETRY_PATH_UNCERTAINTY_M, SPEED_OF_SOUND_M_S } from './rules.js';
 
 export interface PredictedReflection<Surface extends string = RoomSurface> {
@@ -87,8 +88,8 @@ export function firstOrderReflections(source: Point3M, listener: Point3M, dimens
 const SURFACE_MARGIN_M = 0.1;
 /** How far past its rectangle a surface hides what is behind it: a scan trims edges, and leaves seams where surfaces meet. */
 const SEAM_M = 0.05;
-/** A surface this close to the speaker or the microphone is what it stands on or is built into, not a reflector. */
-const SURFACE_MIN_DISTANCE_M = 0.1;
+/** A surface this close to either end of a sight line is what that end is on, and does not hide it. */
+const SIGHT_LINE_END_M = 0.1;
 
 const minus = (a: Point3M, b: Point3M): Point3M => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
 const dot = (a: Point3M, b: Point3M): number => a.x * b.x + a.y * b.y + a.z * b.z;
@@ -122,7 +123,7 @@ export function crossesSurface(a: Point3M, b: Point3M, surface: RoomPlane): bool
   if (Math.abs(rate) < 1e-9) return false;
   const t = dot(minus(p.corner, a), p.normal) / rate;
   const length = Math.sqrt(dot(direction, direction));
-  if (t * length < SURFACE_MIN_DISTANCE_M || (1 - t) * length < SURFACE_MIN_DISTANCE_M) return false;
+  if (t * length < SIGHT_LINE_END_M || (1 - t) * length < SIGHT_LINE_END_M) return false;
   return onRectangle(along(a, direction, t), p, SEAM_M);
 }
 
@@ -138,19 +139,22 @@ export function scannedReflections(source: Point3M, listener: Point3M, surfaces:
     const p = plane(surface);
     const fromSource = dot(minus(source, p.corner), p.normal);
     const fromListener = dot(minus(listener, p.corner), p.normal);
-    if (fromSource * fromListener <= 0 || Math.min(Math.abs(fromSource), Math.abs(fromListener)) < SURFACE_MIN_DISTANCE_M) return [];
+    if (fromSource * fromListener <= 0) return [];
     const image = along(source, p.normal, -2 * fromSource);
     const point = along(image, minus(listener, image), fromSource / (fromSource + fromListener));
     if (!onRectangle(point, p, SURFACE_MARGIN_M)) return [];
     if (surfaces.some(o => o !== surface && (crossesSurface(source, point, o) || crossesSurface(point, listener, o)))) return [];
     const reflected = distance(image, listener);
+    const delayMs = ((reflected - direct) / SPEED_OF_SOUND_M_S) * 1000;
+    // Cannot be told from the direct sound: the speaker's own front, or the wall it is built into
+    if (delayMs < FULL_RANGE_BLANKING_MS) return [];
     return [{
       surface: surface.id,
       image_source: image,
       direct_path_m: direct,
       reflected_path_m: reflected,
       path_difference_m: reflected - direct,
-      delay_ms: ((reflected - direct) / SPEED_OF_SOUND_M_S) * 1000,
+      delay_ms: delayMs,
       reflection_point: point
     }];
   });

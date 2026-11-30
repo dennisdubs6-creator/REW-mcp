@@ -91,9 +91,10 @@ function chartLink(data: unknown): { type: 'resource_link'; uri: string; name: s
   return { type: 'resource_link', uri: chart.uri, name: chart.title ?? 'Response chart', mimeType: CHART_MIME_TYPE };
 }
 
-/** A tool's input schema as advertised. */
+/** A tool's input schema as advertised. References into the room input follow it to where the wrapping moved it. */
 function inputSchemaOf(schema: ZodTypeAny): Tool['inputSchema'] {
-  return zodToJsonSchema(schema, { postProcess: advertiseSavedRoom }) as Tool['inputSchema'];
+  return JSON.parse(JSON.stringify(zodToJsonSchema(schema, { postProcess: advertiseSavedRoom })), (key, value: unknown) =>
+    key === '$ref' && typeof value === 'string' ? value.replace('/room_dimensions/properties/', '/room_dimensions/anyOf/0/properties/') : value) as Tool['inputSchema'];
 }
 
 /** Each tool's handler. Inputs are validated by the tool itself. */
