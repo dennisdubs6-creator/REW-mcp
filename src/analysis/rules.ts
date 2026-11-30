@@ -247,6 +247,25 @@ export const TREATMENT_VALIDATION = {
   max_reflections: 6
 } as const;
 
+/**
+ * Discriminating experiments (docs/analysis-rules.md, "Experiments"):
+ *
+ * - speaker moves are tried in `move_step_m` steps, up to `default_max_move_m`
+ *   unless the caller allows more, and never closer than `wall_clearance_m` to a wall;
+ * - a move is made to within `move_uncertainty_m` and a null's frequency read
+ *   to within `frequency_reading_fraction`;
+ * - a null in a predicted range counts when it is at least
+ *   `min_depth_fraction` as deep as the null was.
+ */
+export const EXPERIMENT = {
+  move_step_m: 0.05,
+  default_max_move_m: 0.3,
+  wall_clearance_m: 0.15,
+  move_uncertainty_m: 0.03,
+  frequency_reading_fraction: 0.02,
+  min_depth_fraction: 0.5
+} as const;
+
 // ============================================================================
 // Band smoothness and balance zones
 // ============================================================================

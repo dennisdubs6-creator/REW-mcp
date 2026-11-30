@@ -88,7 +88,8 @@ const coordinate = (key: PositionKey, description: string): z.ZodNumber =>
     .finite()
     .describe(`${description}, in the room's \`unit\``);
 
-const PositionSchema = z.object(
+/** A point in the room. */
+export const PositionSchema = z.object(
   Object.fromEntries(POSITION_KEYS.map(p => [p.key, coordinate(p.key, p.description)])) as Record<PositionKey, z.ZodNumber>
 ).strict();
 
@@ -151,7 +152,8 @@ export function pointInUnit(point: Point3M, unit: RoomDimensionUnit): PositionIn
   return { from_left: from(point.x), from_front: from(point.y), from_floor: from(point.z) };
 }
 
-function positionInMetres(position: PositionInput, unit: RoomDimensionUnit): Point3M {
+/** A position input in metres. */
+export function positionInMetres(position: PositionInput, unit: RoomDimensionUnit): Point3M {
   return {
     x: toMetres(position.from_left, unit),
     y: toMetres(position.from_front, unit),

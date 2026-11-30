@@ -538,6 +538,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_band_scatter",
               "reflection_repeatability_assumed",
               "change_not_attributed",
+              "experiment_assumptions",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -986,6 +987,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_band_scatter",
               "reflection_repeatability_assumed",
               "change_not_attributed",
+              "experiment_assumptions",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -2133,6 +2135,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_band_scatter",
               "reflection_repeatability_assumed",
               "change_not_attributed",
+              "experiment_assumptions",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -2659,6 +2662,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_band_scatter",
               "reflection_repeatability_assumed",
               "change_not_attributed",
+              "experiment_assumptions",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -3283,6 +3287,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_band_scatter",
               "reflection_repeatability_assumed",
               "change_not_attributed",
+              "experiment_assumptions",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -4597,6 +4602,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_band_scatter",
               "reflection_repeatability_assumed",
               "change_not_attributed",
+              "experiment_assumptions",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -6418,6 +6424,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_band_scatter",
               "reflection_repeatability_assumed",
               "change_not_attributed",
+              "experiment_assumptions",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -6732,6 +6739,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_band_scatter",
               "reflection_repeatability_assumed",
               "change_not_attributed",
+              "experiment_assumptions",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -6763,6 +6771,12 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
   "rew_optimize_room": {
     "type": "object",
     "anyOf": [
+      {
+        "$ref": "#/$defs/ProposeExperimentResult"
+      },
+      {
+        "$ref": "#/$defs/EvaluateExperimentResult"
+      },
       {
         "$ref": "#/$defs/GetRecommendationResult"
       },
@@ -7322,6 +7336,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "decay_band_scatter",
               "reflection_repeatability_assumed",
               "change_not_attributed",
+              "experiment_assumptions",
               "noise_floor_not_found",
               "no_frequency_response",
               "glm_post_only",
@@ -7409,6 +7424,208 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "magnitude_db",
           "q_factor",
           "severity"
+        ]
+      },
+      "EvaluateExperimentResult": {
+        "type": "object",
+        "properties": {
+          "predictions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ExperimentPredictionResult"
+            }
+          },
+          "causes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cause": {
+                  "enum": [
+                    "room_mode",
+                    "sbir"
+                  ]
+                },
+                "surface": {
+                  "enum": [
+                    "front_wall",
+                    "rear_wall",
+                    "left_wall",
+                    "right_wall",
+                    "floor",
+                    "ceiling"
+                  ]
+                },
+                "grade": {
+                  "enum": [
+                    "likely",
+                    "possible",
+                    "unlikely"
+                  ]
+                },
+                "evidence": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "cause",
+                "grade",
+                "evidence"
+              ]
+            },
+            "description": "What the outcome does to the candidate causes. A boundary is at most likely; a mode is never confirmed by a null that stays."
+          },
+          "next_action": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "not_measurable",
+              "neither",
+              "moved_as_predicted",
+              "stayed",
+              "both"
+            ]
+          },
+          "before": {
+            "$ref": "#/$defs/FeatureReading",
+            "description": "The null before the move."
+          },
+          "at_same_frequency": {
+            "$ref": "#/$defs/FeatureReading",
+            "description": "The level at its frequency after the move: the null still there, or what is there now."
+          },
+          "in_predicted_range": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "surface": {
+                  "enum": [
+                    "front_wall",
+                    "rear_wall",
+                    "left_wall",
+                    "right_wall",
+                    "floor",
+                    "ceiling"
+                  ]
+                },
+                "null": {
+                  "$ref": "#/$defs/FeatureReading"
+                }
+              },
+              "required": [
+                "surface",
+                "null"
+              ]
+            },
+            "description": "New nulls (none there before) inside the predicted ranges."
+          },
+          "supported": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "front_wall",
+                "rear_wall",
+                "left_wall",
+                "right_wall",
+                "floor",
+                "ceiling"
+              ]
+            },
+            "description": "Boundaries the outcome supports as the cause: the one whose prediction came true."
+          },
+          "contradicted": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "front_wall",
+                "rear_wall",
+                "left_wall",
+                "right_wall",
+                "floor",
+                "ceiling"
+              ]
+            },
+            "description": "Boundaries the outcome speaks against: predicted to move the null, which stayed."
+          },
+          "not_tested": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "front_wall",
+                "rear_wall",
+                "left_wall",
+                "right_wall",
+                "floor",
+                "ceiling"
+              ]
+            },
+            "description": "Boundaries this move could not test."
+          },
+          "reason": {
+            "type": "string"
+          },
+          "human_judgment_required": {
+            "const": true
+          },
+          "confidence_limitations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ConfidenceLimitation"
+            }
+          }
+        },
+        "required": [
+          "predictions",
+          "causes",
+          "next_action",
+          "outcome",
+          "in_predicted_range",
+          "supported",
+          "contradicted",
+          "not_tested",
+          "reason",
+          "human_judgment_required",
+          "confidence_limitations"
+        ]
+      },
+      "ExperimentPredictionResult": {
+        "type": "object",
+        "properties": {
+          "statement": {
+            "type": "string"
+          },
+          "hypothesis": {
+            "enum": [
+              "boundary",
+              "stays"
+            ],
+            "description": "`boundary`: follows the path to `surface`; `stays`: does not move with the speaker, as a room mode's null."
+          },
+          "surface": {
+            "enum": [
+              "front_wall",
+              "rear_wall",
+              "left_wall",
+              "right_wall",
+              "floor",
+              "ceiling"
+            ]
+          },
+          "predicted_hz": {
+            "type": "number"
+          },
+          "predicted_range_hz": {
+            "$ref": "#/$defs/HzRange",
+            "description": "Over the errors of the positions and the move; `stays`: the same-frequency tolerance."
+          }
+        },
+        "required": [
+          "statement",
+          "hypothesis",
+          "predicted_hz",
+          "predicted_range_hz"
         ]
       },
       "FeatureChange": {
@@ -7589,6 +7806,21 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "next_steps",
           "human_judgment_required",
           "confidence_limitations"
+        ]
+      },
+      "HzRange": {
+        "type": "object",
+        "properties": {
+          "low_hz": {
+            "type": "number"
+          },
+          "high_hz": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "low_hz",
+          "high_hz"
         ]
       },
       "IssueList": {
@@ -7859,6 +8091,157 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "deepest_null_db",
           "explains_depth",
           "confirmed_by_impulse_response"
+        ]
+      },
+      "ProposeExperimentResult": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "enum": [
+              "proposed",
+              "not_proposed"
+            ]
+          },
+          "target_null": {
+            "$ref": "#/$defs/FeatureReading"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why none is proposed."
+          },
+          "move": {
+            "type": "object",
+            "properties": {
+              "speaker_id": {
+                "enum": [
+                  "L",
+                  "R",
+                  "C",
+                  "Sub",
+                  "LFE",
+                  "SL",
+                  "SR",
+                  "RL",
+                  "RR"
+                ]
+              },
+              "to": {
+                "type": "object",
+                "properties": {
+                  "from_left": {
+                    "type": "number"
+                  },
+                  "from_front": {
+                    "type": "number"
+                  },
+                  "from_floor": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "from_left",
+                  "from_front",
+                  "from_floor"
+                ],
+                "description": "Where to move it, in room_dimensions' unit: pass it as `moved_to` afterwards."
+              },
+              "unit": {
+                "enum": [
+                  "m",
+                  "ft"
+                ]
+              },
+              "instruction": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "speaker_id",
+              "to",
+              "unit",
+              "instruction"
+            ]
+          },
+          "predictions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ExperimentPredictionResult"
+            },
+            "description": "Stated before the move: where each cause puts the null."
+          },
+          "distinguishes": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "front_wall",
+                "rear_wall",
+                "left_wall",
+                "right_wall",
+                "floor",
+                "ceiling"
+              ]
+            }
+          },
+          "does_not_distinguish": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "front_wall",
+                "rear_wall",
+                "left_wall",
+                "right_wall",
+                "floor",
+                "ceiling"
+              ]
+            }
+          },
+          "other_speaker": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CannotAssess"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "present",
+                      "absent"
+                    ]
+                  },
+                  "frequency_hz": {
+                    "type": "number"
+                  },
+                  "reading": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status",
+                  "reading"
+                ]
+              }
+            ]
+          },
+          "next_steps": {
+            "type": "string"
+          },
+          "human_judgment_required": {
+            "const": true
+          },
+          "confidence_limitations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ConfidenceLimitation"
+            }
+          }
+        },
+        "required": [
+          "status",
+          "target_null",
+          "next_steps",
+          "human_judgment_required",
+          "confidence_limitations"
         ]
       },
       "RoomPositionsUsed": {

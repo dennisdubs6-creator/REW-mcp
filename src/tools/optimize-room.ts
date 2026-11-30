@@ -11,10 +11,10 @@ import { tuiEventBus } from '../events/index.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
 import { signalToNoiseOf } from '../analysis/signal-to-noise.js';
 import type { SignalToNoise } from '../types/signal-to-noise.js';
-import { compareFeatures } from '../analysis/feature-matching.js';
+import { compareFeatures, findFeature, readFeatureAt, readingOf } from '../analysis/feature-matching.js';
 import { broadbandLevelOffset, channelDeviation, deviationAfterOffset } from '../analysis/band-stats.js';
-import { FREQUENCY_RANGES, LR_DEVIATION_DB, LR_LEVEL_TRIM_MIN_DB, TREATMENT_VALIDATION } from '../analysis/rules.js';
-import { assessCauses, causePlacement } from '../analysis/causes.js';
+import { FREQUENCY_RANGES, LR_DEVIATION_DB, LR_LEVEL_TRIM_MIN_DB, EXPERIMENT, METRES_PER_FOOT, TREATMENT_VALIDATION } from '../analysis/rules.js';
+import { assessCauses, boundaryExplainsDepth, causePlacement } from '../analysis/causes.js';
 import { analyzeSubIntegration, timingComparability, type SubIntegrationAnalysis } from '../analysis/sub-integration.js';
 import { adviseOnFeature } from '../interpretation/feature-advice.js';
 import { prioritizeIssues } from '../interpretation/prioritization.js';
@@ -31,19 +31,29 @@ import {
   type ValidationNotMeasurable,
   type TargetIssue
 } from '../optimization/validation.js';
+import {
+  evaluateExperiment,
+  moveBetween,
+  predictMove,
+  proposeExperiment,
+  type ExperimentOutcome,
+  type ExperimentPrediction,
+  type ExperimentResult
+} from '../analysis/experiments.js';
+import { deepestBoundaryNullDb, firstOrderReflections, surfaceName } from '../analysis/room-geometry.js';
 import { compareTreatment, type TreatmentComparison, type TreatmentDecayBand, type TreatmentPosition } from '../optimization/treatment.js';
 import {
   evaluateSuccessCriteria,
   type SuccessCriteriaResult
 } from '../optimization/success-criteria.js';
-import type { ToolResponse, StoredMeasurement } from '../types/index.js';
+import type { PlaceableSpeakerId, RoomDimensions, RoomSurface, SpeakerPlacement, ToolResponse, StoredMeasurement } from '../types/index.js';
 import type { CannotAssess } from '../types/availability.js';
 import type { CauseAssessment } from '../types/causes.js';
 import type { IssueList } from '../types/issues.js';
-import type { FeatureChange, FeatureNotCompared } from '../types/feature-matching.js';
+import type { FeatureChange, FeatureNotCompared, FeatureReading } from '../types/feature-matching.js';
 import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
 import type { PlacementRecommendation } from '../optimization/types.js';
-import { RoomDimensionsInputSchema, positionsEvidence, resolvePlacement, roomDimensionsInMetres } from './room-dimensions.js';
+import { PositionSchema, RoomDimensionsInputSchema, pointInUnit, positionInMetres, positionsEvidence, resolvePlacement, roomDimensionsInMetres } from './room-dimensions.js';
 import type { RoomPositionsUsed } from './room-dimensions.js';
 import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
 import {
@@ -64,7 +74,7 @@ import type { ChartMarker } from '../charts/response-chart.js';
 // ============================================================================
 
 export const OptimizeRoomInputSchema = z.object({
-  action: z.enum(['get_recommendation', 'validate_adjustment', 'validate_treatment', 'check_progress'])
+  action: z.enum(['get_recommendation', 'validate_adjustment', 'validate_treatment', 'propose_experiment', 'evaluate_experiment', 'check_progress'])
     .describe('Action to perform'),
 
   // Common parameters
@@ -73,9 +83,9 @@ export const OptimizeRoomInputSchema = z.object({
 
   // For validation action
   pre_measurement_id: z.string().optional()
-    .describe('Pre-adjustment measurement: required for validate_adjustment and validate_treatment; for check_progress, adds what happened to each feature since then'),
+    .describe('Pre-adjustment measurement: required for validate_adjustment, validate_treatment and evaluate_experiment (the measurement before the speaker was moved); for check_progress, adds what happened to each feature since then'),
   target_frequency_hz: z.number().optional()
-    .describe('Frequency of issue being validated'),
+    .describe('Frequency of issue being validated; for propose_experiment and evaluate_experiment, of the null being tested'),
   target_category: z.enum(VALIDATION_CATEGORIES).optional()
     .describe("Category of issue being validated: the recommendation's issue_category (peak, null, sbir, room_modes, sub_integration, lr_symmetry)"),
 
@@ -88,6 +98,14 @@ export const OptimizeRoomInputSchema = z.object({
     return_measurement_id: z.string().optional()
   }).strict()).max(7).optional()
     .describe('validate_treatment: the same comparison at other microphone positions, each measured before and after in the same place. Decay is averaged over them, which narrows its scatter'),
+
+  // For propose_experiment and evaluate_experiment, with room_dimensions including positions
+  max_move: z.number().positive().optional()
+    .describe(`propose_experiment: how far the speaker may be moved, in room_dimensions' unit (default ${EXPERIMENT.default_max_move_m} m)`),
+  other_speaker_measurement_id: z.string().optional()
+    .describe('propose_experiment: a measurement of the other speaker from the same microphone position; tells whether it shows the null too'),
+  moved_to: PositionSchema.optional()
+    .describe('evaluate_experiment: where the measured speaker is after the move (room_dimensions.positions gives where it was). Along one floor axis only'),
 
   // For recommendation and progress
   left_measurement_id: z.string().optional()
@@ -164,7 +182,46 @@ export interface ValidateTreatmentResult extends TreatmentComparison, GuardrailF
   next_action: string;
 }
 
+/** What an experiment predicts for one cause, in the words the user needs. */
+export interface ExperimentPredictionResult extends ExperimentPrediction {
+  statement: string;
+}
+
+/** Whether the other speaker shows the null too, and what that suggests; evidence, not proof. */
+export type OtherSpeakerEvidence =
+  | { status: 'present' | 'absent'; frequency_hz?: number; reading: string }
+  | CannotAssess;
+
+export interface ProposeExperimentResult extends GuardrailFields {
+  status: 'proposed' | 'not_proposed';
+  target_null: FeatureReading;
+  /** Why none is proposed. */
+  reason?: string;
+  move?: {
+    speaker_id: PlaceableSpeakerId;
+    /** Where to move it, in room_dimensions' unit: pass it as `moved_to` afterwards. */
+    to: { from_left: number; from_front: number; from_floor: number };
+    unit: 'm' | 'ft';
+    instruction: string;
+  };
+  /** Stated before the move: where each cause puts the null. */
+  predictions?: ExperimentPredictionResult[];
+  distinguishes?: RoomSurface[];
+  does_not_distinguish?: RoomSurface[];
+  other_speaker?: OtherSpeakerEvidence;
+  next_steps: string;
+}
+
+export interface EvaluateExperimentResult extends ExperimentResult, GuardrailFields {
+  predictions: ExperimentPredictionResult[];
+  /** What the outcome does to the candidate causes. A boundary is at most likely; a mode is never confirmed by a null that stays. */
+  causes: Array<{ cause: 'sbir' | 'room_mode'; surface?: RoomSurface; grade: 'likely' | 'possible' | 'unlikely'; evidence: string }>;
+  next_action: string;
+}
+
 export type OptimizeRoomResult =
+  | ProposeExperimentResult
+  | EvaluateExperimentResult
   | GetRecommendationResult
   | ValidateTreatmentResult
   | ValidateAdjustmentResult
@@ -201,6 +258,12 @@ export async function executeOptimizeRoom(
 
       case 'validate_treatment':
         return validateTreatmentAction(validated);
+
+      case 'propose_experiment':
+        return proposeExperimentAction(validated);
+
+      case 'evaluate_experiment':
+        return evaluateExperimentAction(validated);
 
       case 'check_progress':
         return await checkProgressAction(validated);
@@ -742,6 +805,253 @@ function validateTreatmentAction(input: OptimizeRoomInput): ToolResponse<Validat
       ...comparison,
       next_action,
       ...guardrailFields({ impulseResponses: measurements, gaps })
+    }
+  };
+}
+
+// ============================================================================
+// Actions: propose_experiment, evaluate_experiment
+// ============================================================================
+
+const EXPERIMENT_SPREAD =
+  'The prediction anchors the path difference to the measured null and allows for ±0.1 m in the positions and ±0.03 m in the move. ' +
+  'It assumes a rectangular room, first-order reflections and a null that is a first cancellation, not a higher one. On synthetic rooms, ' +
+  '6 of 230 boundaries supported this way and 13 of 389 spoken against were wrong; with all six reflections at once, 44 of 73 nulls tested were not decided ' +
+  '(neither, or between boundaries), so in a small room expect most experiments on a crowded null to decide nothing.';
+
+function validationError(message: string, suggestion?: string): ToolResponse<never> {
+  return { status: 'error', error_type: 'validation_error', message, ...(suggestion && { suggestion }) };
+}
+
+/** The measured speaker's placement and the room in metres, which both experiment actions need. */
+function experimentPlacement(
+  input: OptimizeRoomInput,
+  measurement: StoredMeasurement
+): { placement: SpeakerPlacement; dimensionsM: RoomDimensions; unit: 'm' | 'ft' } | { error: ToolResponse<never> } {
+  const room = input.room_dimensions;
+  if (!room) return { error: validationError(`${input.action} requires room_dimensions with positions`) };
+  const placement = resolvePlacement(room, measurement.metadata.speaker_id);
+  if (placement.status !== 'used') {
+    return {
+      error: validationError(
+        placement.status === 'not_given' ? `${input.action} requires room_dimensions.positions` : placement.limitation.detail,
+        `Give the listener's position and the position of speaker ${measurement.metadata.speaker_id}, and measure one speaker alone`
+      )
+    };
+  }
+  return { placement: placement.placement, dimensionsM: roomDimensionsInMetres(room), unit: room.unit };
+}
+
+function inUnit(metres: number, unit: 'm' | 'ft'): string {
+  return unit === 'ft' ? `${(metres / METRES_PER_FOOT * 12).toFixed(0)} in` : `${(metres * 100).toFixed(0)} cm`;
+}
+
+function describePrediction(p: ExperimentPrediction): ExperimentPredictionResult {
+  const { low_hz, high_hz } = p.predicted_range_hz;
+  return {
+    ...p,
+    statement: p.hypothesis === 'stays'
+      ? `If it does not follow the speaker (a room mode, or a boundary this move hardly affects), the null stays at ${low_hz.toFixed(0)}-${high_hz.toFixed(0)} Hz.`
+      : `If it is the ${surfaceName(p.surface!)}'s reflection, the null moves to about ${p.predicted_hz.toFixed(0)} Hz (${low_hz.toFixed(0)}-${high_hz.toFixed(0)} Hz).`
+  };
+}
+
+function proposeExperimentAction(input: OptimizeRoomInput): ToolResponse<ProposeExperimentResult> {
+  const measurement = measurementStore.get(input.measurement_id);
+  if (!measurement) return measurementNotFound(input.measurement_id);
+  if (!input.target_frequency_hz) return validationError('propose_experiment requires target_frequency_hz, the frequency of the null to test');
+  const resolved = experimentPlacement(input, measurement);
+  if ('error' in resolved) return resolved.error;
+  const { placement, dimensionsM, unit } = resolved;
+
+  const found = findFeature(detectIssues(measurement.frequency_response).list.issues, 'null', input.target_frequency_hz);
+  if (!found) {
+    return validationError(`No null was detected within 1/12 octave of ${input.target_frequency_hz} Hz`, 'Use the frequency of a null that rew_checkup or rew_analyze_room reports');
+  }
+  const target = readingOf(found);
+
+  let otherSpeaker: OtherSpeakerEvidence | undefined;
+  if (input.other_speaker_measurement_id) {
+    const other = measurementStore.get(input.other_speaker_measurement_id);
+    if (!other) return measurementNotFound(input.other_speaker_measurement_id, 'Other speaker measurement');
+    otherSpeaker = otherSpeakerEvidence(target, measurement, other);
+  }
+
+  const maxMoveM = input.max_move === undefined ? EXPERIMENT.default_max_move_m : input.max_move * (unit === 'ft' ? METRES_PER_FOOT : 1);
+  const proposal = proposeExperiment(target.frequency_hz, placement, dimensionsM, maxMoveM);
+  const guardrails = guardrailFields({
+    frequencyResponses: [measurement],
+    roomDimensionsGiven: true,
+    roomPositions: 'used',
+    gaps: [limitation('experiment_assumptions', EXPERIMENT_SPREAD)]
+  });
+  const common = { target_null: target, ...(otherSpeaker && { other_speaker: otherSpeaker }), ...guardrails };
+
+  if (proposal.status === 'not_proposed') {
+    return {
+      status: 'success',
+      data: {
+        status: 'not_proposed',
+        reason: proposal.reason,
+        ...common,
+        next_steps: 'No speaker move would settle this null from these positions. Moving the listening position and re-measuring shows whether it matters there.'
+      }
+    };
+  }
+
+  const { plan } = proposal;
+  const away = plan.move.distance_m > 0;
+  const direction = plan.move.axis === 'y'
+    ? (away ? 'away from the front wall' : 'towards the front wall')
+    : (away ? 'to the right (away from the left wall)' : 'to the left (towards the left wall)');
+  return {
+    status: 'success',
+    data: {
+      status: 'proposed',
+      ...common,
+      move: {
+        speaker_id: placement.speaker_id,
+        to: pointInUnit(plan.move.to, unit),
+        unit,
+        instruction:
+          `Move speaker ${placement.speaker_id} ${inUnit(Math.abs(plan.move.distance_m), unit)} ${direction}, at the same height. ` +
+          'Leave the microphone, the level and the other speaker exactly as they are, then measure the same speaker again.'
+      },
+      predictions: plan.predictions.map(describePrediction),
+      distinguishes: plan.distinguishes,
+      does_not_distinguish: plan.does_not_distinguish,
+      next_steps: 'Tell the user the predictions before they move anything. Then call evaluate_experiment with pre_measurement_id (this measurement), ' +
+        'measurement_id (the new one), the same target_frequency_hz and room_dimensions, and moved_to (where the speaker really ended up).'
+    }
+  };
+}
+
+/** A null at the same frequency from the other speaker, which meets the boundaries from another place. */
+function otherSpeakerEvidence(target: FeatureReading, measurement: StoredMeasurement, other: StoredMeasurement): OtherSpeakerEvidence {
+  if (other.metadata.speaker_id === measurement.metadata.speaker_id || other.metadata.speaker_id === 'Combined') {
+    return { status: 'cannot_assess', reason: `The other measurement is of ${other.metadata.speaker_id}, not of another single speaker.` };
+  }
+  const at = findFeature(detectIssues(other.frequency_response).list.issues, 'null', target.frequency_hz);
+  if (at) {
+    return {
+      status: 'present',
+      frequency_hz: at.frequency_hz,
+      reading: `Speaker ${other.metadata.speaker_id} shows a null at ${at.frequency_hz.toFixed(0)} Hz too. That fits a room mode at the listening position, ` +
+        'and also two speakers placed alike, so it does not decide.'
+    };
+  }
+  if (!readFeatureAt(other.frequency_response, 'null', target.frequency_hz, target.q_factor)) {
+    return { status: 'cannot_assess', reason: `The measurement of ${other.metadata.speaker_id} has no data around ${target.frequency_hz.toFixed(0)} Hz.` };
+  }
+  return {
+    status: 'absent',
+    reading: `Speaker ${other.metadata.speaker_id} shows no null within 1/12 octave of it. That fits something that depends on where this speaker stands ` +
+      '(a boundary near it, or a mode it excites from there).'
+  };
+}
+
+function evaluateExperimentAction(input: OptimizeRoomInput): ToolResponse<EvaluateExperimentResult> {
+  if (!input.pre_measurement_id || !input.target_frequency_hz || !input.moved_to) {
+    return validationError('evaluate_experiment requires pre_measurement_id, target_frequency_hz and moved_to');
+  }
+  const before = measurementStore.get(input.pre_measurement_id);
+  const after = measurementStore.get(input.measurement_id);
+  if (!before) return measurementNotFound(input.pre_measurement_id, 'Measurement before the move');
+  if (!after) return measurementNotFound(input.measurement_id, 'Measurement after the move');
+  if (before.id === after.id) return validationError('The measurements before and after the move are the same');
+  if (before.metadata.speaker_id !== after.metadata.speaker_id) {
+    return validationError(`The measurements are of different speakers (${before.metadata.speaker_id}, ${after.metadata.speaker_id})`, 'Measure the same speaker before and after');
+  }
+  const resolved = experimentPlacement(input, before);
+  if ('error' in resolved) return resolved.error;
+  const { placement, dimensionsM, unit } = resolved;
+
+  const to = positionInMetres(input.moved_to, unit);
+  const outside = to.x <= 0 || to.x >= dimensionsM.width || to.y <= 0 || to.y >= dimensionsM.length;
+  const move = outside ? undefined : moveBetween(placement.source, to);
+  if (!move) {
+    return validationError(
+      outside ? 'moved_to is outside the room' : 'moved_to must differ from the speaker position along from_left or from_front only, by more than 3 cm',
+      'Give where the speaker is now, in the room_dimensions unit'
+    );
+  }
+
+  // The predictions start from where the null was measured, not from where the caller rounded it to
+  const signalToNoise = signalToNoiseOf(before);
+  const detectedBefore = detectIssues(before.frequency_response, undefined, undefined, signalToNoise);
+  const nullBefore = findFeature(detectedBefore.list.issues, 'null', input.target_frequency_hz);
+  const frequencyHz = nullBefore?.frequency_hz ?? input.target_frequency_hz;
+  const plan = predictMove(frequencyHz, placement, move, dimensionsM);
+  if (plan.distinguishes.length === 0) {
+    return validationError('This move separates no boundary prediction from a null that stays, so it cannot be read as an experiment', 'Call propose_experiment for a move that does');
+  }
+  const result = evaluateExperiment(plan, frequencyHz, before.frequency_response, after.frequency_response, measuredRepeatability(before, after));
+
+  const causes: EvaluateExperimentResult['causes'] = [
+    ...result.supported.map(surface => {
+      // As everywhere else, likely only when the surface can also cut a null that deep
+      const reflection = firstOrderReflections(placement.source, placement.listener, dimensionsM).find(r => r.surface === surface)!;
+      const deepest = deepestBoundaryNullDb(reflection);
+      const noiseLimited = nullBefore?.depth_is_lower_bound === true;
+      const explains = boundaryExplainsDepth(result.before?.magnitude_db, deepest, noiseLimited);
+      return {
+        cause: 'sbir' as const,
+        surface,
+        grade: explains === true ? 'likely' as const : 'possible' as const,
+        evidence: `The null moved to where the ${surfaceName(surface)}'s reflection puts it, and left where it was.` +
+          (explains === false
+            ? ` It is deeper than that reflection alone can cut (${deepest.toFixed(1)} dB), so something else adds to it.`
+            : explains === null
+              ? ' It reaches the noise, so its true depth, and whether that reflection can cut it, is not known.'
+              : '')
+      };
+    }),
+    ...result.contradicted.map(surface => ({
+      cause: 'sbir' as const,
+      surface,
+      grade: 'unlikely' as const,
+      evidence: `The ${surfaceName(surface)}'s reflection would have moved the null; it stayed.`
+    })),
+    ...(result.outcome === 'stayed'
+      ? [{
+          cause: 'room_mode' as const,
+          grade: 'possible' as const,
+          evidence: 'A null that does not follow the speaker fits a room mode' +
+            (result.not_tested.length > 0 ? `, and also a boundary this move could not test (${result.not_tested.map(surfaceName).join(', ')})` : '') +
+            ', so this does not confirm one.'
+        }]
+      : [])
+  ];
+
+  const next: Record<ExperimentOutcome, string> = {
+    moved_as_predicted: result.supported.length === 1
+      ? `Change this speaker's distance from the ${surfaceName(result.supported[0])}, or absorb there, and measure again.`
+      : 'A boundary is involved; which one is not decided. A move along the other axis may tell.',
+    stayed: 'Moving this speaker is unlikely to help this null. Try moving the listening position and measure again.',
+    neither: 'Put the speaker back and measure, to check that nothing else changed. If it repeats, treat the cause as undetermined.',
+    both: 'More than one cause may act here. Judge the position by the measurement, not by a cause.',
+    not_measurable: 'Measure again over a range that covers the null, with the microphone where it was.'
+  };
+
+  return {
+    status: 'success',
+    data: {
+      ...result,
+      predictions: plan.predictions.map(describePrediction),
+      causes,
+      next_action: next[result.outcome],
+      ...guardrailFields({
+        frequencyResponses: [before, after],
+        nullNoise: { measurementId: before.id, signalToNoise, nulls: detectedBefore.nulls.filter(n => n.frequency_hz === nullBefore?.frequency_hz) },
+        roomDimensionsGiven: true,
+        roomPositions: 'used',
+        gaps: [
+          limitation('experiment_assumptions', EXPERIMENT_SPREAD),
+          ...(result.not_tested.length > 0
+            ? [limitation('not_analysed', `This move and measurement could not test the ${result.not_tested.map(surfaceName).join(', ')}: nothing is said about it.`)]
+            : [])
+        ]
+      })
     }
   };
 }

@@ -107,6 +107,12 @@ describe('ticket 15: guardrail fields on every advice output', () => {
 
   const room = { length: 5.2, width: 3.8, height: 2.6, unit: 'm' };
 
+  /** A room whose front wall predicts a null near 100 Hz for the left speaker. */
+  const placedRoom = {
+    length: 5.2, width: 3.8, height: 2.6, unit: 'm',
+    positions: { listener: { from_left: 1.9, from_front: 3.0, from_floor: 1.2 }, speakers: { L: { from_left: 1.4, from_front: 0.9, from_floor: 1.2 } } }
+  };
+
   /** An impulse response whose header gives no sample rate, with a high noise floor and one reflection. */
   function sparseImpulse(): string {
     const ir = buildImpulseResponse({
@@ -267,6 +273,44 @@ describe('ticket 15: guardrail fields on every advice output', () => {
         return_measurement_id: await rew.ingest(buildImpulseResponse({ t60Seconds: 0.9, noiseFloorDb: -80, seed: 7 }))
       }),
       resolvedCodes: ['change_not_attributed']
+    },
+
+    'rew_optimize_room:propose_experiment': {
+      sparse: async () => rew.callOk('rew_optimize_room', {
+        action: 'propose_experiment',
+        measurement_id: await rew.ingest(buildFrequencyResponse({ pointsPerOctave: 12, features: [nullAt(100, 12, 4)] })),
+        target_frequency_hz: 100,
+        room_dimensions: placedRoom
+      }),
+      sparseCodes: ['low_frequency_resolution', 'geometry_predicted', 'experiment_assumptions'],
+      full: async () => rew.callOk('rew_optimize_room', {
+        action: 'propose_experiment',
+        measurement_id: await rew.ingest(buildFrequencyResponse({ features: [nullAt(100, 12, 4)] })),
+        target_frequency_hz: 100,
+        room_dimensions: placedRoom
+      }),
+      resolvedCodes: ['low_frequency_resolution']
+    },
+
+    'rew_optimize_room:evaluate_experiment': {
+      sparse: async () => rew.callOk('rew_optimize_room', {
+        action: 'evaluate_experiment',
+        pre_measurement_id: await rew.ingest(buildFrequencyResponse({ pointsPerOctave: 12, features: [nullAt(100, 12, 4)] })),
+        measurement_id: await rew.ingest(buildFrequencyResponse({ pointsPerOctave: 12, features: [nullAt(100, 12, 4)], condition: 'moved' })),
+        target_frequency_hz: 100,
+        room_dimensions: placedRoom,
+        moved_to: { from_left: 1.4, from_front: 0.6, from_floor: 1.2 }
+      }),
+      sparseCodes: ['low_frequency_resolution', 'geometry_predicted', 'experiment_assumptions'],
+      full: async () => rew.callOk('rew_optimize_room', {
+        action: 'evaluate_experiment',
+        pre_measurement_id: await rew.ingest(buildFrequencyResponse({ features: [nullAt(100, 12, 4)] })),
+        measurement_id: await rew.ingest(buildFrequencyResponse({ features: [nullAt(100, 12, 4)], condition: 'moved' })),
+        target_frequency_hz: 100,
+        room_dimensions: placedRoom,
+        moved_to: { from_left: 1.4, from_front: 0.6, from_floor: 1.2 }
+      }),
+      resolvedCodes: ['low_frequency_resolution']
     },
 
     'rew_optimize_room:check_progress': {

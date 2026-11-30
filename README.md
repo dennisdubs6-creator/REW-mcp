@@ -129,7 +129,7 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 | `rew_compare_to_target` | Grade response against flat, REW room curve, Harman, B&K house, or custom curves |
 | `rew_interpret_with_glm_context` | For GLM users: what GLM can fix vs what requires physical changes |
 | `rew_average_measurements` | Spatial averaging (RMS, dB, vector, RMS + phase, dB + phase); with `measurement_type: "repeats"`, also the measured repeatability that validation uses |
-| `rew_optimize_room` | One-at-a-time placement optimization with validation; `validate_treatment` tells whether traps or panels shortened decay or weakened a reflection by more than the readings scatter |
+| `rew_optimize_room` | One-at-a-time placement optimization with validation; `validate_treatment` tells whether traps or panels shortened decay or weakened a reflection by more than the readings scatter; `propose_experiment` and `evaluate_experiment` test whether a null is a boundary's or stays, by one small speaker move with the predictions stated first |
 | `rew_ingest_measurement` | Parse REW text exports for offline analysis |
 
 ### REW API Control
