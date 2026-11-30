@@ -82,9 +82,18 @@ function contains(range: HzRange, frequencyHz: number): boolean {
   return frequencyHz >= range.low_hz && frequencyHz <= range.high_hz;
 }
 
-function inside(point: Point3M, dimensions: RoomDimensions): boolean {
+/** Whether the moved coordinate stays clear of its walls; the other one is where the speaker already stands. */
+function staysClear(move: SpeakerMove, dimensions: RoomDimensions): boolean {
   const margin = EXPERIMENT.wall_clearance_m;
-  return point.x >= margin && point.x <= dimensions.width - margin && point.y >= margin && point.y <= dimensions.length - margin;
+  const at = move.to[move.axis];
+  return at >= margin && at <= (move.axis === 'x' ? dimensions.width : dimensions.length) - margin;
+}
+
+/** Whether a null anywhere in `range` would be detected in `fr`: detection leaves a sixth of an octave at either end. */
+function covers(fr: FrequencyResponseData, range: HzRange): boolean {
+  const f = fr.frequencies_hz;
+  const margin = Math.pow(2, 1 / 6);
+  return f.length > 0 && f[0] <= range.low_hz / margin && f[f.length - 1] >= range.high_hz * margin;
 }
 
 function pathDifference(surface: RoomSurface, source: Point3M, listener: Point3M, dimensions: RoomDimensions): number {
@@ -101,13 +110,16 @@ export function candidateBoundaries(frequencyHz: number, placement: SpeakerPlace
     .map(r => r.surface);
 }
 
+/** The top of a range with no upper bound, Hz: above every analysed frequency, and a number JSON can carry. */
+const UNBOUNDED_HZ = 20000;
+
 const ERROR_SIGNS = [-1, 1] as const;
 
 /**
  * Where a boundary null measured at `frequencyHz` goes when the speaker moves:
  * the measured path difference plus the change the geometry gives, over every
- * combination of ± errors in both positions and in the move. Undefined when
- * the path difference could vanish.
+ * combination of ± errors in both positions and in the move. Its range has no
+ * upper bound when the path difference could vanish.
  */
 function predictBoundary(
   surface: RoomSurface,
@@ -115,7 +127,7 @@ function predictBoundary(
   placement: SpeakerPlacement,
   move: SpeakerMove,
   dimensions: RoomDimensions
-): ExperimentPrediction | undefined {
+): ExperimentPrediction {
   const measuredPath = SPEED_OF_SOUND_M_S / (2 * frequencyHz);
   const after = (source: Point3M, listener: Point3M, moved: number): number => {
     const to = { ...source, [move.axis]: source[move.axis] + moved };
@@ -131,14 +143,13 @@ function predictBoundary(
     paths.push(after(source, listener, move.distance_m + m * EXPERIMENT.move_uncertainty_m));
   }
   const shortest = Math.min(...paths);
-  if (shortest <= 0) return undefined;
   const hz = (path: number): number => SPEED_OF_SOUND_M_S / (2 * path);
   const reading = EXPERIMENT.frequency_reading_fraction;
   return {
     hypothesis: 'boundary',
     surface,
-    predicted_hz: hz(nominal),
-    predicted_range_hz: { low_hz: hz(Math.max(...paths)) * (1 - reading), high_hz: hz(shortest) * (1 + reading) }
+    predicted_hz: nominal > 0 ? hz(nominal) : UNBOUNDED_HZ,
+    predicted_range_hz: { low_hz: hz(Math.max(...paths)) * (1 - reading), high_hz: shortest > 0 ? hz(shortest) * (1 + reading) : UNBOUNDED_HZ }
   };
 }
 
@@ -152,8 +163,7 @@ export function predictMove(
   const stays: ExperimentPrediction = { hypothesis: 'stays', predicted_hz: frequencyHz, predicted_range_hz: staysRange(frequencyHz) };
   const surfaces = candidateBoundaries(frequencyHz, placement, dimensions);
   const boundaries = surfaces
-    .map(surface => predictBoundary(surface, frequencyHz, placement, move, dimensions))
-    .filter((p): p is ExperimentPrediction => p !== undefined);
+    .map(surface => predictBoundary(surface, frequencyHz, placement, move, dimensions));
   const distinguishes = boundaries
     .filter(p => !overlaps(p.predicted_range_hz, stays.predicted_range_hz) && p.predicted_range_hz.high_hz <= BOUNDARY_NULL_GRADING.max_frequency_hz)
     .map(p => p.surface!);
@@ -209,13 +219,15 @@ export function proposeExperiment(
     };
   }
   let best: { plan: ExperimentPlan; single: number } | undefined;
-  for (let step = 1; step * EXPERIMENT.move_step_m <= maxMoveM + 1e-9; step++) {
+  const furthest = Math.min(maxMoveM, Math.max(dimensions.width, dimensions.length));
+  for (let step = 1; step * EXPERIMENT.move_step_m <= furthest + 1e-9; step++) {
     for (const axis of ['y', 'x'] as const) {
       for (const sign of [1, -1]) {
         const distance_m = sign * step * EXPERIMENT.move_step_m;
         const to = { ...placement.source, [axis]: placement.source[axis] + distance_m };
-        if (!inside(to, dimensions) || distance(to, placement.listener) < LISTENER_MIN_SPEAKER_DISTANCE_M) continue;
-        const plan = predictMove(frequencyHz, placement, { axis, distance_m, to }, dimensions);
+        const move: SpeakerMove = { axis, distance_m, to };
+        if (!staysClear(move, dimensions) || distance(to, placement.listener) < LISTENER_MIN_SPEAKER_DISTANCE_M) continue;
+        const plan = predictMove(frequencyHz, placement, move, dimensions);
         if (plan.distinguishes.length === 0) continue;
         const single = identifiable(plan).length;
         // Moves are tried shortest first, so an equal one found later never wins
@@ -275,34 +287,41 @@ export function evaluateExperiment(
   afterFr: FrequencyResponseData,
   repeatability: MeasurementRepeatability[] = []
 ): ExperimentResult {
-  const none = { in_predicted_range: [], supported: [], contradicted: [], not_tested: plan.does_not_distinguish };
+  // A boundary whose range the measurement does not reach is untested, not contradicted
+  const tested = plan.distinguishes.filter(surface => covers(afterFr, plan.predictions.find(p => p.surface === surface)!.predicted_range_hz));
+  const notTested = [...plan.distinguishes.filter(s => !tested.includes(s)), ...plan.does_not_distinguish];
+  const unread = (reason: string, before?: FeatureReading): ExperimentResult => ({
+    outcome: 'not_measurable',
+    ...(before && { before }),
+    in_predicted_range: [],
+    supported: [],
+    contradicted: [],
+    not_tested: [...plan.distinguishes, ...plan.does_not_distinguish],
+    reason
+  });
+
   const beforeIssues = detectIssues(beforeFr).list.issues;
   const found = findFeature(beforeIssues, 'null', frequencyHz);
-  if (!found) {
-    return { ...none, outcome: 'not_measurable', not_tested: [...plan.distinguishes, ...plan.does_not_distinguish], reason: `No null was detected at ${frequencyHz.toFixed(0)} Hz before the move.` };
-  }
+  if (!found) return unread(`No null was detected at ${frequencyHz.toFixed(0)} Hz before the move.`);
   const before = readingOf(found);
+  if (tested.length === 0) return unread('The measurement after the move does not reach the frequencies the predictions put the null at.', before);
   const afterIssues = detectIssues(afterFr).list.issues;
-  const nullsAfter = afterIssues.filter(i => i.kind === 'null');
 
   const same = findFeature(afterIssues, 'null', before.frequency_hz);
   const atSame = same ? readingOf(same) : readFeatureAt(afterFr, 'null', before.frequency_hz, before.q_factor);
-  if (!atSame) {
-    return { ...none, outcome: 'not_measurable', before, not_tested: [...plan.distinguishes, ...plan.does_not_distinguish], reason: 'The measurement after the move has no data around the null.' };
-  }
+  if (!atSame) return unread('The measurement after the move has no data around the null.', before);
+
   const isNew = (hz: number): boolean => findFeature(beforeIssues, 'null', hz) === null;
   const hits = plan.predictions
-    .filter(p => p.surface && plan.distinguishes.includes(p.surface))
-    .flatMap(p => nullsAfter
-      .filter(n => contains(p.predicted_range_hz, n.frequency_hz) && isNew(n.frequency_hz) &&
+    .filter(p => p.surface && tested.includes(p.surface))
+    .flatMap(p => afterIssues
+      .filter(n => n.kind === 'null' && contains(p.predicted_range_hz, n.frequency_hz) && isNew(n.frequency_hz) &&
         n.magnitude_db >= EXPERIMENT.min_depth_fraction * before.magnitude_db)
       .map(n => ({ surface: p.surface!, null: readingOf(n) })));
 
-  const change = compareFeature(before, beforeIssues, afterFr, afterIssues, repeatability);
   // Still there: a null of its own at the old frequency. The flank of one that moved nearby also reads low there, and is not.
-  const remains = same !== null && !hits.some(h => h.null.frequency_hz === same.frequency_hz) &&
-    same.magnitude_db >= EXPERIMENT.min_depth_fraction * before.magnitude_db;
-  const common = { before, at_same_frequency: atSame, in_predicted_range: hits, not_tested: plan.does_not_distinguish };
+  const remains = same !== null && same.magnitude_db >= EXPERIMENT.min_depth_fraction * before.magnitude_db;
+  const common = { before, at_same_frequency: atSame, in_predicted_range: hits, not_tested: notTested };
   const listed = (surfaces: RoomSurface[]): string => surfaces.map(surfaceName).join(', ');
   // Every boundary that may have put a null there, tested or not: more than one is not decided
   const hitSurfaces = [...new Set(hits.flatMap(h =>
@@ -315,9 +334,9 @@ export function evaluateExperiment(
       ...common,
       outcome: 'stayed',
       supported: [],
-      contradicted: plan.distinguishes,
+      contradicted: tested,
       reason: `The null is still at ${atSame.frequency_hz.toFixed(0)} Hz (${atSame.magnitude_db.toFixed(1)} dB deep, ${before.magnitude_db.toFixed(1)} dB before), ` +
-        `and no new null is where the ${listed(plan.distinguishes)} would put it.`
+        `and no new null is where the ${listed(tested)} would put it.`
     };
   }
   if (remains) {
@@ -330,13 +349,14 @@ export function evaluateExperiment(
     };
   }
   if (hits.length === 0) {
+    const change = compareFeature(before, beforeIssues, afterFr, afterIssues, repeatability);
     const moved = isFeatureChange(change) && change.outcome === 'moved' ? ` A null of similar depth is now at ${change.after.frequency_hz.toFixed(0)} Hz.` : '';
     return {
       ...common,
       outcome: 'neither',
       supported: [],
       contradicted: [],
-      reason: `The null left ${before.frequency_hz.toFixed(0)} Hz, but no new one is where the ${listed(plan.distinguishes)} predicts.${moved} ` +
+      reason: `The null left ${before.frequency_hz.toFixed(0)} Hz, but no new one is where the ${listed(tested)} predicts.${moved} ` +
         'Neither prediction came true: several paths or modes may combine here.'
     };
   }
@@ -346,7 +366,7 @@ export function evaluateExperiment(
     // Two boundaries predicting the same place are not told apart by it
     supported: hitSurfaces.length === 1 ? hitSurfaces : [],
     contradicted: [],
-    reason: `The null left ${before.frequency_hz.toFixed(0)} Hz and a new one is at ${hits[0].null.frequency_hz.toFixed(0)} Hz, where the ${listed(hitSurfaces)} predicted it.` +
-      (hitSurfaces.length > 1 ? ' More than one boundary predicts it there, so which one is not decided.' : '')
+    reason: `The null left ${before.frequency_hz.toFixed(0)} Hz and there is a new one at ${[...new Set(hits.map(h => `${h.null.frequency_hz.toFixed(0)} Hz`))].join(' and ')}, where the ${listed(hitSurfaces)} predicted it.` +
+      (hitSurfaces.length > 1 ? ' More than one boundary fits, so which one is not decided.' : '')
   };
 }

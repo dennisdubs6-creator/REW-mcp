@@ -11,7 +11,7 @@ import { tuiEventBus } from '../events/index.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
 import { signalToNoiseOf } from '../analysis/signal-to-noise.js';
 import type { SignalToNoise } from '../types/signal-to-noise.js';
-import { compareFeatures, findFeature, readingOf } from '../analysis/feature-matching.js';
+import { compareFeatures, findFeature, readFeatureAt, readingOf } from '../analysis/feature-matching.js';
 import { broadbandLevelOffset, channelDeviation, deviationAfterOffset } from '../analysis/band-stats.js';
 import { FREQUENCY_RANGES, LR_DEVIATION_DB, LR_LEVEL_TRIM_MIN_DB, EXPERIMENT, METRES_PER_FOOT, TREATMENT_VALIDATION } from '../analysis/rules.js';
 import { assessCauses, boundaryExplainsDepth, causePlacement } from '../analysis/causes.js';
@@ -816,7 +816,8 @@ function validateTreatmentAction(input: OptimizeRoomInput): ToolResponse<Validat
 const EXPERIMENT_SPREAD =
   'The prediction anchors the path difference to the measured null and allows for ±0.1 m in the positions and ±0.03 m in the move. ' +
   'It assumes a rectangular room, first-order reflections and a null that is a first cancellation, not a higher one. On synthetic rooms, ' +
-  '6 of 230 boundaries supported this way and 13 of 389 spoken against were wrong.';
+  '6 of 230 boundaries supported this way and 13 of 389 spoken against were wrong; with all six reflections at once, 44 of 73 nulls tested were not decided ' +
+  '(neither, or between boundaries), so in a small room expect most experiments on a crowded null to decide nothing.';
 
 function validationError(message: string, suggestion?: string): ToolResponse<never> {
   return { status: 'error', error_type: 'validation_error', message, ...(suggestion && { suggestion }) };
@@ -939,6 +940,9 @@ function otherSpeakerEvidence(target: FeatureReading, measurement: StoredMeasure
         'and also two speakers placed alike, so it does not decide.'
     };
   }
+  if (!readFeatureAt(other.frequency_response, 'null', target.frequency_hz, target.q_factor)) {
+    return { status: 'cannot_assess', reason: `The measurement of ${other.metadata.speaker_id} has no data around ${target.frequency_hz.toFixed(0)} Hz.` };
+  }
   return {
     status: 'absent',
     reading: `Speaker ${other.metadata.speaker_id} shows no null within 1/12 octave of it. That fits something that depends on where this speaker stands ` +
@@ -973,7 +977,9 @@ function evaluateExperimentAction(input: OptimizeRoomInput): ToolResponse<Evalua
   }
 
   // The predictions start from where the null was measured, not from where the caller rounded it to
-  const nullBefore = findFeature(detectIssues(before.frequency_response).list.issues, 'null', input.target_frequency_hz);
+  const signalToNoise = signalToNoiseOf(before);
+  const detectedBefore = detectIssues(before.frequency_response, undefined, undefined, signalToNoise);
+  const nullBefore = findFeature(detectedBefore.list.issues, 'null', input.target_frequency_hz);
   const frequencyHz = nullBefore?.frequency_hz ?? input.target_frequency_hz;
   const plan = predictMove(frequencyHz, placement, move, dimensionsM);
   if (plan.distinguishes.length === 0) {
@@ -986,13 +992,18 @@ function evaluateExperimentAction(input: OptimizeRoomInput): ToolResponse<Evalua
       // As everywhere else, likely only when the surface can also cut a null that deep
       const reflection = firstOrderReflections(placement.source, placement.listener, dimensionsM).find(r => r.surface === surface)!;
       const deepest = deepestBoundaryNullDb(reflection);
-      const explains = boundaryExplainsDepth(result.before?.magnitude_db, deepest) !== false;
+      const noiseLimited = nullBefore?.depth_is_lower_bound === true;
+      const explains = boundaryExplainsDepth(result.before?.magnitude_db, deepest, noiseLimited);
       return {
         cause: 'sbir' as const,
         surface,
-        grade: explains ? 'likely' as const : 'possible' as const,
+        grade: explains === true ? 'likely' as const : 'possible' as const,
         evidence: `The null moved to where the ${surfaceName(surface)}'s reflection puts it, and left where it was.` +
-          (explains ? '' : ` It is deeper than that reflection alone can cut (${deepest.toFixed(1)} dB), so something else adds to it.`)
+          (explains === false
+            ? ` It is deeper than that reflection alone can cut (${deepest.toFixed(1)} dB), so something else adds to it.`
+            : explains === null
+              ? ' It reaches the noise, so its true depth, and whether that reflection can cut it, is not known.'
+              : '')
       };
     }),
     ...result.contradicted.map(surface => ({
@@ -1006,7 +1017,7 @@ function evaluateExperimentAction(input: OptimizeRoomInput): ToolResponse<Evalua
           cause: 'room_mode' as const,
           grade: 'possible' as const,
           evidence: 'A null that does not follow the speaker fits a room mode' +
-            (plan.does_not_distinguish.length > 0 ? `, and also a boundary this move could not test (${plan.does_not_distinguish.map(surfaceName).join(', ')})` : '') +
+            (result.not_tested.length > 0 ? `, and also a boundary this move could not test (${result.not_tested.map(surfaceName).join(', ')})` : '') +
             ', so this does not confirm one.'
         }]
       : [])
@@ -1031,12 +1042,13 @@ function evaluateExperimentAction(input: OptimizeRoomInput): ToolResponse<Evalua
       next_action: next[result.outcome],
       ...guardrailFields({
         frequencyResponses: [before, after],
+        nullNoise: { measurementId: before.id, signalToNoise, nulls: detectedBefore.nulls.filter(n => n.frequency_hz === nullBefore?.frequency_hz) },
         roomDimensionsGiven: true,
         roomPositions: 'used',
         gaps: [
           limitation('experiment_assumptions', EXPERIMENT_SPREAD),
-          ...(plan.does_not_distinguish.length > 0
-            ? [limitation('not_analysed', `This move could not test the ${plan.does_not_distinguish.map(surfaceName).join(', ')}: its null would hardly move.`)]
+          ...(result.not_tested.length > 0
+            ? [limitation('not_analysed', `This move and measurement could not test the ${result.not_tested.map(surfaceName).join(', ')}: nothing is said about it.`)]
             : [])
         ]
       })

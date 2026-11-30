@@ -9,6 +9,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   buildFrequencyResponse,
+  buildImpulseResponse,
   buildRoomResponse,
   createSeededRandom,
   nullAt,
@@ -20,6 +21,7 @@ import {
   type ToolJson
 } from './test-support/index.js';
 import { evaluateExperiment, proposeExperiment } from './analysis/experiments.js';
+import { measurementStore } from './store/measurement.js';
 import { detectIssues } from './analysis/peaks-nulls.js';
 import type { FrequencyResponseData, Point3M, RoomSurface } from './types/index.js';
 
@@ -149,6 +151,60 @@ describe('evaluating', () => {
     expect((await attempt({ ...SPEAKER })).json.message).toMatch(/differ/);
     expect((await attempt({ ...SPEAKER, from_front: 0.95 })).json.message).toMatch(/separates no boundary/);
     expect((await attempt({ ...SPEAKER, from_front: -1 })).json.message).toMatch(/outside/);
+  });
+});
+
+describe('what the evidence does not reach', () => {
+  it('a boundary whose range the measurement does not cover is untested, not contradicted', async () => {
+    const pre = await rew.ingest(buildFrequencyResponse({ features: [nullAt(F0, 10, 5)] }));
+    const plan = await propose(pre);
+    const front = plan.predictions.find((p: ToolJson) => p.surface === 'front_wall').predicted_range_hz;
+    // Ends inside the predicted range, whichever side of the null it is on
+    const limits = front.low_hz > F0 ? { startHz: 20, endHz: front.low_hz * 1.02 } : { startHz: front.high_hz * 0.98, endHz: 20000 };
+    const post = await rew.ingest(buildFrequencyResponse({ features: [nullAt(F0, 10, 5)], condition: 'moved', ...limits }));
+    const out = await call({
+      action: 'evaluate_experiment', pre_measurement_id: pre, measurement_id: post, target_frequency_hz: F0, room_dimensions: dims(), moved_to: plan.move.to
+    });
+    expect(out.not_tested).toContain('front_wall');
+    expect(out.contradicted).not.toContain('front_wall');
+    expect(out.causes.filter((c: ToolJson) => c.surface === 'front_wall')).toEqual([]);
+  });
+
+  it('a null that reaches the noise does not make a wall likely', async () => {
+    const depth = 9;
+    const pre = await rew.ingest(buildFrequencyResponse({ features: [nullAt(F0, depth, 6)] }));
+    const plan = await propose(pre);
+    const post = await rew.ingest(buildFrequencyResponse({ features: [nullAt(frontWallNullHz(plan.move.to), depth, 6)], condition: 'moved' }));
+    const args = { action: 'evaluate_experiment', pre_measurement_id: pre, measurement_id: post, target_frequency_hz: F0, room_dimensions: dims(), moved_to: plan.move.to };
+    expect((await call(args)).causes[0]).toMatchObject({ surface: 'front_wall', grade: 'likely' });
+    // The same response with an impulse response whose noise is as high as its signal at the null
+    const noisy = buildImpulseResponse({ t60Seconds: 0.3, noiseFloorDb: -42, tailLevelDb: -20, seed: 3 });
+    measurementStore.store({
+      ...measurementStore.get(pre)!,
+      impulse_response: { samples: noisy.samples, sample_rate_hz: 48000, peak_index: noisy.truth.peakIndex, start_time_s: 0, duration_s: noisy.samples.length / 48000 }
+    });
+    const out = await call(args);
+    expect(out.causes[0]).toMatchObject({ surface: 'front_wall', grade: 'possible', evidence: expect.stringMatching(/reaches the noise/) });
+    expect(out.confidence_limitations.map((l: ToolJson) => l.code)).toContain('low_snr');
+  });
+
+  it('a speaker close to the front wall can still be moved sideways', () => {
+    const placement = { speaker_id: 'L' as const, source: { x: 1.0, y: 0.1, z: 1.2 }, listener: { x: 2, y: 2.6, z: 1.2 } };
+    const d = (x: number): number => Math.hypot(x - 2, 0.1 - 2.6);
+    const leftWallNull = C / (2 * (d(-1.0) - d(1.0)));
+    const proposal = proposeExperiment(leftWallNull, placement, room, 0.3);
+    expect(proposal).toMatchObject({ status: 'proposed', plan: { move: { axis: 'x' }, distinguishes: expect.arrayContaining(['left_wall']) } });
+  });
+
+  it('a speaker measurement that does not reach the null says nothing about it', async () => {
+    const id = await rew.ingest(reflection(SPEAKER));
+    const sub = await rew.ingest(buildFrequencyResponse({ startHz: 20, endHz: F0 / 2, speakerId: 'Sub' }));
+    expect((await propose(id, { other_speaker_measurement_id: sub })).other_speaker.status).toBe('cannot_assess');
+  });
+
+  it('says with the result how often it decides nothing', async () => {
+    const out = await propose(await rew.ingest(reflection(SPEAKER)));
+    expect(out.confidence_limitations.find((l: ToolJson) => l.code === 'experiment_assumptions').detail).toMatch(/not decided/);
   });
 });
 
