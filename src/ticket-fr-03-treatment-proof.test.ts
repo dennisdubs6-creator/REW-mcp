@@ -127,7 +127,7 @@ describe('reflections', () => {
 
 describe('the same room measured the same', () => {
   it('shows no reflection change, even where two arrivals lie within the reading window', () => {
-    const f = buildImpulseResponse({ t60Seconds: 0.4, seed: 1, tailLevelDb: -40, reflections: [{ delayMs: 3, levelDb: -12 }, { delayMs: 3.4, levelDb: -5 }, { delayMs: 3.2, levelDb: -8 }] });
+    const f = buildImpulseResponse({ t60Seconds: 0.4, seed: 1, tailLevelDb: -40, reflections: [{ delayMs: 2.8, levelDb: -12 }, { delayMs: 3, levelDb: -8 }, { delayMs: 3.4, levelDb: -5 }] });
     const same = { samples: f.samples, sample_rate_hz: 48000, peak_index: f.truth.peakIndex, start_time_s: 0, duration_s: 1 };
     const { reflections } = compareTreatment([{ before: same, after: same }]);
     expect(Array.isArray(reflections) && reflections.length).toBeGreaterThan(0);
