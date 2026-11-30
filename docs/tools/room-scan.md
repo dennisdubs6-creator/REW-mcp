@@ -24,7 +24,7 @@ When a speaker moves, log the change in `rew_notebook`; the layout is then refus
 | `up_axis` | both | `y` or `z`, when the page shows the room on its side |
 | `scan_id`, `points` | place | From the page. Points clicked on another scan are refused |
 | `known` | place | `{ dimension, metres }`: scales the whole scan to one known inside dimension |
-| `move_side` | place | Metres outward (negative: inward) from where the scan puts a side of the box: to a wall hidden behind a panel, or to another wall the notes name |
+| `move_side` | place | True metres outward (negative: inward) from where the scan puts a side of the box: to a wall hidden behind a panel, or to another wall the notes name |
 | `save_as` | place | Room name in the notebook |
 
 ## What it gives
@@ -37,4 +37,4 @@ Modes, boundary nulls and experiments use the box. `rew_analyze_impulse` and `re
 
 ## How far to trust it
 
-Against survey laser scans of one room, wall-to-wall distances and height from tablet LiDAR were within 3 cm. The clicks add a few centimetres; the tools already allow ±0.1 m on each position. A scan does not see behind panels or through mirrors. See [Analysis Rules](../analysis-rules.md#speaker-and-listener-positions).
+Against survey laser scans of one room, wall-to-wall distances and height from tablet LiDAR were within 3 cm. The clicks add a few centimetres; the tools already allow ±0.1 m on each position. A scan does not see behind panels or through mirrors, and an opening inside a surface counts as part of it. See [Analysis Rules](../analysis-rules.md#speaker-and-listener-positions).

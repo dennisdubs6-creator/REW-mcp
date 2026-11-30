@@ -300,8 +300,9 @@ function geometryLimitations(roomPositions: AdviceEvidence['roomPositions'], sca
     return [limitation(
       'geometry_predicted',
       'Reflection surfaces are predicted from the surfaces of a room scan and the positions clicked in it (about ±0.1 m): ' +
-        'flat rigid rectangles, first-order reflections only, point sources. Surfaces smaller than 0.3 m², curved ones, and ' +
-        'what the scan did not see are not modelled, so each prediction is a hypothesis to confirm with a mirror at the reflection point.'
+        'flat rigid rectangles, first-order reflections only, point sources. Surfaces smaller than 0.3 m², curved ones, openings within ' +
+        'a surface, and what the scan did not see are not modelled. Boundary nulls, where reported, are predicted from the room\'s box instead: ' +
+        'rigid rectangular walls, no furniture. Each prediction is a hypothesis to confirm, with a mirror at the reflection point or by changing that distance and re-measuring.'
     )];
   }
   return [limitation(

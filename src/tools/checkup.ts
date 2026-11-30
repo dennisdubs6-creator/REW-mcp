@@ -245,6 +245,7 @@ export async function executeCheckup(input: CheckupInput): Promise<ToolResponse<
           listeningPosition: mains[0].measurement,
           roomDimensionsGiven: dimensionsM !== undefined,
           roomPositions: positions,
+          scannedSurfaces: validated.room_dimensions?.surfaces !== undefined,
           causes,
           features,
           subIntegration: subAnalyses,

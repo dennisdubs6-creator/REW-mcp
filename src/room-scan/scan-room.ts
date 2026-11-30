@@ -36,7 +36,7 @@ export function readRoomScan(fileName: string, data: Buffer, upAxis?: 'y' | 'z')
   // A scan is seen from inside, so its floor faces up; some apps write triangles the other way round
   const heights = samples.points.map(p => dot(p, up)).sort((a, b) => a - b);
   const low = heights[Math.floor(0.15 * heights.length)];
-  const floorFacing = samples.normals.reduce((sum, n, i) => sum + (dot(samples.points[i], up) < low && Math.abs(dot(n, up)) > 0.8 ? dot(n, up) : 0), 0);
+  const floorFacing = samples.normals.reduce((sum, n, i) => sum + (dot(samples.points[i], up) <= low && Math.abs(dot(n, up)) > 0.8 ? dot(n, up) : 0), 0);
   if (floorFacing < 0) samples.normals = samples.normals.map(n => scale(n, -1));
 
   return { scan_id: createHash('sha256').update(data).digest('hex').slice(0, 12), up_axis, up, samples, ...findSurfaces(samples, up) };
@@ -145,6 +145,8 @@ export function placeRoom(scan: RoomScan, options: PlaceOptions): PlacedRoom {
 
   const at = {} as Record<RoomSurface, number>;
   const sides = {} as Record<RoomSurface, 'surface' | 'scan_extent'>;
+  // In the scan's metres, until it is scaled
+  const alternatives: Array<{ side: RoomSurface; others: Array<{ area: number; out: number }> }> = [];
   for (const { side, axis, inward } of SIDES) {
     const candidates = all.filter(s =>
       s.normal[axis] * inward >= SIDE_COS && s.area_m2 >= SIDE_MIN_AREA_M2 &&
@@ -159,25 +161,24 @@ export function placeRoom(scan: RoomScan, options: PlaceOptions): PlacedRoom {
       if (axis !== 2 && options.move_side?.[side] === undefined) {
         const others = candidates
           .map(s => ({ area: s.area_m2, out: (place - s.centre[axis]) * inward }))
-          .filter(o => Math.abs(o.out) >= ALTERNATIVE_MIN_OFFSET_M && o.area >= (o.out > 0 ? ALTERNATIVE_MIN_SHARE : SIDE_MIN_SHARE) * largest)
-          .map(o => `one of ${o.area.toFixed(1)} m² ${Math.abs(o.out).toFixed(2)} m further ${o.out > 0 ? 'out' : 'in'} (move_side ${o.out.toFixed(2)})`);
-        if (others.length > 0) notes.push(`The scan has other surfaces the ${side.replace('_', ' ')} could be: ${others.join(', ')}. Ask the user if the room's size looks wrong.`);
+          .filter(o => Math.abs(o.out) >= ALTERNATIVE_MIN_OFFSET_M && o.area >= (o.out > 0 ? ALTERNATIVE_MIN_SHARE : SIDE_MIN_SHARE) * largest);
+        if (others.length > 0) alternatives.push({ side, others });
       }
     } else {
       at[side] = extents[axis][inward === 1 ? 0 : 1];
       sides[side] = 'scan_extent';
       notes.push(`No ${side.replace('_', ' ')} was found in the scan; its place is the edge of what was scanned. Scan that side again, or give move_side or a known dimension.`);
     }
-    at[side] -= inward * (options.move_side?.[side] ?? 0);
   }
-  const origin: Vec3 = [at.left_wall, at.front_wall, at.floor];
-  const size: Vec3 = [at.right_wall - at.left_wall, at.rear_wall - at.front_wall, at.ceiling - at.floor];
 
   let factor = 1;
   let scaled: PlacedRoom['scaled'];
   if (options.known) {
-    const scanned = size[DIMENSION_AXIS[options.known.dimension]];
-    factor = options.known.metres / scanned;
+    const axis = DIMENSION_AXIS[options.known.dimension];
+    const [low, high] = SIDES.filter(s => s.axis === axis);
+    const scanned = at[high.side] - at[low.side];
+    // The moves are true metres: what the scan shows is the rest of the known dimension
+    factor = (options.known.metres - (options.move_side?.[low.side] ?? 0) - (options.move_side?.[high.side] ?? 0)) / scanned;
     if (!(factor <= KNOWN_MAX_FACTOR && factor >= 1 / KNOWN_MAX_FACTOR)) {
       throw new ScanError(
         `The known ${options.known.dimension} is ${options.known.metres} m and the scan has ${scanned.toFixed(2)} m`,
@@ -189,6 +190,13 @@ export function placeRoom(scan: RoomScan, options: PlaceOptions): PlacedRoom {
       notes.push(`The scan was scaled by ${factor.toFixed(3)} to the known ${options.known.dimension}. A LiDAR scan is rarely this far out: check that the number is for the wall the scan found, or give move_side.`);
     }
   }
+  for (const { side, inward } of SIDES) at[side] -= (inward * (options.move_side?.[side] ?? 0)) / factor;
+  for (const { side, others } of alternatives) {
+    const named = others.map(o => `one of ${(o.area * factor ** 2).toFixed(1)} m² ${Math.abs(o.out * factor).toFixed(2)} m further ${o.out > 0 ? 'out' : 'in'} (move_side ${(o.out * factor).toFixed(2)})`);
+    notes.push(`The scan has other surfaces the ${side.replace('_', ' ')} could be: ${named.join(', ')}. Ask the user if the room's size looks wrong.`);
+  }
+  const origin: Vec3 = [at.left_wall, at.front_wall, at.floor];
+  const size: Vec3 = [at.right_wall - at.left_wall, at.rear_wall - at.front_wall, at.ceiling - at.floor];
   const toRoom = (v: Vec3): Point3M => point(sub(v, origin).map(c => round(c * factor)) as Vec3);
   const dimensions: RoomDimensions = { width: round(size[0] * factor), length: round(size[1] * factor), height: round(size[2] * factor) };
 

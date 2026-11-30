@@ -101,7 +101,7 @@ describe('what a scan gives', () => {
   });
 
   it('is the same when the app writes its triangles the other way round', async () => {
-    const fixture = buildRoomScan({ ...ROOM, flipped: true });
+    const fixture = buildRoomScan({ ...ROOM, flipped: true, noiseM: 0 });
     const out = await place(fixture, write('room.obj', objFile(fixture)), { move_side: { front_wall: 0.2 } });
     expect(Math.abs(out.dimensions_m.width - 3)).toBeLessThan(0.02);
     expect(out.sides).toMatchObject({ left_wall: 'surface', rear_wall: 'surface', ceiling: 'surface' });
@@ -141,11 +141,19 @@ describe('what a scan gives', () => {
 
   it('scales a scan that is not in true metres to one known dimension, and says by how much', async () => {
     const fixture = buildRoomScan({ ...ROOM, scale: 1.06 });
-    const out = await place(fixture, write('room.obj', objFile(fixture)), { move_side: { front_wall: 0.2 * 1.06 }, known: { dimension: 'width', metres: 3 } });
+    const out = await place(fixture, write('room.obj', objFile(fixture)), { move_side: { front_wall: 0.2 }, known: { dimension: 'width', metres: 3 } });
     expect(Math.abs(out.dimensions_m.length - 4)).toBeLessThan(0.02);
     expect(Math.abs(out.positions_m.listener.from_front - 2)).toBeLessThan(0.02);
     expect(out.scaled.factor).toBeCloseTo(1 / 1.06, 2);
     expect(out.notes.join()).toContain('rarely this far out');
+  });
+
+  it('takes move_side in true metres on the known dimension too', async () => {
+    const fixture = buildRoomScan({ ...ROOM, scale: 0.7 });
+    const out = await place(fixture, write('room.obj', objFile(fixture)), { move_side: { front_wall: 0.2 }, known: { dimension: 'length', metres: 4 } });
+    expect(out.dimensions_m.length).toBeCloseTo(4, 2);
+    expect(Math.abs(out.dimensions_m.width - 3)).toBeLessThan(0.02);
+    expect(Math.abs(out.positions_m.speakers.L.from_front - 0.8)).toBeLessThan(0.02);
   });
 
   it('says which side it did not find instead of making one up', async () => {
@@ -206,6 +214,9 @@ describe('reflections off what was scanned', () => {
     expect(best.reflection_point.from_left).toBeLessThan(0.45);
     expect(out.early_reflections[0].likely_source.reasoning).toContain('room scan');
     expect(out.confidence_limitations.find((l: ToolJson) => l.code === 'geometry_predicted').detail).toContain('room scan');
+    const demo = await rew.callOk('rew_demo_room');
+    const checkup = await rew.callOk('rew_checkup', { left_measurement_id: demo.measurements[0].measurement_id, room_dimensions });
+    expect(checkup.confidence_limitations.filter((l: ToolJson) => l.code === 'geometry_predicted').map((l: ToolJson) => l.detail)).toEqual([expect.stringContaining('room scan')]);
     // The wall behind the panel is hidden by it
     expect(out.early_reflections[0].surface_candidates.map((c: ToolJson) => c.surface)).not.toContain('left_wall');
 
