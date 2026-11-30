@@ -1,7 +1,7 @@
 /**
  * Tool: rew_api_measurement_session
  *
- * Guided L/R/Sub measurement workflow with session state.
+ * Guided L/R/Sub (or L/R, or one speaker) measurement workflow with session state.
  * Sessions persist across tool calls and can be resumed.
  * REW Pro license required for automated measurements.
  */
@@ -24,7 +24,7 @@ import {
 import {
   createSession,
   getSession,
-  updateSession,
+  recordMeasurement,
   listActiveSessions,
   endSession,
   type SessionState,
@@ -35,6 +35,7 @@ import {
   getNextStep,
   getStepGuidance,
   channelToStep,
+  PROFILE_CHANNELS,
   type SequenceStep,
 } from '../session/index.js';
 
@@ -46,8 +47,11 @@ export const ApiMeasurementSessionInputSchema = z.object({
   session_id: z.string().uuid().optional()
     .describe('Session UUID (required for measure/get_status/stop_session, omit for start_session)'),
 
-  channel: z.enum(['left', 'right', 'sub']).optional()
-    .describe('Channel to measure (required for measure action)'),
+  channel: z.enum(['left', 'right', 'sub', 'mono']).optional()
+    .describe('Channel to measure (required for measure action). One already measured is measured again and replaced'),
+
+  profile: z.enum(['stereo_sub', 'stereo', 'mono']).optional()
+    .describe('start_session: which channels the session measures. stereo_sub (default): left, right, sub. stereo: left, right. mono: one speaker'),
 
   notes: z.string().optional()
     .describe('User description for session (optional for start_session)')
@@ -91,8 +95,8 @@ export async function executeApiMeasurementSession(
         }
 
         // Create new session
-        const session = createSession(validated.notes);
-        const guidance = getStepGuidance(session.sequence_step);
+        const session = createSession(validated.notes, validated.profile);
+        const guidance = getStepGuidance(session.sequence_step, session.profile);
 
         tuiEventBus.emit('workflow:session_started', {
           session_id: session.session_id,
@@ -130,7 +134,7 @@ export async function executeApiMeasurementSession(
             status: 'error',
             error_type: 'validation_error',
             message: 'channel required for measure action',
-            suggestion: 'Provide channel: left, right, or sub'
+            suggestion: 'Provide channel: left, right, or sub (mono in a mono session)'
           };
         }
 
@@ -158,16 +162,24 @@ export async function executeApiMeasurementSession(
           };
         }
 
-        // Validate transition
-        const targetStep = channelToStep(validated.channel);
+        // A channel of this session, next in order or measured before (a retry)
+        if (!PROFILE_CHANNELS[session.profile].includes(validated.channel)) {
+          return {
+            status: 'error',
+            error_type: 'sequence_error',
+            message: `This session (profile ${session.profile}) does not measure ${validated.channel}`,
+            suggestion: `Its channels: ${PROFILE_CHANNELS[session.profile].join(', ')}. Start another session for a different set`
+          };
+        }
+        const isRetry = session.measurements.some(m => m.channel === validated.channel);
         try {
-          validateTransition(session.sequence_step, targetStep);
+          if (!isRetry) validateTransition(session.sequence_step, channelToStep(validated.channel), session.profile);
         } catch (error) {
           return {
             status: 'error',
             error_type: 'sequence_error',
             message: error instanceof Error ? error.message : 'Invalid sequence transition',
-            suggestion: `Current step: ${session.sequence_step}. Expected: ${getNextStep(session.sequence_step)}`
+            suggestion: `Current step: ${session.sequence_step}. Expected: ${getNextStep(session.sequence_step, session.profile)}`
           };
         }
 
@@ -255,41 +267,29 @@ export async function executeApiMeasurementSession(
           channel: validated.channel,
           timestamp: Date.now()
         };
-        const updatedMeasurements = [...session.measurements, newMeasurement];
-
-        // Update sequence step
-        let newSequenceStep: SequenceStep = targetStep;
-        if (validated.channel === 'sub') {
-          newSequenceStep = 'complete';
-        }
-
-        updateSession(validated.session_id, {
-          sequence_step: newSequenceStep,
-          measurements: updatedMeasurements
-        });
+        const updated = recordMeasurement(validated.session_id, newMeasurement);
+        const nextStep = getNextStep(updated.sequence_step, updated.profile);
+        const guidance = getStepGuidance(updated.sequence_step, updated.profile);
 
         tuiEventBus.emit('workflow:step_changed', {
           session_id: validated.session_id,
           previous_step: previousStep,
-          current_step: newSequenceStep,
-          next_step: getNextStep(newSequenceStep),
-          guidance: getStepGuidance(newSequenceStep),
+          current_step: updated.sequence_step,
+          next_step: nextStep,
+          guidance,
           measurement_just_completed: newMeasurement,
         });
-
-        const nextStep = getNextStep(newSequenceStep);
-        const guidance = getStepGuidance(newSequenceStep);
 
         return {
           status: 'success',
           data: {
             action: 'measure',
             session_id: validated.session_id,
-            sequence_step: newSequenceStep,
+            sequence_step: updated.sequence_step,
             next_step: nextStep,
             message: `Measurement complete: ${measurementName} (${playback.level_dbfs} dBFS on ${playback.output}, ${playback.duration})`,
             guidance,
-            measurements: updatedMeasurements,
+            measurements: updated.measurements,
             playback
           }
         };
@@ -310,8 +310,8 @@ export async function executeApiMeasurementSession(
             };
           }
 
-          const nextStep = getNextStep(session.sequence_step);
-          const guidance = getStepGuidance(session.sequence_step);
+          const nextStep = getNextStep(session.sequence_step, session.profile);
+          const guidance = getStepGuidance(session.sequence_step, session.profile);
 
           return {
             status: 'success',

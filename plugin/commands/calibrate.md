@@ -7,7 +7,7 @@ argument-hint: "[target_spl] (default: 85)"
 
 Execute the full studio monitor calibration workflow end-to-end. Parse the optional argument as the target SPL in dB (default to 85 if not provided). Report status to the user after each step before proceeding to the next.
 
-Steps 4 and 5 play sound through the speakers. Before each one, tell the user what will play (pink noise at -20 dBFS in Step 4, a measurement sweep at REW's measurement level in Step 5), ask them to turn the monitor volume down first, and wait for them to agree. The server refuses any level above its cap (-12 dBFS unless `REW_MAX_LEVEL_DBFS` raises it) and any level it cannot read back; if a tool refuses, report its message and do not try to raise the cap yourself. Your client may also ask the user to approve each of these tool calls. Each result's `playback` states the level, output and duration played; report it.
+Steps 4 and 5 play sound through the speakers. Before each one, tell the user what will play (pink noise at -20 dBFS in Step 4; in Step 5 a measurement sweep at REW's measurement level, started by the user in REW or by the server with REW Pro), ask them to turn the monitor volume down first, and wait for them to agree. The server refuses any level above its cap (-12 dBFS unless `REW_MAX_LEVEL_DBFS` raises it) and any level it cannot read back; if a tool refuses, report its message and do not try to raise the cap yourself. Your client may also ask the user to approve each of these tool calls. Each result's `playback` states the level, output and duration played; report it.
 
 ## Step 1: Connect to REW
 
@@ -44,30 +44,22 @@ While the pink noise still plays, call `rew_api_check_levels` to set mic gain:
 
 Do not go on while the zone is CLIPPING or VERY_LOW. Once the level is right, call `rew_api_calibrate_spl` with action `stop`.
 
-## Step 5: Measure L/R/Sub
+## Step 5: Measure the Speakers
 
-Call `rew_api_measurement_session` with action `start_session` and notes describing this calibration session.
+Ask whether they have a sub, and whether they have a REW Pro licence. Without Pro (or if they are not sure), use `rew_api_capture`:
 
-For each channel in order (left, right, sub):
-1. Tell the user which speaker to solo or which output to route.
-2. Call `rew_api_measurement_session` with action `measure` and the appropriate `channel` value (`left`, `right`, or `sub`).
-3. Report the measurement result and any guidance returned.
-4. Call `rew_api_measurement_session` with action `get_status` to confirm the measurement was captured.
+1. `arm` (first time with `profile`: `stereo_sub`, `stereo` or `mono`). Relay its message: route one speaker, press Measure in REW.
+2. `wait`. While it answers `waiting`, ask whether the sweep finished and call it again.
+3. Ask the user which speaker they heard. Do not assume it. Then `confirm` with the `measurement_uuid` and their answer in `speaker_played`.
+4. Repeat from `arm` until `next_channel` is null. On `same_speaker_suspected`, have them check the routing and measure again.
 
-If the user does not have a subwoofer, skip the sub measurement. Ask before assuming.
+With REW Pro, use `rew_api_measurement_session` instead: `start_session` (with `profile`), then `measure` for each channel in order, telling the user which speaker to solo first. If it answers `license_error`, go on with `rew_api_capture` and the same `session_id`.
 
-## Step 6: Analyze Room
+## Step 6: Check the Room
 
-The session's `measurements` list REW UUIDs; the analysis tools only read measurements loaded into the server. Load each one with `rew_api_get_measurement` (`measurement_uuid`, plus `metadata: { speaker_id: "L" | "R" | "Sub", condition: "baseline" }`), then pass either the UUID or the returned `measurement_id`.
+Call `rew_checkup` with the `session_id`, and `room_dimensions` if the user gave them: `{ length, width, height, unit }` with `unit` `"m"` or `"ft"` (required; ask for the unit if the user did not say). REW's notes on a measurement (`notes` from the capture) may hold the room's size: ask the user to confirm it before using it.
 
-Call `rew_analyze_room` with those measurement IDs. Provide:
-- `measurement_id`: the primary (combined or left) measurement
-- `left_measurement_id` and `right_measurement_id` for L/R symmetry analysis
-- `sub_measurement_id` if a sub was measured
-- `glm_in_use: true` only if the user calibrates with Genelec GLM (otherwise the analysis makes no GLM statements)
-- `room_dimensions` if the user gave them: `{ length, width, height, unit }` with `unit` `"m"` or `"ft"` (required; ask for the unit if the user did not say)
-
-Present the overall summary and severity to the user.
+Present the summary, the findings in order, and what was not assessed. For the detail behind a finding, make the call its `details` entry names.
 
 ## Step 7: GLM Context (if applicable)
 
@@ -79,7 +71,7 @@ If the user does not use GLM, skip this step.
 
 ## Step 8: Optimization Recommendations
 
-Call `rew_optimize_room` with action `get_recommendation` and the primary measurement ID to get the top priority recommendation.
+Call `rew_optimize_room` with action `get_recommendation` and the left (or only) speaker's measurement ID to get the top priority recommendation.
 
 Present the recommendation clearly:
 - What to change

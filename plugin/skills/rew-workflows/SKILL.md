@@ -30,6 +30,8 @@ Every tool that plays sound (`rew_api_measure` sweep/spl, `rew_api_generator` st
 
 - **`rew_api_measure`** -- Direct measurement control. Actions: `status`, `sweep`, `spl`, `cancel`, `configure`. Sweep measurements require REW Pro license.
 - **`rew_api_measurement_session`** -- Guided L/R/Sub measurement sequence with persistent session state. Actions: `start_session` (create new session, get UUID), `measure` (trigger measurement for a channel: left/right/sub), `get_status` (check progress or list active sessions), `stop_session`. Enforces sequence order: left -> right -> sub -> complete. Auto-names measurements with session prefix.
+- **`rew_api_capture`** -- Guided capture of a sweep the user starts in REW; works without REW Pro and plays nothing. Actions: `arm`, `wait`, `confirm` (with the speaker the user says played; never assume it), `cancel`. Prefer it unless the user has REW Pro.
+- **`rew_checkup`** -- One call after measuring: response, decay, reflections, left against right and sub in one short list. Start here, then use the detailed tools its `details` names.
 - **`rew_api_measure_workflow`** -- Orchestrated measurement workflow. Actions: `setup` (auto-configure devices), `check_levels`, `calibrate_level`, `measure` (single sweep), `measure_sequence` (L/R or multi-position), `get_status`. Handles device selection, blocking mode, and result retrieval.
 
 ### Analysis

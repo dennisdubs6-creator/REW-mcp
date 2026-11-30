@@ -33,6 +33,8 @@ import { executeApiSPLMeter, ApiSPLMeterInputSchema } from './api-spl-meter.js';
 import { executeApiMeasureWorkflow, ApiMeasureWorkflowInputSchema } from './api-measure-workflow.js';
 import { executeApiCalibrateSPL, ApiCalibrateSPLInputSchema } from './api-calibrate-spl.js';
 import { executeApiCheckLevels, ApiCheckLevelsInputSchema } from './api-check-levels.js';
+import { executeApiCapture, ApiCaptureInputSchema } from './api-capture.js';
+import { executeCheckup, CheckupInputSchema } from './checkup.js';
 import { executeApiMeasurementSession, ApiMeasurementSessionInputSchema } from './api-measurement-session.js';
 import { executeAnalyzeRoom, AnalyzeRoomInputSchema } from './analyze-room.js';
 import { executeOptimizeRoom, OptimizeRoomInputSchema } from './optimize-room.js';
@@ -105,6 +107,8 @@ const TOOL_HANDLERS: Record<string, (args: any) => Promise<ToolResponse<unknown>
   rew_api_calibrate_spl: executeApiCalibrateSPL,
   rew_api_check_levels: executeApiCheckLevels,
   rew_api_measurement_session: executeApiMeasurementSession,
+  rew_api_capture: executeApiCapture,
+  rew_checkup: executeCheckup,
   rew_analyze_room: executeAnalyzeRoom,
   rew_optimize_room: executeOptimizeRoom,
   rew_api_measurement_commands: executeApiMeasurementCommands,
@@ -316,9 +320,23 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_api_measurement_session',
           title: 'Measurement Session Workflow',
-          description: 'Guided L/R/Sub measurement workflow with session state. Actions: start_session (create new), measure (trigger measurement), get_status (check progress), stop_session (end). Sessions persist across tool calls and can be resumed. REW Pro license required for automated measurements. Plays sound: measure plays a measurement sweep; annotated for it. ' + CAP,
+          description: 'Automated L/R/Sub (or L/R, or one speaker) measurement workflow with session state. Without REW Pro use rew_api_capture, which shares these sessions. Actions: start_session (create new), measure (trigger measurement), get_status (check progress), stop_session (end). Sessions persist across tool calls and can be resumed. REW Pro license required for automated measurements. Plays sound: measure plays a measurement sweep; annotated for it. ' + CAP,
           inputSchema: zodToJsonSchema(ApiMeasurementSessionInputSchema),
           annotations: annotate('Measurement Session Workflow', PLAYS_SOUND)
+        },
+        {
+          name: 'rew_api_capture',
+          title: 'Guided Manual Capture',
+          description: 'Capture a measurement the user takes by pressing Measure in REW. Works with free REW (no Pro licence): it only reads REW, and plays nothing. Actions: arm (note what REW holds; starts a session for left/right/sub, left/right or one speaker), wait (find the measurement that appeared), confirm (the user says which speaker played; it is fetched with its impulse response and recorded), cancel. Call arm, ask the user to press Measure, call wait, ask which speaker they heard, then confirm. Nothing is recorded from a guess.',
+          inputSchema: zodToJsonSchema(ApiCaptureInputSchema),
+          annotations: annotate('Guided Manual Capture', ADDS_TO_STORE)
+        },
+        {
+          name: 'rew_checkup',
+          title: 'Room Checkup',
+          description: 'Start here after measuring. One call over a capture session, or the left/right/mono/sub measurements given: peaks and nulls (20-500 Hz), decay, early reflections, left against right and sub integration, merged into one short list, most severe first, with graded candidate causes and what could not be assessed. Each finding is from the same analysis the detailed tools run; details names those calls.',
+          inputSchema: zodToJsonSchema(CheckupInputSchema),
+          annotations: annotate('Room Checkup', ADDS_TO_STORE)
         },
         {
           name: 'rew_optimize_room',

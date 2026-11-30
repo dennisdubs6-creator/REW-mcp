@@ -41,6 +41,7 @@ const NOT_ADVICE: Record<string, string> = {
     'Live REW API: playback-level set-up guidance against an SPL meter reading, not advice about the room',
   rew_api_check_levels: 'Live REW API: input-gain set-up guidance from a level reading, not advice about the room',
   rew_api_measurement_session: 'Live REW API: measurement session state',
+  rew_api_capture: 'Live REW API: records a measurement the user takes by hand; its data quality feeds the tools that analyse it',
   rew_api_measurement_commands: 'Live REW API: runs REW commands on a measurement',
   rew_api_measurement_eq: "Live REW API: relays REW's own EQ settings and filter results",
   rew_api_import: 'Live REW API: imports data into REW',
@@ -173,6 +174,21 @@ describe('ticket 15: guardrail fields on every advice output', () => {
         'not_analysed',
         'glm_post_only'
       ]
+    },
+
+    rew_checkup: {
+      sparse: async () => rew.callOk('rew_checkup', {
+        left_measurement_id: await rew.ingest(buildFrequencyResponse({ pointsPerOctave: 12, features: [nullAt(84, 15, 8)] }))
+      }),
+      sparseCodes: ['low_frequency_resolution', 'single_measurement_position', 'room_dimensions_not_given', 'causes_not_confirmed', 'not_analysed'],
+      full: async () => {
+        const set = buildSpeakerSet({ room: { features: [nullAt(84, 15, 8)] } });
+        const ids = await rew.ingestAll({ left: set.left, right: set.right, sub: set.sub! });
+        return rew.callOk('rew_checkup', {
+          left_measurement_id: ids.left, right_measurement_id: ids.right, sub_measurement_id: ids.sub, room_dimensions: room
+        });
+      },
+      resolvedCodes: ['low_frequency_resolution', 'room_dimensions_not_given', 'not_analysed']
     },
 
     'rew_optimize_room:get_recommendation': {

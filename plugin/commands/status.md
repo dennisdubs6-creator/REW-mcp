@@ -38,7 +38,7 @@ Based on the gathered information, determine which state the user is in and what
 ### State: Active Session, Measurements In Progress
 - A session is active and some measurements have been taken.
 - Show which channels have been measured (L/R/Sub) and which remain.
-- Next step: "Continue the measurement session -- [list remaining channels] still need to be measured."
+- Next step: "Continue the measurement session -- [list remaining channels of the session's profile] still need to be measured (`rew_api_capture` without REW Pro)."
 
 ### State: Active Session, All Measurements Complete
 - Session exists with L/R (and optionally Sub) measurements complete.

@@ -1,11 +1,33 @@
 /**
- * State machine for L/R/Sub measurement sequence enforcement.
+ * State machine for the measurement sequence of a session.
  *
- * Ensures measurements are taken in the correct order:
- * idle -> Left -> Right -> Sub -> complete
+ * A session measures the channels of its profile, in order. The default
+ * profile is Left -> Right -> Sub:
+ * idle -> measuring_left -> measuring_right -> (measuring_sub ->) complete
  *
- * Prevents out-of-order measurements and provides user guidance.
+ * Prevents out-of-order measurements and provides user guidance. A channel
+ * that was measured can be measured again at any time (a retry).
  */
+
+/** A channel a session measures. `mono`: a system with one speaker. */
+export type SessionChannel = 'left' | 'right' | 'sub' | 'mono';
+
+/** Which channels a session measures. */
+export type SessionProfile = 'stereo_sub' | 'stereo' | 'mono';
+
+/** Each profile's channels, in measuring order. */
+export const PROFILE_CHANNELS: Record<SessionProfile, readonly SessionChannel[]> = {
+  stereo_sub: ['left', 'right', 'sub'],
+  stereo: ['left', 'right'],
+  mono: ['mono']
+};
+
+const CHANNEL_NAMES: Record<SessionChannel, string> = {
+  left: 'Left speaker',
+  right: 'Right speaker',
+  sub: 'Subwoofer',
+  mono: 'speaker'
+};
 
 /**
  * Measurement sequence steps.
@@ -15,37 +37,28 @@ export type SequenceStep =
   | 'measuring_left'    // Left speaker measured
   | 'measuring_right'   // Right speaker measured
   | 'measuring_sub'     // Subwoofer measured
+  | 'measuring_mono'    // The only speaker measured
   | 'complete';         // All measurements done
 
-/**
- * Valid state transitions for the measurement sequence.
- * Each step can only transition to specific next steps.
- */
-export const validTransitions: Record<SequenceStep, SequenceStep[]> = {
-  idle: ['measuring_left'],
-  measuring_left: ['measuring_right'],
-  measuring_right: ['measuring_sub'],
-  measuring_sub: ['complete'],
-  complete: [], // No further transitions allowed
-};
+/** Steps of a profile, in order, from idle to complete. */
+function stepsOf(profile: SessionProfile): SequenceStep[] {
+  return ['idle', ...PROFILE_CHANNELS[profile].map(channelToStep), 'complete'];
+}
 
 /**
  * Validates if a state transition is allowed.
  *
  * @param from - Current state
  * @param to - Desired next state
+ * @param profile - The session's channels
  * @throws Error if transition is invalid
  */
-export function validateTransition(from: SequenceStep, to: SequenceStep): void {
-  const validNext = validTransitions[from];
+export function validateTransition(from: SequenceStep, to: SequenceStep, profile: SessionProfile = 'stereo_sub'): void {
+  const next = getNextStep(from, profile);
 
-  if (!validNext.includes(to)) {
-    const expected = validNext.length > 0
-      ? validNext.join(' or ')
-      : 'none (sequence complete)';
-
+  if (next !== to) {
     throw new Error(
-      `Invalid measurement sequence: Cannot go from '${from}' to '${to}'. Expected next step: ${expected}`
+      `Invalid measurement sequence: Cannot go from '${from}' to '${to}'. Expected next step: ${next ?? 'none (sequence complete)'}`
     );
   }
 }
@@ -54,32 +67,50 @@ export function validateTransition(from: SequenceStep, to: SequenceStep): void {
  * Gets the next expected step in the sequence.
  *
  * @param current - Current sequence step
+ * @param profile - The session's channels
  * @returns Next step, or null if sequence is complete
  */
-export function getNextStep(current: SequenceStep): SequenceStep | null {
-  const validNext = validTransitions[current];
-  return validNext.length > 0 ? validNext[0] : null;
+export function getNextStep(current: SequenceStep, profile: SessionProfile = 'stereo_sub'): SequenceStep | null {
+  const steps = stepsOf(profile);
+  const index = steps.indexOf(current);
+  return index === -1 ? null : steps[index + 1] ?? null;
+}
+
+/** The first channel of the profile that has not been measured, or null when all have. */
+export function nextChannel(profile: SessionProfile, measured: SessionChannel[]): SessionChannel | null {
+  return PROFILE_CHANNELS[profile].find(c => !measured.includes(c)) ?? null;
+}
+
+/**
+ * The step a session is at from the channels measured so far: complete when
+ * every channel of the profile is, otherwise the last one before the first gap.
+ */
+export function stepFor(profile: SessionProfile, measured: SessionChannel[]): SequenceStep {
+  const next = nextChannel(profile, measured);
+  if (next === null) return 'complete';
+  const steps = stepsOf(profile);
+  return steps[steps.indexOf(channelToStep(next)) - 1];
 }
 
 /**
  * Gets user-friendly guidance for the current step.
  *
  * @param step - Current sequence step
+ * @param profile - The session's channels
  * @returns Guidance message for user
  */
-export function getStepGuidance(step: SequenceStep): string {
-  switch (step) {
-    case 'idle':
-      return 'Ready to start. Measure Left speaker first.';
-    case 'measuring_left':
-      return 'Left speaker measured. Measure Right speaker next.';
-    case 'measuring_right':
-      return 'Left and Right measured. Measure Subwoofer next.';
-    case 'measuring_sub':
-      return 'All speakers measured. Sequence complete.';
-    case 'complete':
-      return 'Measurement sequence complete. Use stop_session to end.';
-  }
+export function getStepGuidance(step: SequenceStep, profile: SessionProfile = 'stereo_sub'): string {
+  if (step === 'complete') return 'Measurement sequence complete. Use stop_session to end.';
+  const steps = stepsOf(profile);
+  const index = steps.indexOf(step);
+  const channels = PROFILE_CHANNELS[profile];
+  const next = channels[index];
+  if (step === 'idle') return `Ready to start. Measure ${CHANNEL_NAMES[next]} first.`;
+  if (next === undefined) return 'All speakers measured. Sequence complete.';
+  const done = channels.slice(0, index).map(c => CHANNEL_NAMES[c].replace(' speaker', '')).join(' and ');
+  return index === 1
+    ? `${CHANNEL_NAMES[channels[0]]} measured. Measure ${CHANNEL_NAMES[next]} next.`
+    : `${done} measured. Measure ${CHANNEL_NAMES[next]} next.`;
 }
 
 /**
@@ -89,7 +120,7 @@ export function getStepGuidance(step: SequenceStep): string {
  * @param channel - Channel being measured
  * @returns Corresponding sequence step
  */
-export function channelToStep(channel: 'left' | 'right' | 'sub'): SequenceStep {
+export function channelToStep(channel: SessionChannel): SequenceStep {
   switch (channel) {
     case 'left':
       return 'measuring_left';
@@ -97,5 +128,7 @@ export function channelToStep(channel: 'left' | 'right' | 'sub'): SequenceStep {
       return 'measuring_right';
     case 'sub':
       return 'measuring_sub';
+    case 'mono':
+      return 'measuring_mono';
   }
 }

@@ -5,7 +5,7 @@
  * URI scheme: session://{session_id}
  */
 
-import { getSession, listActiveSessions, type SessionState } from '../session/index.js';
+import { getSession, listActiveSessions, type SessionChannel, type SessionState } from '../session/index.js';
 
 /**
  * Session resource data format (without full FR data)
@@ -13,11 +13,12 @@ import { getSession, listActiveSessions, type SessionState } from '../session/in
 export interface SessionResourceData {
   session_id: string;
   created_at: number;
+  profile: string;
   sequence_step: string;
   measurements: Array<{
     uuid?: string;
     name: string;
-    channel: 'left' | 'right' | 'sub';
+    channel: SessionChannel;
     timestamp: number;
   }>;
   target_spl?: number;
@@ -44,6 +45,7 @@ export function readSessionResource(sessionId: string): SessionResourceData {
   return {
     session_id: session.session_id,
     created_at: session.created_at,
+    profile: session.profile,
     sequence_step: session.sequence_step,
     measurements: session.measurements.map((m) => ({
       uuid: m.uuid,

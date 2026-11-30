@@ -6,7 +6,7 @@
  */
 
 import type { PromptMessage } from '@modelcontextprotocol/sdk/types.js';
-import { getSession } from '../session/index.js';
+import { getSession, PROFILE_CHANNELS } from '../session/index.js';
 
 /**
  * Prompt definition for MCP ListPrompts
@@ -56,10 +56,9 @@ export function getMeasurementWorkflowMessages(
   };
 
   const completedChannels = session.measurements.map(m => m.channel);
-  const remainingSteps = [];
-  if (!completedChannels.includes('left')) remainingSteps.push('Left Speaker');
-  if (!completedChannels.includes('right')) remainingSteps.push('Right Speaker');
-  if (!completedChannels.includes('sub')) remainingSteps.push('Subwoofer');
+  const labels = { left: 'Left Speaker', right: 'Right Speaker', sub: 'Subwoofer', mono: 'Speaker' } as const;
+  const channels = PROFILE_CHANNELS[session.profile];
+  const remainingSteps = channels.filter(c => !completedChannels.includes(c)).map(c => labels[c]);
 
   const progressContext = remainingSteps.length > 0
     ? `Remaining measurements: ${remainingSteps.join(', ')}`
@@ -85,7 +84,7 @@ export function getMeasurementWorkflowMessages(
 
 ## OBJECTIVE
 
-Complete the L/R/Sub frequency response measurement sequence for session ${session.session_id.substring(0, 8)}.
+Complete the ${channels.map(c => labels[c]).join('/')} frequency response measurement sequence for session ${session.session_id.substring(0, 8)}.
 
 ${progressContext}
 
@@ -98,12 +97,13 @@ Current session state is embedded above. Use measurement session tool to:
 
 ## MEASUREMENT SEQUENCE
 
-Standard order: Left Speaker -> Right Speaker -> Subwoofer
+Standard order: ${channels.map(c => labels[c]).join(' -> ')}
 
 For each measurement:
 1. Confirm speaker selection with me (which speaker to measure)
 2. Confirm mic position (at listening position, pointing at speaker)
-3. Execute measurement via session tool (measure action)
+3. With REW Pro: execute the measurement via the session tool (measure action).
+   Without REW Pro: rew_api_capture arm, ask me to press Measure in REW, rew_api_capture wait, then ask me which speaker I heard and confirm with my answer
 4. Verify measurement captured (check session state)
 
 ## WORKFLOW GUIDANCE

@@ -11,6 +11,7 @@
  *   rew_average_measurements: AveragingToolResult (src/tools/averaging.ts)
  *   rew_analyze_room: AnalyzeRoomResult (src/tools/analyze-room.ts)
  *   rew_compare_to_target: TargetCompareToolResult (src/tools/target-compare.ts)
+ *   rew_checkup: CheckupResult (src/tools/checkup.ts)
  *   rew_optimize_room: OptimizeRoomResult (src/tools/optimize-room.ts)
  */
 
@@ -6431,6 +6432,318 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
       }
     }
   },
+  "rew_checkup": {
+    "type": "object",
+    "properties": {
+      "summary": {
+        "type": "string"
+      },
+      "overall_severity": {
+        "enum": [
+          "significant",
+          "moderate",
+          "minor",
+          "negligible"
+        ]
+      },
+      "speakers": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "speaker_id": {
+              "enum": [
+                "L",
+                "R",
+                "C",
+                "Sub",
+                "Combined",
+                "LFE",
+                "SL",
+                "SR",
+                "RL",
+                "RR"
+              ]
+            },
+            "measurement_id": {
+              "type": "string"
+            },
+            "has_impulse_response": {
+              "type": "boolean"
+            },
+            "data_quality": {
+              "enum": [
+                "high",
+                "medium",
+                "low",
+                "uncertain"
+              ]
+            }
+          },
+          "required": [
+            "speaker_id",
+            "measurement_id",
+            "has_impulse_response",
+            "data_quality"
+          ]
+        }
+      },
+      "response_range_hz": {
+        "type": "array",
+        "items": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "minItems": 2,
+        "maxItems": 2,
+        "description": "The response was searched for peaks and nulls in this range, Hz."
+      },
+      "findings": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/CheckupFinding"
+        }
+      },
+      "findings_total": {
+        "type": "number"
+      },
+      "not_assessed": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "what": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "what",
+            "reason"
+          ]
+        },
+        "description": "What could not be checked, and why."
+      },
+      "details": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "for": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            },
+            "arguments": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "for",
+            "tool",
+            "arguments"
+          ]
+        },
+        "description": "The call that gives the detail behind each kind of finding."
+      },
+      "next_step": {
+        "type": "string"
+      },
+      "human_judgment_required": {
+        "const": true
+      },
+      "confidence_limitations": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ConfidenceLimitation"
+        }
+      }
+    },
+    "required": [
+      "summary",
+      "overall_severity",
+      "speakers",
+      "response_range_hz",
+      "findings",
+      "findings_total",
+      "not_assessed",
+      "details",
+      "next_step",
+      "human_judgment_required",
+      "confidence_limitations"
+    ],
+    "$defs": {
+      "CheckupFinding": {
+        "type": "object",
+        "properties": {
+          "rank": {
+            "type": "number"
+          },
+          "kind": {
+            "enum": [
+              "peak",
+              "null",
+              "reflection",
+              "long_decay",
+              "left_right",
+              "sub_integration"
+            ]
+          },
+          "speakers": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "L",
+                "R",
+                "C",
+                "Sub",
+                "Combined",
+                "LFE",
+                "SL",
+                "SR",
+                "RL",
+                "RR"
+              ]
+            },
+            "description": "The speakers it was measured on. A peak or null within 1/12 octave in both is one finding on both."
+          },
+          "frequency_hz": {
+            "type": "number"
+          },
+          "delay_ms": {
+            "type": "number"
+          },
+          "severity": {
+            "enum": [
+              "significant",
+              "moderate",
+              "minor",
+              "negligible"
+            ]
+          },
+          "fixability": {
+            "enum": [
+              "placement",
+              "settings",
+              "treatment",
+              "unfixable"
+            ]
+          },
+          "finding": {
+            "type": "string",
+            "description": "What was measured."
+          },
+          "causes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cause": {
+                  "enum": [
+                    "room_mode",
+                    "sbir",
+                    "boundary_gain",
+                    "speaker_response",
+                    "reflection",
+                    "insufficient_absorption",
+                    "room_surface"
+                  ]
+                },
+                "grade": {
+                  "enum": [
+                    "likely",
+                    "possible"
+                  ]
+                }
+              },
+              "required": [
+                "cause",
+                "grade"
+              ]
+            },
+            "description": "Candidate causes, graded; none is asserted. Empty where the analysis offers none."
+          },
+          "action": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "rank",
+          "kind",
+          "speakers",
+          "severity",
+          "fixability",
+          "finding",
+          "causes",
+          "action"
+        ]
+      },
+      "ConfidenceLimitation": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "enum": [
+              "not_measurable",
+              "low_frequency_resolution",
+              "measurement_data_quality",
+              "no_mic_calibration",
+              "timing_reference_unknown",
+              "sample_rate_assumed",
+              "low_sample_rate",
+              "single_measurement_position",
+              "room_dimensions_not_given",
+              "causes_not_confirmed",
+              "mode_correlation_not_informative",
+              "q_undetermined",
+              "not_analysed",
+              "no_phase_data",
+              "sub_delay_ambiguous",
+              "criterion_not_measured",
+              "features_not_compared",
+              "decay_not_measurable",
+              "decay_low_confidence",
+              "decay_band_scatter",
+              "noise_floor_not_found",
+              "no_frequency_response",
+              "glm_post_only",
+              "band_limited_reflection_search",
+              "reflection_source_unconfirmed",
+              "geometry_predicted",
+              "proxy_metric",
+              "partial_comparison",
+              "alignment_fallback",
+              "partial_range",
+              "feature_within_repeatability",
+              "repeatability_not_measured",
+              "low_snr",
+              "snr_not_measured"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "description": "What was missing or weak, and what it means for this result."
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ]
+      }
+    }
+  },
   "rew_optimize_room": {
     "type": "object",
     "anyOf": [
@@ -6923,9 +7236,9 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
             "type": "array",
             "items": {
               "enum": [
+                "sub_integration",
                 "smoothness",
-                "lr_balance",
-                "sub_integration"
+                "lr_balance"
               ]
             },
             "description": "Criteria left out of `overall_zone` and `should_stop` because they were not measured."
