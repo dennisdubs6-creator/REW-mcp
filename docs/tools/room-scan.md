@@ -13,7 +13,7 @@ The room from a phone scan, in place of a tape measure.
 1. Scan slowly: every wall, the floor, the ceiling, the speakers and the microphone on its stand. Close doors. Cover mirrors.
 2. `import` with the file. It writes `<file>.place.html` next to it.
 3. Open the page, click the middle of each speaker's front and the microphone, press **Copy for the chat**, paste.
-4. `place` with the pasted `scan_id` and `points`, and `save_as`. Check the size it reports.
+4. `place` with the pasted `scan_id`, `up_axis` and `points`, and `save_as`. Check the size it reports.
 5. From then on every tool takes `room_dimensions: { "saved": "<name>" }`.
 
 When a speaker moves, log the change in `rew_notebook`; the layout is then refused until it is placed again, or the user says it still holds (`unmoved: true`).
@@ -21,7 +21,7 @@ When a speaker moves, log the change in `rew_notebook`; the layout is then refus
 | Input | For | |
 |---|---|---|
 | `file_path` | both | Absolute path of the scan, at most 300 MB |
-| `up_axis` | both | `y` or `z`, when the page shows the room on its side |
+| `up_axis` | both | `import`: `y` or `z`, when the page shows the room on its side. `place`: from the page |
 | `scan_id`, `points` | place | From the page. Points clicked on another scan are refused |
 | `known` | place | `{ dimension, metres }`: scales the whole scan to one known inside dimension |
 | `move_side` | place | True metres outward (negative: inward) from where the scan puts a side of the box: to a wall hidden behind a panel, or to another wall the notes name |

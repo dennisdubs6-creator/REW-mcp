@@ -102,7 +102,7 @@ const redraw=()=>{if(!frame)frame=requestAnimationFrame(draw)};
 function fit(){const r=C.parentElement.getBoundingClientRect();W=C.width=Math.max(1,Math.round(r.width));H=C.height=Math.max(1,Math.round(r.height));if(!zoom)zoom=Math.min(W,H)/5;redraw()}
 function round(v){return Math.round(v*1000)/1000}
 function text(){const at={};for(const[key]of KEYS){const q=picked[key];if(!q)continue;const p=[0,0,0];for(let k=0;k<3;k++)p[ax[k]]=round(q[k]+D.centre[ax[k]]);at[key]=p}
- const{listener,...speakers}=at;return'My room scan points: '+JSON.stringify({scan_id:D.scan,points:{listener,speakers}})}
+ const{listener,...speakers}=at;return'My room scan points: '+JSON.stringify({scan_id:D.scan,up_axis:D.up===1?'y':'z',points:{listener,speakers}})}
 function panel(){const box=document.getElementById('points');box.textContent='';
  for(const[key,name,color]of KEYS){const row=document.createElement('div');row.className='point';
   const pick=document.createElement('button');pick.textContent=name;pick.setAttribute('aria-pressed',key===active);pick.onclick=()=>{active=key;panel()};

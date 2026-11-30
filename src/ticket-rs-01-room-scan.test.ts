@@ -55,9 +55,9 @@ const scan = (args: Record<string, unknown>): Promise<ToolJson> => rew.callOk('r
 const tryScan = (args: Record<string, unknown>) => rew.call('rew_room_scan', args);
 
 async function place(fixture: ScanFixture, file: string, more: Record<string, unknown> = {}): Promise<ToolJson> {
-  const { scan_id } = await scan({ action: 'import', file_path: file });
+  const { scan_id, up_axis } = await scan({ action: 'import', file_path: file });
   const { listener, ...speakers } = fixture.points;
-  return scan({ action: 'place', file_path: file, scan_id, points: { listener, speakers }, ...more });
+  return scan({ action: 'place', file_path: file, scan_id, up_axis, points: { listener, speakers }, ...more });
 }
 
 const tilt = (surface: ToolJson): number => {
@@ -168,6 +168,11 @@ describe('what a scan gives', () => {
     const out = await scan({ action: 'import', file_path: file });
     const html = fs.readFileSync(out.page_path, 'utf8');
     expect(html).toContain(out.scan_id);
+    // The page's text names the axis it was drawn with, and place does not guess it again
+    expect(html).toContain('"up":1');
+    expect(fs.readFileSync((await scan({ action: 'import', file_path: file, up_axis: 'z' })).page_path, 'utf8')).toContain('"up":2');
+    const missing = await tryScan({ action: 'place', file_path: file, scan_id: out.scan_id, points: { listener: MIC, speakers: { L } } });
+    expect(missing.json.message).toContain('up_axis');
     expect(html).not.toMatch(/https?:/);
     fs.writeFileSync(out.page_path, 'my notes');
     expect((await tryScan({ action: 'import', file_path: file })).json.error_type).toBe('file_exists');
@@ -179,7 +184,7 @@ describe('what a scan gives', () => {
     const good = write('room.obj', objFile(fixture));
     const { listener, ...speakers } = fixture.points;
     const points = { listener, speakers };
-    expect((await tryScan({ action: 'place', file_path: good, scan_id: 'ffffffffffff', points })).json.error_type).toBe('different_scan');
+    expect((await tryScan({ action: 'place', file_path: good, scan_id: 'ffffffffffff', up_axis: 'y', points })).json.error_type).toBe('different_scan');
     const binary = plyFile(fixture, 'binary_little_endian');
     for (const [name, data] of [['cut.ply', binary.subarray(0, binary.length / 2)], ['room.usdz', Buffer.from('x')], ['points.obj', Buffer.from('v 0 0 0\nv 1 0 0\n')], ['bad.glb', Buffer.from('nothing of the kind here')]] as const) {
       const out = await tryScan({ action: 'import', file_path: write(name, Buffer.from(data)) });

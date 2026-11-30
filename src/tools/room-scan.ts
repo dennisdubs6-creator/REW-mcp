@@ -28,7 +28,7 @@ export const RoomScanInputSchema = z.object({
   action: z.enum(['import', 'place']).describe('import (read the scan and write the page to click on); place (the points clicked, into room_dimensions)'),
   file_path: z.string().refine(p => path.isAbsolute(p), 'must be an absolute path')
     .describe('The scan on this computer: a mesh in PLY, OBJ or GLB format, in metres, from any phone scanning app'),
-  up_axis: z.enum(['y', 'z']).optional().describe('Which axis of the file is up. Found from the scan; give it when the page shows the room on its side'),
+  up_axis: z.enum(['y', 'z']).optional().describe('Which axis of the file is up. import: found from the scan; give it when the page shows the room on its side. place: from the text the page made, like scan_id'),
   scan_id: z.string().optional().describe('place: scan_id from the text the page made'),
   points: z.object({
     listener: ScanPointSchema,
@@ -123,13 +123,13 @@ function importScan(scan: RoomScan, file: string): ToolResponse<RoomScanResult> 
       })),
       notes: [],
       message: `${scan.surfaces.length} flat surfaces found. Ask the user to open ${page} in a browser, click the left speaker, the right speaker and the ` +
-        'microphone, and paste the text it makes here. Then call place with that text\'s scan_id and points.'
+        'microphone, and paste the text it makes here. Then call place with that text\'s scan_id, up_axis and points.'
     }
   };
 }
 
 function place(scan: RoomScan, input: z.output<typeof RoomScanInputSchema>): ToolResponse<RoomScanResult> {
-  if (!input.points || !input.scan_id) return failed('validation_error', 'place needs scan_id and points, from the text the page made');
+  if (!input.points || !input.scan_id || !input.up_axis) return failed('validation_error', 'place needs scan_id, up_axis and points, from the text the page made');
   if (input.scan_id !== scan.scan_id) {
     return failed('different_scan', `The points were clicked on scan ${input.scan_id} and this file is scan ${scan.scan_id}`, 'Run import on this file and click the points again');
   }
