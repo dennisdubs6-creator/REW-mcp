@@ -244,7 +244,12 @@ describe('L/R Symmetry', () => {
       ['L/R band-range asymmetry in Midrange', 'significant']
     ]);
     expect(result.summary).toContain('excellent L/R level match');
-    expect(result.summary).toContain('comes from the band ranges, which differ most in Midrange (8.0 dB)');
+    const rangeReason = 'Band-range differences alone give this imaging impact; they are largest in Midrange (8.0 dB)';
+    expect(result.summary).toContain(rangeReason);
+
+    // A broadband offset that rates poor does not hide it
+    const louder = { ...left, spl_db: left.spl_db.map(db => db + 3) };
+    expect(interpretLRSymmetry(louder, right).summary).toContain(rangeReason);
   });
 
   it('should assess imaging impact based on deviation thresholds', () => {

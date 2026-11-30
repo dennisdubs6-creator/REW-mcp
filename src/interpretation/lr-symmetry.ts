@@ -156,11 +156,11 @@ function generateSummary(data: LRSymmetryData): string {
       ` the level match that remains is ${data.frequency_dependent.rating}.`;
   }
 
-  // The level rating cannot explain an impact worse than itself: a band range does
+  // Said whatever the level rating is: a level trim does not change a band range
   const widest = data.band_symmetry.reduce((a, b) => (b.range_deviation_db > a.range_deviation_db ? b : a));
-  const ratingSeverity = RATING_SEVERITY[data.overall_rating];
-  if (worstSeverity([ratingSeverity, IMPACT_SEVERITY[data.overall_imaging_impact]]) !== ratingSeverity) {
-    summary += ` The imaging impact comes from the band ranges, which differ most in ${widest.band_name} (${widest.range_deviation_db.toFixed(1)} dB).`;
+  const rangeImpact = assessImagingImpact(0, widest.range_deviation_db);
+  if (rangeImpact !== 'none' && rangeImpact === data.overall_imaging_impact) {
+    summary += ` Band-range differences alone give this imaging impact; they are largest in ${widest.band_name} (${widest.range_deviation_db.toFixed(1)} dB).`;
   }
 
   return summary;
