@@ -57,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A left/right difference in band range alone is no longer also reported as
+  "Significant frequency-dependent L/R asymmetry (excellent symmetry)". It is the
+  band-range finding, and the `lr_symmetry` summary says what its rating and its
+  imaging impact each come from.
 - `rew_api_measurement_session` no longer advances when no new measurement
   appeared, and identifies the sweep by UUID instead of taking the last in the
   list.

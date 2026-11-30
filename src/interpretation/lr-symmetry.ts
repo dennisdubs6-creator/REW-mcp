@@ -131,10 +131,10 @@ function calculateDeviationPercentage(
  */
 function generateSummary(data: LRSymmetryData): string {
   const ratingDescription = {
-    excellent: 'excellent L/R symmetry',
-    good: 'good L/R symmetry with minor deviations',
-    fair: 'fair L/R symmetry with noticeable deviations',
-    poor: 'poor L/R symmetry with significant deviations'
+    excellent: 'an excellent L/R level match',
+    good: 'a good L/R level match with minor deviations',
+    fair: 'a fair L/R level match with noticeable deviations',
+    poor: 'a poor L/R level match with significant deviations'
   }[data.overall_rating];
 
   const imagingDescription = {
@@ -147,13 +147,20 @@ function generateSummary(data: LRSymmetryData): string {
   let summary = `Stereo measurements show ${ratingDescription}, with ${imagingDescription}.`;
 
   if (data.worst_band) {
-    summary += ` Worst asymmetry in ${data.worst_band.band_name} band (${data.worst_band.level_deviation_db.toFixed(1)} dB deviation, ${data.worst_band.deviation_percentage.toFixed(1)}%).`;
+    summary += ` Largest level deviation in ${data.worst_band.band_name} band (${data.worst_band.level_deviation_db.toFixed(1)} dB deviation, ${data.worst_band.deviation_percentage.toFixed(1)}%).`;
   }
 
   const offset = data.level_offset;
   if (offset.trim_recommended && offset.louder !== 'neither') {
-    summary += ` Most of it is a broadband level offset (${offset.louder} ${Math.abs(offset.offset_db).toFixed(1)} dB louder across the range), which a level trim corrects;` +
-      ` the frequency-dependent part is ${data.frequency_dependent.rating}.`;
+    summary += ` Most of the level deviation is a broadband offset (${offset.louder} ${Math.abs(offset.offset_db).toFixed(1)} dB louder across the range), which a level trim corrects;` +
+      ` the level match that remains is ${data.frequency_dependent.rating}.`;
+  }
+
+  // Said whatever the level rating is: a level trim does not change a band range
+  const widest = data.band_symmetry.reduce((a, b) => (b.range_deviation_db > a.range_deviation_db ? b : a));
+  const rangeImpact = assessImagingImpact(0, widest.range_deviation_db);
+  if (rangeImpact !== 'none' && rangeImpact === data.overall_imaging_impact) {
+    summary += ` Band-range differences alone give this imaging impact; they are largest in ${widest.band_name} (${widest.range_deviation_db.toFixed(1)} dB).`;
   }
 
   return summary;
@@ -216,8 +223,9 @@ function generateRecommendations(data: LRSymmetryData): Recommendation[] {
     });
   }
 
-  // Significant frequency-dependent asymmetry requiring a placement check
-  if (fd.rating === 'poor' || fd.imaging_impact === 'significant') {
+  // Significant frequency-dependent asymmetry requiring a placement check. A range
+  // difference alone is the band-range finding below.
+  if (fd.rating === 'poor') {
     recommendations.push({
       finding: `Significant frequency-dependent L/R asymmetry (${fd.rating} symmetry${afterOffset})`,
       action:

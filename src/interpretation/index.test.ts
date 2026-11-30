@@ -227,6 +227,31 @@ describe('L/R Symmetry', () => {
     expect(result.data.worst_band?.level_deviation_db).toBeGreaterThan(3);
   });
 
+  it('does not call a band-range difference a significant asymmetry with excellent symmetry', () => {
+    const frequencies = Array.from({ length: 300 }, (_, i) => 20 * Math.pow(1000, i / 299));
+    const right = { frequencies_hz: frequencies, spl_db: frequencies.map(() => 75) };
+    // Same average level in every band; the left's midrange swings +-4 dB
+    const left = {
+      frequencies_hz: frequencies,
+      spl_db: frequencies.map((f, i) => (f > 200 && f < 2000 ? 75 + (i % 2 ? 4 : -4) : 75))
+    };
+
+    const result = interpretLRSymmetry(left, right);
+
+    expect(result.data.frequency_dependent).toMatchObject({ rating: 'excellent', imaging_impact: 'significant' });
+    expect(result.severity).toBe('significant');
+    expect(result.recommendations.map(r => [r.finding, r.severity])).toEqual([
+      ['L/R band-range asymmetry in Midrange', 'significant']
+    ]);
+    expect(result.summary).toContain('excellent L/R level match');
+    const rangeReason = 'Band-range differences alone give this imaging impact; they are largest in Midrange (8.0 dB)';
+    expect(result.summary).toContain(rangeReason);
+
+    // A broadband offset that rates poor does not hide it
+    const louder = { ...left, spl_db: left.spl_db.map(db => db + 3) };
+    expect(interpretLRSymmetry(louder, right).summary).toContain(rangeReason);
+  });
+
   it('should assess imaging impact based on deviation thresholds', () => {
     // <1 dB level AND <2 dB variance = none
     const excellent = createFR(75, 0.5);
