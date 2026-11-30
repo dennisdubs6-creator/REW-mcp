@@ -140,6 +140,8 @@ export interface StoredMeasurement {
   quick_stats: QuickStats;
   data_quality: DataQuality;
   parsed_file_metadata: ParsedFileMetadata;
+  /** True for a computed measurement (the demo room): not a measurement of any room. */
+  synthetic?: true;
   /** What REW itself recorded with a measurement fetched through its API. Absent for ingested files. */
   rew_record?: RewRecord;
   /** REW's UUID for a measurement fetched through the REW API; accepted wherever a measurement ID is. */

@@ -95,7 +95,8 @@ const StoredMeasurementSchema = z.object({
 /** The notebook directory, or why there is none. */
 export function notebookRoot(): string {
   const dir = process.env[NOTEBOOK_DIR_ENV]?.trim();
-  if (!dir) {
+  // A desktop bundle whose folder was left empty may pass its placeholder through
+  if (!dir || dir.startsWith('${')) {
     throw new NotebookError(
       'The room notebook is off: the server writes nothing to disk unless told where.',
       'notebook_disabled',

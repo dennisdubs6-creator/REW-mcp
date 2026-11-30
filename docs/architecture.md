@@ -51,6 +51,14 @@ Reusable MCP prompts for common workflows such as gain staging, measurement sess
 
 MCP resources that expose session state, measurement payloads, recommendation state, and history over URI-based access.
 
+### `src/cli/`
+
+`rew-mcp doctor` (checks; reads only) and `rew-mcp init` (how to add the server to a client; `--write` adds it to Claude Desktop). Without a command, `src/index.ts` starts the server. `scripts/build-bundle.mjs` (`npm run bundle`) packs the server as a Claude Desktop bundle with a manifest made from `package.json` and the built tool list.
+
+### `src/demo/`
+
+The computed demo room (image sources, a small loudspeaker's roll-off, a noise floor). Its measurements carry `synthetic: true`, which every advice output reports as `synthetic_demo`.
+
 ### `src/notebook/`
 
 The opt-in room notebook on disk (`REW_NOTEBOOK_DIR`): an append-only log per room and the measurements saved in it, named by their content. Everything else the server holds is in memory.

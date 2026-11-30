@@ -35,16 +35,35 @@ REW MCP Server lets an LLM control Room EQ Wizard, analyze your measurements, an
 - **GLM context** — For Genelec GLM users (when you say GLM is in use, or give a pre/post pair): what GLM corrected and what it cannot
 - **Placement optimization** — One change at a time, measure after each, and a verdict per feature: improved, unchanged (under 1 dB, or twice the measured repeatability), worsened, or moved
 - **Works with free REW** — You press Measure in REW; the server finds the sweep, asks which speaker played, and checks it. REW Pro is needed only for sweeps the assistant starts itself
-- **30 MCP tools** — Offline analysis plus control of REW's API: measurements, signal generator, SPL meter, RTA, EQ, and more
+- **31 MCP tools** — Offline analysis plus control of REW's API: measurements, signal generator, SPL meter, RTA, EQ, and more
 
 ---
 
 ## Getting Started
 
+### Which way in
+
+| You have | Start with | What works |
+|----------|------------|------------|
+| Nothing yet | "Show me the demo room" (`rew_demo_room`) | Every analysis, on a computed room |
+| REW (free) and a measurement mic | "Help me measure my room" (`rew_api_capture`, then `rew_checkup`) | Everything. You press Measure in REW; the assistant finds the sweep |
+| REW Pro | The same, or let the assistant start the sweeps (`rew_api_measurement_session`) | Everything |
+| REW text exports | "Analyze this export" (`rew_ingest_measurement`) | Every analysis the export holds data for: decay and reflections need the impulse response |
+
+### What it has been tried with
+
+| | Tried | Not tried |
+|---|-------|-----------|
+| REW | 5.40 Beta 153 (API 0.9.9), reading 28 real measurements taken with REW 5.12-5.19 | Other API versions; sweeps started by the server on this version |
+| Computer | macOS; the tests also run on Linux | Windows |
+| Node.js | 20, 22 and 26 | |
+| Client | MCP over stdio with the official SDK client, and the desktop bundle unpacked and run by its manifest | The bundle installed in Claude Desktop itself |
+| Devices in REW | Java driver | ASIO (choose devices in REW; the capture and every analysis do not depend on them) |
+
 ### Requirements
 
 - **Node.js 20+**
-- **[Room EQ Wizard](https://www.roomeqwizard.com)** running with API enabled (`-api` flag or Preferences)
+- **[Room EQ Wizard](https://www.roomeqwizard.com)** running with API enabled (`-api` flag or Preferences), unless you only use the demo room or text exports
 - **Measurement microphone** (calibrated preferred — UMIK-1, UMIK-2, etc.)
 - **REW Pro** only if you want the assistant to start sweeps itself. Without it you press Measure in REW and `rew_api_capture` picks the sweep up; every analysis works the same
 
@@ -58,7 +77,20 @@ cd REW-mcp
 npm install        # also builds dist/ (the prepare script)
 ```
 
-Then point your MCP client at `dist/index.js`, using the absolute path of your clone. Keep the server name `rew-mcp`: the Claude Code plugin's hook matches tool names `mcp__rew-mcp__…`.
+Then add it to your MCP client. `init` prints what to add, with the paths of your clone; `init --write` adds it to Claude Desktop for you and keeps a backup. `doctor` checks Node, REW and the microphone calibration, and changes nothing.
+
+```bash
+node dist/index.js init            # or: node dist/index.js init --write
+node dist/index.js doctor
+```
+
+Or build a bundle and open it with Claude Desktop, with nothing else to install:
+
+```bash
+npm run bundle     # writes bundle/rew-mcp-<version>.mcpb
+```
+
+Keep the server name `rew-mcp`: the Claude Code plugin's hook matches tool names `mcp__rew-mcp__…`. By hand, point the client at `dist/index.js` with its absolute path:
 
 **Claude Code**
 
@@ -130,6 +162,7 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 | `rew_compare_to_target` | Grade response against flat, REW room curve, Harman, B&K house, or custom curves |
 | `rew_interpret_with_glm_context` | For GLM users: what GLM can fix vs what requires physical changes |
 | `rew_average_measurements` | Spatial averaging (RMS, dB, vector, RMS + phase, dB + phase); with `measurement_type: "repeats"`, also the measured repeatability that validation uses |
+| `rew_demo_room` | A computed room to try everything on without REW or a microphone. Synthetic, and every result made from it says so |
 | `rew_notebook` | Keeps a room's measurements (each with the layout it was taken in), changes, plans and verdicts on your disk across restarts. Off unless `REW_NOTEBOOK_DIR` is set |
 | `rew_optimize_room` | One-at-a-time placement optimization with validation; `validate_treatment` tells whether traps or panels shortened decay or weakened a reflection by more than the readings scatter; `propose_experiment` and `evaluate_experiment` test whether a null is a boundary's or stays, by one small speaker move with the predictions stated first |
 | `rew_ingest_measurement` | Parse REW text exports for offline analysis |

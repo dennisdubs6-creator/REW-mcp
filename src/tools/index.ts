@@ -36,6 +36,7 @@ import { executeApiCheckLevels, ApiCheckLevelsInputSchema } from './api-check-le
 import { executeApiCapture, ApiCaptureInputSchema } from './api-capture.js';
 import { executeNotebook, NotebookInputSchema } from './notebook.js';
 import { NOTEBOOK_DIR_ENV } from '../notebook/notebook.js';
+import { executeDemoRoom, DemoRoomInputSchema } from './demo-room.js';
 import { executeCheckup, CheckupInputSchema } from './checkup.js';
 import { executeApiMeasurementSession, ApiMeasurementSessionInputSchema } from './api-measurement-session.js';
 import { executeAnalyzeRoom, AnalyzeRoomInputSchema } from './analyze-room.js';
@@ -111,6 +112,7 @@ const TOOL_HANDLERS: Record<string, (args: any) => Promise<ToolResponse<unknown>
   rew_api_measurement_session: executeApiMeasurementSession,
   rew_api_capture: executeApiCapture,
   rew_checkup: executeCheckup,
+  rew_demo_room: executeDemoRoom,
   rew_notebook: executeNotebook,
   rew_analyze_room: executeAnalyzeRoom,
   rew_optimize_room: executeOptimizeRoom,
@@ -340,6 +342,13 @@ export function registerTools(server: Server): void {
           description: 'Start here after measuring. One call over a capture session, or the left/right/mono/sub measurements given: peaks and nulls (20-500 Hz), decay, early reflections, left against right and sub integration, merged into one short list, most severe first, with graded candidate causes and what could not be assessed. Each finding is from the same analysis the detailed tools run; details names those calls.',
           inputSchema: zodToJsonSchema(CheckupInputSchema),
           annotations: annotate('Room Checkup', ADDS_TO_STORE)
+        },
+        {
+          name: 'rew_demo_room',
+          title: 'Demo Room',
+          description: 'Try the tools without REW or a microphone: loads left and right of a computed room, with its size and positions. A speaker can be moved or the room treated, and the change validated. Synthetic, never a measurement; every result made from it says so.',
+          inputSchema: zodToJsonSchema(DemoRoomInputSchema),
+          annotations: annotate('Demo Room', ADDS_TO_STORE)
         },
         {
           name: 'rew_notebook',
