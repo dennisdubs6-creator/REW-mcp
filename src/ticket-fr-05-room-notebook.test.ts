@@ -116,6 +116,30 @@ describe('a layout belongs to its measurement', () => {
     expect(out.unmeasured_changes).toEqual([]);
   });
 
+  it('saving an earlier measurement again changes nothing about it and measures nothing', async () => {
+    const before = await measured('before');
+    await note({ action: 'save_measurement', measurement_id: before, room_dimensions: LAYOUT });
+    const after = (await note({ action: 'save_measurement', measurement_id: await measured('after', 6) })).saved.notebook_id;
+    await note({ action: 'log', entry: 'change', text: 'rug added' });
+    const again = await note({ action: 'save_measurement', measurement_id: before, room_dimensions: { ...LAYOUT, length: 9 } });
+    expect(again.message).toMatch(/already in room/);
+    const out = await note({ action: 'open' });
+    expect(out.measurements.map((m: ToolJson) => m.condition)).toEqual(['before', 'after']);
+    expect(out.measurements[0]).toMatchObject({ layout: LAYOUT, changes_since: ['rug added'] });
+    expect(out.unmeasured_changes).toEqual(['rug added']);
+    await restart();
+    expect((await note({ action: 'load_measurements' })).loaded.map((l: ToolJson) => l.notebook_id)).toEqual([after]);
+  });
+
+  it('a magnitude-only measurement comes back', async () => {
+    const id = await measured('magnitude');
+    const stored = measurementStore.get(id)!;
+    measurementStore.store({ ...stored, frequency_response: { ...stored.frequency_response, phase_degrees: [] } });
+    await note({ action: 'save_measurement', measurement_id: id });
+    await restart();
+    expect((await note({ action: 'load_measurements' })).loaded).toHaveLength(1);
+  });
+
   it('the same measurement saved again is one measurement, stored once', async () => {
     const id = await measured('baseline');
     await note({ action: 'save_measurement', measurement_id: id });
@@ -160,6 +184,7 @@ describe('damage', () => {
     expect(out.timeline.map((e: ToolJson) => e.text)).toEqual(['first', 'second']);
     expect(out.unreadable_lines).toBe(2);
     expect(fs.readFileSync(log, 'utf8')).toContain('hologram');
+    expect((await note({ action: 'load_measurements' })).unreadable_lines).toBe(2);
   });
 
   it('a measurement that was edited or truncated is not loaded, and nothing else from that call is', async () => {

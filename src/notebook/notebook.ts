@@ -77,7 +77,9 @@ const StoredMeasurementSchema = z.object({
   }).passthrough(),
   timestamp: z.string(),
   frequency_response: z.object({ frequencies_hz: numbers, spl_db: numbers, phase_degrees: numbers }).passthrough()
-    .refine(fr => fr.spl_db.length === fr.frequencies_hz.length && fr.phase_degrees.length === fr.frequencies_hz.length, 'array lengths differ'),
+    .refine(fr => fr.spl_db.length === fr.frequencies_hz.length &&
+      // A magnitude-only response has no phase at all
+      [0, fr.frequencies_hz.length].includes(fr.phase_degrees.length), 'array lengths differ'),
   impulse_response: z.object({
     samples: numbers,
     sample_rate_hz: z.number().positive(),
@@ -140,9 +142,15 @@ function append(room: string, entry: NewEntry): NotebookEntry {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = path.join(dir, 'log.jsonl');
     // A line cut short by a crash must not swallow this one
-    const existing = fs.existsSync(file) ? fs.readFileSync(file) : Buffer.alloc(0);
-    const separator = existing.length > 0 && existing[existing.length - 1] !== 0x0a ? '\n' : '';
-    fs.appendFileSync(file, `${separator}${JSON.stringify(full)}\n`, { mode: 0o600 });
+    const fd = fs.openSync(file, 'a+', 0o600);
+    try {
+      const { size } = fs.fstatSync(fd);
+      const last = Buffer.alloc(1);
+      const cut = size > 0 && fs.readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
+      fs.writeSync(fd, `${cut ? '\n' : ''}${JSON.stringify(full)}\n`);
+    } finally {
+      fs.closeSync(fd);
+    }
   });
   return full;
 }
@@ -221,9 +229,10 @@ export function loadMeasurement(room: string, notebookId: string): StoredMeasure
   }
   const damaged = (): NotebookError =>
     new NotebookError(`Measurement ${notebookId} in room ${room} is damaged or was edited, so it was not loaded`, 'damaged_measurement', 'Measure again, or restore the file from a backup');
+  const compressed = onDisk('The measurement could not be read', () => fs.readFileSync(file));
   let parsed: unknown;
   try {
-    parsed = JSON.parse(gunzipSync(fs.readFileSync(file)).toString('utf8'));
+    parsed = JSON.parse(gunzipSync(compressed).toString('utf8'));
   } catch {
     throw damaged();
   }

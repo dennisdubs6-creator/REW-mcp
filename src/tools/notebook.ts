@@ -140,12 +140,12 @@ function loadedAs(notebookId: string): string | undefined {
   return measurementStore.getAll().find(m => notebookIdOf(m) === notebookId)?.id;
 }
 
-/** Each saved measurement once (its latest log entry), with the changes logged after it. */
+/** Each saved measurement once (its first log entry: when, and in what layout, it was taken), with the changes logged after it. */
 function measurementsOf(entries: NotebookEntry[]): NotebookMeasurement[] {
-  const latest = new Map<string, number>();
-  entries.forEach((e, i) => { if (e.type === 'measurement') latest.set(e.notebook_id, i); });
+  const first = new Map<string, number>();
+  entries.forEach((e, i) => { if (e.type === 'measurement' && !first.has(e.notebook_id)) first.set(e.notebook_id, i); });
   const loaded = new Map(measurementStore.getAll().map(m => [notebookIdOf(m), m.id]));
-  return [...latest.values()].sort((a, b) => a - b).map(i => describe(entries[i] as MeasurementEntry, entries.slice(i + 1), loaded));
+  return [...first.values()].map(i => describe(entries[i] as MeasurementEntry, entries.slice(i + 1), loaded));
 }
 
 function describe(entry: MeasurementEntry, after: NotebookEntry[], loaded: Map<string, string>): NotebookMeasurement {
@@ -206,6 +206,16 @@ function save(input: z.output<typeof NotebookInputSchema>): ToolResponse<Noteboo
   if (!input.measurement_id) return failed('validation_error', 'save_measurement needs measurement_id');
   const measurement = measurementStore.get(input.measurement_id);
   if (!measurement) return measurementNotFound(input.measurement_id);
+  const known = measurementsOf(readLog(input.room).entries).find(m => m.notebook_id === notebookIdOf(measurement));
+  if (known) {
+    return ok({
+      action: 'save_measurement',
+      room: input.room,
+      saved: known,
+      message: `${measurement.id} is already in room "${input.room}", saved ${known.saved_at}. Nothing was added: its layout and note stay as they were then. ` +
+        'Measure again to record the room as it is now.'
+    });
+  }
   const entry = saveMeasurement(input.room, measurement, { note: input.note, layout: input.room_dimensions });
   return ok({
     action: 'save_measurement',
@@ -217,7 +227,7 @@ function save(input: z.output<typeof NotebookInputSchema>): ToolResponse<Noteboo
 }
 
 function load(room: string, ids: string[] | undefined): ToolResponse<NotebookResult> {
-  const { entries } = readLog(room);
+  const { entries, unreadable_lines } = readLog(room);
   let wanted = ids;
   if (!wanted) {
     const latest = new Map<string, string>();
@@ -231,9 +241,10 @@ function load(room: string, ids: string[] | undefined): ToolResponse<NotebookRes
     action: 'load_measurements',
     room,
     loaded,
-    message: loaded.length === 0
+    unreadable_lines,
+    message: (unreadable_lines > 0 ? `${unreadable_lines} line(s) of the log could not be read, so a later measurement may be missing. ` : '') + (loaded.length === 0
       ? `Room "${room}" has no measurement to load.`
-      : 'Loaded. Pass each measurement its own layout from open, and no other: positions belong to the measurement they were saved with.'
+      : 'Loaded. Pass each measurement its own layout from open, and no other: positions belong to the measurement they were saved with.')
   });
 }
 
