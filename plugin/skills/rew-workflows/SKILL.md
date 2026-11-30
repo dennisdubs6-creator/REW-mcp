@@ -34,6 +34,7 @@ Every tool that plays sound (`rew_api_measure` sweep/spl, `rew_api_generator` st
 - **`rew_checkup`** -- One call after measuring: response, decay, reflections, left against right and sub in one short list. Start here, then use the detailed tools its `details` names.
 - **`rew_demo_room`** -- A computed room to try the tools on without REW. Always tell the user it is synthetic; never present its results as their room.
 - **`rew_notebook`** -- A room's history on the user's disk, when `REW_NOTEBOOK_DIR` is set. `open` to continue, `save_measurement` with the layout it was taken in (never reuse one measurement's layout for another), `log` changes and plans, `record_verdict` for validations.
+- **`rew_room_scan`** -- The room from a phone scan instead of a tape measure. `import` writes a page; the user clicks the speakers and the microphone and pastes its text; `place` makes `room_dimensions` (`save_as` keeps it). Relay its `notes`; never write points yourself.
 - **`rew_api_measure_workflow`** -- Orchestrated measurement workflow. Actions: `setup` (auto-configure devices), `check_levels`, `calibrate_level`, `measure` (single sweep), `measure_sequence` (L/R or multi-position), `get_status`. Handles device selection, blocking mode, and result retrieval.
 
 ### Analysis
@@ -189,6 +190,7 @@ Access resources to maintain context across tool calls without re-running analys
 ### Analysis Strategy
 
 - Use `rew_analyze_room` as the primary analysis entry point. It combines peaks/nulls, room modes, sub integration, L/R symmetry, and GLM comparison into a single prioritized result. Do not call individual analysis tools (`analyze_room_modes`, `analyze_decay`, etc.) unless investigating a specific isolated issue.
+- Never ask for the room's measurements again when a layout is saved: pass `room_dimensions: { saved: "<room>" }`. If it is refused because of a logged change, ask whether something moved.
 - Provide room dimensions when available -- they enable theoretical mode correlation, which significantly improves recommendation quality. Every tool takes them as `room_dimensions: { length, width, height, unit }` with `unit` `"m"` or `"ft"` (required, no default); never guess the unit.
 - If both pre-GLM and post-GLM measurements exist, pass both to `analyze_room` for full GLM comparison rather than heuristic mode.
 

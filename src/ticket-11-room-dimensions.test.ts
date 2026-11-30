@@ -83,7 +83,9 @@ describe('ticket 11: one room-dimensions input with an explicit unit', () => {
     const schemas = withDimensions.map(t => {
       const props = t.inputSchema.properties as Record<string, ToolJson>;
       expect(Object.keys(props).filter(k => /dimension/i.test(k))).toEqual(['room_dimensions']);
-      return props.room_dimensions;
+      // The numbers, or a saved layout's name (room-scan ticket 01)
+      expect(props.room_dimensions.anyOf[1].required).toEqual(['saved']);
+      return props.room_dimensions.anyOf[0];
     });
     for (const schema of schemas) {
       expect(schema.required).toEqual(expect.arrayContaining(['length', 'width', 'height', 'unit']));

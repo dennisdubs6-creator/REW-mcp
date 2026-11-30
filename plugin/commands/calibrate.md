@@ -57,7 +57,7 @@ With REW Pro, use `rew_api_measurement_session` instead: `start_session` (with `
 
 ## Step 6: Check the Room
 
-Call `rew_checkup` with the `session_id`, and `room_dimensions` if the user gave them: `{ length, width, height, unit }` with `unit` `"m"` or `"ft"` (required; ask for the unit if the user did not say). REW's notes on a measurement (`notes` from the capture) may hold the room's size: ask the user to confirm it before using it.
+Call `rew_checkup` with the `session_id`, and `room_dimensions`. First try `{ "saved": "<room>" }` (`rew_notebook` `list_rooms`, then `open`, shows whether a layout is saved). Without one, offer `rew_room_scan` (a phone scan and three clicks) before asking for measurements. Otherwise, if the user gave them: `{ length, width, height, unit }` with `unit` `"m"` or `"ft"` (required; ask for the unit if the user did not say). REW's notes on a measurement (`notes` from the capture) may hold the room's size: ask the user to confirm it before using it.
 
 Present the summary, the findings in order, and what was not assessed. For the detail behind a finding, make the call its `details` entry names.
 

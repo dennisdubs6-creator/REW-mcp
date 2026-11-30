@@ -418,6 +418,16 @@ export interface SpeakerPlacement {
 /** One of the six boundaries of the rectangular room. */
 export type RoomSurface = 'front_wall' | 'rear_wall' | 'left_wall' | 'right_wall' | 'floor' | 'ceiling';
 
+/** A flat surface of the room, from a room scan: a rectangle, metres. */
+export interface RoomPlane {
+  /** A boundary's name when it lies on one, otherwise how it stands ("upright_surface_2"). */
+  id: string;
+  /** In order around the rectangle. */
+  corners: [Point3M, Point3M, Point3M, Point3M];
+  /** The scan filled less than 60% of the rectangle (an opening, or a gap in the scan). */
+  partial?: boolean;
+}
+
 export interface ModeDistributionAssessment {
   schroeder_frequency_hz: number;
   mode_spacing_quality: 'good' | 'fair' | 'poor';
@@ -470,7 +480,8 @@ export interface ProblematicDecay {
  * speaker and listener positions, arrives within tolerance of a measured one.
  */
 export interface ReflectionSurfaceCandidate {
-  surface: RoomSurface;
+  /** A room boundary (`RoomSurface`), or the id of a surface from a room scan. */
+  surface: string;
   /** Predicted arrival after the direct sound. */
   predicted_delay_ms: number;
   /** Measured delay minus predicted delay. */

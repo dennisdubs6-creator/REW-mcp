@@ -52,7 +52,7 @@ export interface ReflectionSearch {
 }
 
 /** Blanking after the direct sound of a full-range measurement. */
-const FULL_RANGE_BLANKING_MS = 0.5;
+export const FULL_RANGE_BLANKING_MS = 0.5;
 /** The upper band edge is the highest frequency within this many dB of the spectrum's maximum. */
 const BAND_EDGE_DB = 20;
 /** A measurement whose upper band edge is below this fraction of Nyquist is band-limited. */

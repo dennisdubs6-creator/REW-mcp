@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Room scan** (`rew_room_scan`): a phone scan (PLY, OBJ or GLB) and three
+  clicks instead of a tape measure. Finds every flat surface at any angle and
+  where it is; `rew_analyze_impulse` and `rew_checkup` match reflections to them.
+- **A layout given once**: `room_dimensions: { "saved": "<room>" }` on every tool
+  that takes the room, saved by `rew_room_scan` or `rew_notebook` `save_layout`,
+  and refused once a change is logged after it.
 - **Guided manual capture** (`rew_api_capture`), which works with free REW: the
   user presses Measure, the server finds the new measurement, the user says
   which speaker played, and a left and right that are one speaker measured twice

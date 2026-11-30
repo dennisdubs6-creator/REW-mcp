@@ -16,6 +16,7 @@ import { executeApiGetMeasurement } from './api-get-measurement.js';
 import { executeDecay } from './decay.js';
 import { executeImpulse } from './impulse.js';
 import { RoomDimensionsInputSchema, positionsEvidence, resolvePlacement, roomDimensionsInMetres } from './room-dimensions.js';
+import { surfaceName } from '../analysis/room-geometry.js';
 import { measurementStore, measurementNotFound } from '../store/measurement.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
 import { signalToNoiseOf } from '../analysis/signal-to-noise.js';
@@ -244,6 +245,7 @@ export async function executeCheckup(input: CheckupInput): Promise<ToolResponse<
           listeningPosition: mains[0].measurement,
           roomDimensionsGiven: dimensionsM !== undefined,
           roomPositions: positions,
+          scannedSurfaces: validated.room_dimensions?.surfaces !== undefined,
           causes,
           features,
           subIntegration: subAnalyses,
@@ -417,7 +419,7 @@ async function addReflections(
       severity: 'significant',
       fixability: 'treatment',
       finding: `${speakerId}: reflection ${r.delay_ms.toFixed(1)} ms after the direct sound, ${r.level_relative_db.toFixed(1)} dB relative to it` +
-        (surfaces.length > 0 ? ` (the given positions predict one from the ${surfaces.map(s => s.surface.replace('_', ' ')).join(' or ')})` : ''),
+        (surfaces.length > 0 ? ` (the given positions predict one from the ${surfaces.map(s => surfaceName(s.surface)).join(' or ')})` : ''),
       causes: surfaces.length > 0 ? [{ cause: 'room_surface', grade: 'possible' }] : [],
       action: surfaces.length > 0
         ? r.suggested_treatment?.action ?? 'Confirm the surface with a mirror before treating it'
