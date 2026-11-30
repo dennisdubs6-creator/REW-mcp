@@ -142,14 +142,13 @@ function predictBoundary(
     const listener = { ...placement.listener, x: placement.listener.x + lx * e, y: placement.listener.y + ly * e };
     paths.push(after(source, listener, move.distance_m + m * EXPERIMENT.move_uncertainty_m));
   }
-  const shortest = Math.min(...paths);
-  const hz = (path: number): number => SPEED_OF_SOUND_M_S / (2 * path);
+  const hz = (path: number): number => (path > 0 ? Math.min(UNBOUNDED_HZ, SPEED_OF_SOUND_M_S / (2 * path)) : UNBOUNDED_HZ);
   const reading = EXPERIMENT.frequency_reading_fraction;
   return {
     hypothesis: 'boundary',
     surface,
-    predicted_hz: nominal > 0 ? hz(nominal) : UNBOUNDED_HZ,
-    predicted_range_hz: { low_hz: hz(Math.max(...paths)) * (1 - reading), high_hz: shortest > 0 ? hz(shortest) * (1 + reading) : UNBOUNDED_HZ }
+    predicted_hz: hz(nominal),
+    predicted_range_hz: { low_hz: hz(Math.max(...paths)) * (1 - reading), high_hz: Math.min(UNBOUNDED_HZ, hz(Math.min(...paths)) * (1 + reading)) }
   };
 }
 

@@ -20,7 +20,7 @@ import {
   type RoomPositionM,
   type ToolJson
 } from './test-support/index.js';
-import { evaluateExperiment, proposeExperiment } from './analysis/experiments.js';
+import { evaluateExperiment, predictMove, proposeExperiment } from './analysis/experiments.js';
 import { measurementStore } from './store/measurement.js';
 import { detectIssues } from './analysis/peaks-nulls.js';
 import type { FrequencyResponseData, Point3M, RoomSurface } from './types/index.js';
@@ -200,6 +200,16 @@ describe('what the evidence does not reach', () => {
     const id = await rew.ingest(reflection(SPEAKER));
     const sub = await rew.ingest(buildFrequencyResponse({ startHz: 20, endHz: F0 / 2, speakerId: 'Sub' }));
     expect((await propose(id, { other_speaker_measurement_id: sub })).other_speaker.status).toBe('cannot_assess');
+  });
+
+  it('a path that vanishes gives a range at the top, never a negative or inverted one', () => {
+    const source = { x: 1.2, y: 0.3, z: 1.2 };
+    const placement = { speaker_id: 'L' as const, source, listener: { x: 2, y: 3, z: 1.2 } };
+    const { predictions } = predictMove(440, placement, { axis: 'y', distance_m: -0.25, to: { ...source, y: 0.05 } }, room);
+    const front = predictions.find(p => p.surface === 'front_wall')!;
+    expect(front.predicted_range_hz.low_hz).toBeGreaterThan(440);
+    expect(front.predicted_range_hz.high_hz).toBeGreaterThanOrEqual(front.predicted_range_hz.low_hz);
+    expect(Number.isFinite(front.predicted_hz)).toBe(true);
   });
 
   it('says with the result how often it decides nothing', async () => {
