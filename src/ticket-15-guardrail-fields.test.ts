@@ -40,6 +40,7 @@ const NOT_ADVICE: Record<string, string> = {
   rew_api_calibrate_spl:
     'Live REW API: playback-level set-up guidance against an SPL meter reading, not advice about the room',
   rew_api_check_levels: 'Live REW API: input-gain set-up guidance from a level reading, not advice about the room',
+  rew_notebook: 'Stores and returns measurements, logged text and the results of other tools; gives no advice of its own',
   rew_api_measurement_session: 'Live REW API: measurement session state',
   rew_api_capture: 'Live REW API: records a measurement the user takes by hand; its data quality feeds the tools that analyse it',
   rew_api_measurement_commands: 'Live REW API: runs REW commands on a measurement',

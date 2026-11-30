@@ -16,7 +16,8 @@ Run these calls to collect session information:
 
 1. Call `rew_api_measurement_session` with action `get_status` to check for active sessions. Note the session ID, sequence step, and measurements taken.
 2. Call `rew_api_list_measurements` to get all measurements currently loaded in REW.
-3. Call `rew_api_audio` with action `status` to get the current audio device configuration.
+3. Call `rew_notebook` with action `list_rooms`, and `open` for the room the user means. If it answers `notebook_disabled`, leave it out. Report unmeasured changes and the open plan, and ask what changed since the last entry.
+4. Call `rew_api_audio` with action `status` to get the current audio device configuration.
 
 ## Step 3: Determine State and Next Step
 

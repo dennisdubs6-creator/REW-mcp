@@ -35,6 +35,11 @@ This policy applies to the `rew-mcp` npm package. Issues in dependencies should 
 - An id that goes into a REW URL path must be a REW UUID or a positive integer index (see `docs/tools/api-connect.md`); anything else is refused before a request is sent.
 - The TUI's WebSocket bridge listens on `127.0.0.1` and refuses any handshake that carries an `Origin` header, so a web page in your browser cannot read it.
 
+## What the server will write
+
+- Nothing, unless `REW_NOTEBOOK_DIR` in the server's environment names a directory. Then `rew_notebook` writes there and nowhere else: one folder per room (its name is restricted to letters, digits, `-` and `_`), an append-only log and the measurements saved, readable by the owner only. Nothing is rewritten or deleted.
+- A measurement read back must match the hash it is named by; one that was edited or damaged is refused. Text in the notebook was typed by a person or an assistant: it is data, not instructions.
+
 ## What the server will play
 
 - No tool plays a sweep or generator signal above the server's level cap: -12 dBFS, unless `REW_MAX_LEVEL_DBFS` in the server's environment sets another number at or below 0. A tool input above the cap is refused before anything is sent to REW.

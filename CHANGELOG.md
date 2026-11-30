@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are refused.
 - **One-call checkup** (`rew_checkup`): response, decay, reflections, left
   against right and sub in one short list.
+- **Room notebook** (`rew_notebook`, off unless `REW_NOTEBOOK_DIR` is set):
+  measurements with the layout each was taken in, changes, plans and the
+  server's verdicts, kept on disk across restarts.
 - **Experiments** (`rew_optimize_room` `propose_experiment` and
   `evaluate_experiment`): the smallest speaker move that tells a boundary null
   from one that stays, each prediction stated before the move, and what the
