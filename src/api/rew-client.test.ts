@@ -687,7 +687,7 @@ describe('REWApiClient', () => {
       expect(capturedUrl).toContain('smoothing=1%2F6');
     });
 
-    it('should work without smoothing option (raw data)', async () => {
+    it('should ask for no smoothing when the option is left out', async () => {
       let capturedUrl: string | undefined;
 
       server.use(
@@ -705,8 +705,8 @@ describe('REWApiClient', () => {
       const client = new REWApiClient();
       await client.getFrequencyResponse('7');
 
-      // Should not have smoothing parameter
-      expect(capturedUrl).not.toContain('smoothing=');
+      // REW takes a left-out parameter as the measurement's current smoothing
+      expect(new URL(capturedUrl!).searchParams.get('smoothing')).toBe('None');
     });
 
     it('should handle empty frequency response gracefully', async () => {

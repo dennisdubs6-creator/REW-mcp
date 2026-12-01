@@ -40,6 +40,8 @@ export interface FrequencyResponseData {
    * Analysis computes it from `frequencies_hz` when absent.
    */
   points_per_octave?: number;
+  /** The smoothing REW reported with a response fetched through its API, e.g. "None". Absent: not reported. */
+  smoothing?: string;
   /**
    * REW's description of the timing reference the phase was measured with, for
    * a response fetched through REW's API that sent one. Absent: not known.

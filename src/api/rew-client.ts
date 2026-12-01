@@ -81,7 +81,7 @@ export interface MeasurementData {
 }
 
 export interface FrequencyResponseOptions {
-  smoothing?: string;  // '1/3', '1/6', etc.
+  smoothing?: string;  // '1/3', '1/6', etc.; 'None' when left out
   ppo?: number;        // Points per octave
   unit?: string;       // 'dBFS', 'dB SPL'
 }
@@ -857,7 +857,12 @@ export class REWApiClient {
    * - magnitude: Base64-encoded magnitudes
    * - phase: Base64-encoded phases (optional)
    *
+   * - smoothing: the smoothing REW applied
+   *
    * Frequencies must be computed from startFrequency + ppo/freqStep.
+   *
+   * REW takes a left-out `smoothing` as the measurement's current smoothing, so
+   * the parameter is always sent: "None" unless the caller names another.
    */
   async getFrequencyResponse(
     uuid: string,
@@ -865,9 +870,7 @@ export class REWApiClient {
   ): Promise<FrequencyResponseData> {
     const params = new URLSearchParams();
 
-    if (options?.smoothing) {
-      params.set('smoothing', options.smoothing);
-    }
+    params.set('smoothing', options?.smoothing ?? 'None');
     if (options?.ppo) {
       params.set('ppo', options.ppo.toString());
     }
@@ -896,10 +899,12 @@ export class REWApiClient {
     // Compute frequencies from startFrequency + ppo/freqStep per REW API spec
     const frequencies = this.decodeFrequencyAxis(data, spl.length);
 
+    const smoothing = nonEmptyString(data.smoothing);
     const result: FrequencyResponseData = {
       frequencies_hz: frequencies,
       spl_db: spl,
-      phase_degrees: phase
+      phase_degrees: phase,
+      ...(smoothing !== undefined && { smoothing })
     };
 
     // Validate structure matches schema
