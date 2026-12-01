@@ -398,6 +398,10 @@ async function getRecommendation(
   };
 }
 
+// How close an explicit target frequency must be to the recommendation's to
+// count as validating that recommendation (the recommendation reports whole Hz)
+const SAME_TARGET_TOLERANCE = 0.02;
+
 function measurementRef(measurement: StoredMeasurement): JournalMeasurementRef {
   return {
     id: measurement.id,
@@ -580,14 +584,29 @@ function recordAttempt(
     return { ...journalNote(), recorded: false, recommendation_id: input.recommendation_id, reason: `The journal has no recommendation ${input.recommendation_id}.` };
   }
 
-  // What was validated has to be what was recommended
+  // What was validated has to be what was recommended: the same kind of issue
+  // at the same frequency. A target moved even a little compares another band.
   const validated = { category: input.target_category ?? entry.issue.category, frequency_hz: input.target_frequency_hz ?? entry.issue.frequency_hz };
-  if (!sameIssue(validated, entry.issue)) {
+  const sameTarget = sameIssue(validated, entry.issue) &&
+    Math.abs(validated.frequency_hz - entry.issue.frequency_hz) <= SAME_TARGET_TOLERANCE * entry.issue.frequency_hz;
+
+  if (!sameTarget) {
     return {
       ...journalNote(),
       recorded: false,
       recommendation_id: entry.id,
-      reason: `Recommendation ${entry.id} is about "${entry.issue.description}"; this validation was of a different issue (${validated.category} at ${validated.frequency_hz} Hz), so it was not filed under it.`
+      reason: `Recommendation ${entry.id} is about "${entry.issue.description}"; this validation was of ${validated.category} at ${validated.frequency_hz} Hz, so it was not filed under it.`
+    };
+  }
+
+  // A validation that could not measure the issue is not a result. The
+  // recommendation stays open for the one that can.
+  if (result.improvement_type === 'not_validated') {
+    return {
+      ...journalNote(),
+      recorded: false,
+      recommendation_id: entry.id,
+      reason: `Nothing was measured, so nothing was recorded. Recommendation ${entry.id} stays open: validate again with the same recommendation_id once the reason above is dealt with.`
     };
   }
 
@@ -607,7 +626,7 @@ function recordAttempt(
         ...journalNote(),
         recorded: false,
         recommendation_id: entry.id,
-        reason: `Recommendation ${entry.id} already has a result on record (${outcome.entry.outcome!.recorded_at}) for a different after measurement, and it was kept. Call get_recommendation again and use the new recommendation_id for this attempt.`
+        reason: `Recommendation ${entry.id} already has a result on record (${outcome.entry.outcome!.recorded_at}) for a different pair of measurements, and it was kept. Call get_recommendation again and use the new recommendation_id for this attempt.`
       };
     }
   } catch (error) {

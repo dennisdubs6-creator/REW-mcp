@@ -229,8 +229,53 @@ describe('rew_optimize_room journal', () => {
     // Validated as asked, and not recorded against the 62 Hz peak
     expect(result.metric_name).toBe('Null at 120 Hz');
     expect(result.journal?.recorded).toBe(false);
-    expect(result.journal?.reason).toContain('different issue');
+    expect(result.journal?.reason).toContain('this validation was of null at 120 Hz');
     expect((await recommend('after')).earlier_attempts).toEqual([]);
+  });
+
+  it('does not file a validation at a shifted frequency under the recommendation', async () => {
+    const { recommendation_id } = await recommend('before');
+
+    // 78 Hz is within a third of an octave of the 62 Hz peak, but it compares another band
+    const result = await validate({ measurement_id: 'after', recommendation_id, target_frequency_hz: 78, target_category: 'peak' });
+
+    expect(result.journal?.recorded).toBe(false);
+    expect(result.journal?.reason).toContain('peak at 78 Hz');
+    expect((await recommend('after')).earlier_attempts).toEqual([]);
+  });
+
+  it('keeps the recommendation open when a validation could not measure the issue', async () => {
+    const { recommendation_id } = await recommend('before');
+
+    // A sweep that does not cover the band: nothing is measured
+    const short = F.filter(hz => hz >= 100);
+    measurementStore.store({
+      ...measurementStore.get('after')!,
+      id: 'short',
+      frequency_response: { frequencies_hz: short, spl_db: short.map(() => 80), phase_degrees: short.map(() => 0) }
+    });
+    const failed = await validate({ measurement_id: 'short', recommendation_id });
+    expect(failed.improvement_type).toBe('not_validated');
+    expect(failed.journal?.recorded).toBe(false);
+    expect(failed.journal?.reason).toContain('stays open');
+
+    // The re-measurement is then recorded under the same ID
+    const result = await validate({ measurement_id: 'after', recommendation_id, change_made: 'moved the monitor' });
+    expect(result.journal?.recorded).toBe(true);
+    expect((await recommend('after')).earlier_attempts![0].improvement_type).toBe('partial');
+  });
+
+  it('does not report a result as recorded when only the after measurement matches the one on record', async () => {
+    const { recommendation_id } = await recommend('before');
+    await validate({ measurement_id: 'after', recommendation_id });
+
+    // Same after, another before: a different comparison, not a repeat
+    store('other-before', 62, 7);
+    const result = await validate({ measurement_id: 'after', recommendation_id, pre_measurement_id: 'other-before' });
+
+    expect(result.improvement_type).toBe('unchanged');
+    expect(result.journal?.recorded).toBe(false);
+    expect((await recommend('after')).earlier_attempts![0].improvement_type).toBe('partial');
   });
 
   it('says so when validation is not tied to a recommendation', async () => {

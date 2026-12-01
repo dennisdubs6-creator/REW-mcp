@@ -123,6 +123,10 @@ describe('journal', () => {
       const other = recordOutcome(entry.id, outcome('success', 'after-2'));
       expect(other?.recorded).toBe('conflict');
 
+      // The same after measurement against another before measurement is a different comparison too
+      const otherBefore = recordOutcome(entry.id, { ...outcome('unchanged'), before: { id: 'before-9', stored_at: 'later' } });
+      expect(otherBefore?.recorded).toBe('conflict');
+
       const kept = getEntry(entry.id)?.outcome;
       expect(kept?.improvement_type).toBe('partial');
       expect(kept?.change_made).toBe('moved the left monitor 15 cm from the wall');

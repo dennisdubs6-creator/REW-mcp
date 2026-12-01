@@ -211,8 +211,8 @@ export function getEntry(id: string): JournalEntry | undefined {
  * Attach what happened to a recommendation.
  *
  * A recommendation holds one result. Recording the same attempt again (the
- * same after measurement) changes nothing, and a different attempt does not
- * replace the one on record: it needs a recommendation of its own.
+ * same before and after measurements) changes nothing, and a different attempt
+ * does not replace the one on record: it needs a recommendation of its own.
  */
 export function recordOutcome(
   id: string,
@@ -223,10 +223,10 @@ export function recordOutcome(
   if (!entry) return undefined;
 
   if (entry.outcome) {
-    return {
-      entry,
-      recorded: sameMeasurement(entry.outcome.after, outcome.after) ? 'already' : 'conflict'
-    };
+    const sameAttempt =
+      sameMeasurement(entry.outcome.before, outcome.before) &&
+      sameMeasurement(entry.outcome.after, outcome.after);
+    return { entry, recorded: sameAttempt ? 'already' : 'conflict' };
   }
 
   const updated: JournalEntry = { ...entry, outcome: { ...outcome, recorded_at: new Date().toISOString() } };
