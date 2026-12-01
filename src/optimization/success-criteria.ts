@@ -5,7 +5,7 @@
  * Provides separate evaluations for smoothness, L/R balance, and sub integration.
  */
 
-import type { StoredMeasurement } from '../types/index.js';
+import type { FrequencyResponseData, StoredMeasurement } from '../types/index.js';
 import { bandStats, channelDeviation } from '../analysis/band-stats.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
 import { missingPhaseReason, predictCombinedResponse } from '../analysis/sub-integration.js';
@@ -145,6 +145,23 @@ function bandLabel([minHz, maxHz]: FrequencyRange): string {
   return `${minHz}-${maxHz} Hz`;
 }
 
+/** Whether `fr` has data from the band's lower edge to its upper edge. */
+function spansBand(fr: FrequencyResponseData, [minHz, maxHz]: FrequencyRange): boolean {
+  const f = fr.frequencies_hz;
+  return f.length > 0 && f[0] <= minHz && f[f.length - 1] >= maxHz;
+}
+
+/** The range `fr` has data in, for a message. */
+function coverageLabel(fr: FrequencyResponseData): string {
+  const f = fr.frequencies_hz;
+  if (f.length === 0) return 'no frequencies';
+  return `${Math.round(f[0])}-${Math.round(f[f.length - 1])} Hz`;
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /**
  * Evaluate smoothness (range in the 40-200 Hz band).
  */
@@ -222,7 +239,7 @@ function evaluateLRBalance(
 /**
  * Evaluate sub integration: the range, in the 40-100 Hz crossover band, of the
  * mains and sub responses summed with their measured phase. Needs a sub
- * measurement, and phase data in both.
+ * measurement, phase data in both, and both covering the whole band.
  */
 function evaluateSubIntegration(
   mains: StoredMeasurement,
@@ -237,6 +254,13 @@ function evaluateSubIntegration(
   }
 
   const band = FREQUENCY_RANGES.crossover;
+  // The sum exists only where both have data: a range over part of the band is not the band's
+  const short = ([['mains', mains], ['sub', subMeasurement]] as const)
+    .filter(([, m]) => !spansBand(m.frequency_response, band))
+    .map(([name, m]) => `the ${name} measurement covers ${coverageLabel(m.frequency_response)}`);
+  if (short.length > 0) {
+    return notMeasured(`${capitalize(short.join(' and '))}, not the whole of ${bandLabel(band)}`);
+  }
   const combined = predictCombinedResponse(mains.frequency_response, subMeasurement.frequency_response);
   const stats = bandStats(combined, band);
   if (stats.count < 2) {

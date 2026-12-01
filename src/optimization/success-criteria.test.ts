@@ -255,6 +255,30 @@ describe('evaluateSuccessCriteria - sub integration zone thresholds', () => {
       expect(result.sub_integration.range_db).toBeGreaterThan(6);
     }
   });
+
+  it('should be not measured when a measurement stops inside the crossover band', () => {
+    // A sub trace of 20-60 Hz leaves 60-100 Hz of the band without a sum to judge
+    const mains = withPhase(createMockMeasurement(0));
+    const sub = flatSub(80);
+    const kept = sub.frequency_response.frequencies_hz.filter(f => f <= 60).length;
+    const shortSub: StoredMeasurement = {
+      ...sub,
+      frequency_response: {
+        frequencies_hz: sub.frequency_response.frequencies_hz.slice(0, kept),
+        spl_db: sub.frequency_response.spl_db.slice(0, kept),
+        phase_degrees: sub.frequency_response.phase_degrees.slice(0, kept)
+      }
+    };
+    const result = evaluateSuccessCriteria(mains, { subMeasurement: shortSub });
+
+    expect(result.sub_integration.zone).toBe('not_measured');
+    expect(result.criteria_not_measured).toContain('sub_integration');
+    if (result.sub_integration.zone === 'not_measured') {
+      expect(result.sub_integration.reason).toContain('sub');
+      expect(result.sub_integration.reason).toContain('20-60 Hz');
+      expect(result.sub_integration.reason).toContain('40-100 Hz');
+    }
+  });
 });
 
 // ============================================================================

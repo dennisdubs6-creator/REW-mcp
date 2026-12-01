@@ -59,6 +59,8 @@ The modal and GLM tools report the same issue list restricted to their range.
 
 Two measurements are compared over a band only on the part of it both cover (`sharedBand` in `src/analysis/band-stats.ts`), and not at all when that part is under half the band's width in octaves or either has fewer than 2 points in it (`BAND_COVERAGE`). Half is a choice, not a measured figure: less than that says more about the missing part than about the band. It governs the `validate_adjustment` band-range categories (`not_measurable`, also when the validated frequency lies in the missing part) and the L/R symmetry bands.
 
+The progress sub-integration zone is stricter: the mains and sub measurements must both cover the whole crossover band, otherwise it is `not_measured` and the reason names what each covers. The sum of the two exists only where both have data, and its range over part of the band is not the band's.
+
 ### Left/right deviation
 
 One implementation: the right channel is interpolated (log-frequency) at each left-channel frequency. Max deviation (40–200 Hz) drives the progress L/R zone (good ≤ 1 dB, acceptable ≤ 2 dB) and the recommendation's L/R issue (> 2 dB; `significant` from 3 dB). Band level offset (|mean L − mean R|) drives the L/R symmetry rating (< 1 excellent, < 2 good, < 3 fair, otherwise poor). A band the channels share too little of (`BAND_COVERAGE` above) is left out and listed in `bands_not_compared`; with none left the pair is `cannot_assess`, with no rating.
