@@ -15,12 +15,30 @@ import { join } from 'path';
 
 export const DEFAULT_SETUP = 'default';
 
-/** A measurement as the journal remembers it: enough to find it again. */
+/**
+ * A measurement as the journal remembers it: enough to find it again, and to
+ * tell whether what is found is still the same measurement.
+ */
 export interface JournalMeasurementRef {
   /** Store ID, which is the REW UUID for a measurement an analysis tool fetched from REW */
   id: string;
+  /** The measurement's UUID in REW: stable across restarts */
   rew_uuid?: string;
+  /**
+   * When the measurement was stored. A store ID alone does not identify an
+   * imported measurement: after a restart the same ID is handed out again, to
+   * a different one.
+   */
+  stored_at?: string;
   name?: string;
+}
+
+/**
+ * Whether two references are to the same measurement.
+ */
+export function sameMeasurement(a: JournalMeasurementRef, b: JournalMeasurementRef): boolean {
+  if (a.rew_uuid || b.rew_uuid) return a.rew_uuid === b.rew_uuid;
+  return a.id === b.id && a.stored_at !== undefined && a.stored_at === b.stored_at;
 }
 
 export interface JournalIssue {
@@ -52,7 +70,8 @@ export interface JournalEntry {
   created_at: string;
   measurement: JournalMeasurementRef;
   issue: JournalIssue;
-  recommendation: { element: string; action: string; confidence: string };
+  /** The recommendation as the tool returned it, with everything it said */
+  recommendation: Record<string, unknown>;
   outcome?: JournalOutcome;
 }
 
@@ -100,17 +119,25 @@ function load(): JournalEntry[] {
   return entries;
 }
 
-function save(): void {
+/**
+ * Make a new list of entries the journal. It is written first, and only held
+ * in memory once that has worked: a failed write leaves the journal as it was,
+ * in memory and on disk.
+ */
+function commit(next: JournalEntry[]): void {
   const path = journalPath();
-  if (!path || !entries) return;
 
-  mkdirSync(process.env.REW_MCP_DATA_DIR!, { recursive: true });
-  const file: JournalFile = { version: 1, entries };
+  if (path) {
+    mkdirSync(process.env.REW_MCP_DATA_DIR!, { recursive: true });
+    const file: JournalFile = { version: 1, entries: next };
 
-  // Written beside the journal and moved into place, so a crash cannot leave half a file
-  const temporary = `${path}.tmp`;
-  writeFileSync(temporary, JSON.stringify(file, null, 2));
-  renameSync(temporary, path);
+    // Written beside the journal and moved into place, so a crash cannot leave half a file
+    const temporary = `${path}.tmp`;
+    writeFileSync(temporary, JSON.stringify(file, null, 2));
+    renameSync(temporary, path);
+  }
+
+  entries = next;
 }
 
 /** Peaks and nulls each form one family; a null stays the same issue whether or not it is called SBIR. */
@@ -125,7 +152,7 @@ function family(category: string): string {
  * frequency, within a third of an octave (the band validation compares in, so
  * an issue that moved is still recognised).
  */
-function sameIssue(a: JournalIssue, b: JournalIssue): boolean {
+export function sameIssue(a: Pick<JournalIssue, 'category' | 'frequency_hz'>, b: Pick<JournalIssue, 'category' | 'frequency_hz'>): boolean {
   if (family(a.category) !== family(b.category)) return false;
   if (a.frequency_hz <= 0 || b.frequency_hz <= 0) return a.frequency_hz === b.frequency_hz;
   return Math.abs(Math.log2(a.frequency_hz / b.frequency_hz)) <= 1 / 3;
@@ -146,15 +173,14 @@ export function openRecommendation(input: Omit<JournalEntry, 'id' | 'created_at'
   const open = all.find(entry =>
     !entry.outcome &&
     sameScope(entry, input.setup, input.channel) &&
-    entry.measurement.id === input.measurement.id &&
+    sameMeasurement(entry.measurement, input.measurement) &&
     sameIssue(entry.issue, input.issue));
 
   if (open) {
     // Keep the wording current: a second call may carry new evidence (boundary distances, say)
-    open.issue = input.issue;
-    open.recommendation = input.recommendation;
-    save();
-    return open;
+    const updated: JournalEntry = { ...open, issue: input.issue, recommendation: input.recommendation };
+    commit(all.map(entry => entry === open ? updated : entry));
+    return updated;
   }
 
   const entry: JournalEntry = {
@@ -162,8 +188,7 @@ export function openRecommendation(input: Omit<JournalEntry, 'id' | 'created_at'
     id: `rec_${randomUUID().slice(0, 8)}`,
     created_at: new Date().toISOString()
   };
-  all.push(entry);
-  save();
+  commit([...all, entry]);
   return entry;
 }
 
@@ -183,15 +208,30 @@ export function getEntry(id: string): JournalEntry | undefined {
 }
 
 /**
- * Attach what happened to a recommendation. Returns undefined for an unknown ID.
+ * Attach what happened to a recommendation.
+ *
+ * A recommendation holds one result. Recording the same attempt again (the
+ * same after measurement) changes nothing, and a different attempt does not
+ * replace the one on record: it needs a recommendation of its own.
  */
-export function recordOutcome(id: string, outcome: Omit<JournalOutcome, 'recorded_at'>): JournalEntry | undefined {
-  const entry = getEntry(id);
+export function recordOutcome(
+  id: string,
+  outcome: Omit<JournalOutcome, 'recorded_at'>
+): { entry: JournalEntry; recorded: 'new' | 'already' } | { entry: JournalEntry; recorded: 'conflict' } | undefined {
+  const all = load();
+  const entry = all.find(candidate => candidate.id === id);
   if (!entry) return undefined;
 
-  entry.outcome = { ...outcome, recorded_at: new Date().toISOString() };
-  save();
-  return entry;
+  if (entry.outcome) {
+    return {
+      entry,
+      recorded: sameMeasurement(entry.outcome.after, outcome.after) ? 'already' : 'conflict'
+    };
+  }
+
+  const updated: JournalEntry = { ...entry, outcome: { ...outcome, recorded_at: new Date().toISOString() } };
+  commit(all.map(candidate => candidate === entry ? updated : candidate));
+  return { entry: updated, recorded: 'new' };
 }
 
 export function listEntries(setup: string): JournalEntry[] {

@@ -20,18 +20,21 @@ import {
 const issue = (category: string, frequency_hz: number): JournalIssue =>
   ({ category, frequency_hz, severity: 'moderate', description: `${category} at ${frequency_hz} Hz` });
 
+// An imported measurement: a store ID plus when it was stored
+const BEFORE = { id: 'before-1', stored_at: '2026-12-01T10:00:00.000Z' };
+
 const recommend = (overrides: Partial<Parameters<typeof openRecommendation>[0]> = {}) => openRecommendation({
   setup: 'default',
-  measurement: { id: 'before-1' },
+  measurement: BEFORE,
   issue: issue('null', 125),
   recommendation: { element: 'monitors', action: 'Move the speaker', confidence: 'low' },
   ...overrides
 });
 
-const outcome = (improvement_type: string) => ({
+const outcome = (improvement_type: string, afterUuid = 'after-1') => ({
   change_made: 'moved the left monitor 15 cm from the wall',
-  before: { id: 'before-1' },
-  after: { id: 'after-1', rew_uuid: 'after-1' },
+  before: BEFORE,
+  after: { id: afterUuid, rew_uuid: afterUuid },
   improvement_type,
   pre_value_db: 8.5,
   post_value_db: 4,
@@ -78,11 +81,52 @@ describe('journal', () => {
       const first = recommend();
       recordOutcome(first.id, outcome('partial'));
 
-      expect(recommend({ measurement: { id: 'after-1' } }).id).not.toBe(first.id);
+      expect(recommend({ measurement: { id: 'after-1', rew_uuid: 'after-1' } }).id).not.toBe(first.id);
+    });
+
+    it('does not take a different measurement for the same one because it carries the same store ID', () => {
+      const first = recommend();
+
+      // After a restart the ID "before-1" is handed out again, to another import
+      const twin = recommend({ measurement: { id: 'before-1', stored_at: '2026-12-02T09:00:00.000Z' } });
+
+      expect(twin.id).not.toBe(first.id);
+    });
+
+    it('recognises a REW measurement by its UUID', () => {
+      const first = recommend({ measurement: { id: 'uuid-1', rew_uuid: 'uuid-1' } });
+
+      expect(recommend({ measurement: { id: 'uuid-1', rew_uuid: 'uuid-1' } }).id).toBe(first.id);
+    });
+
+    it('keeps the recommendation as it was given, extras and all', () => {
+      const entry = recommend({
+        recommendation: { element: 'subwoofer', action: 'Adjust the sub', confidence: 'medium', phase_suggestion: 'Try phase flip' }
+      });
+
+      expect(getEntry(entry.id)?.recommendation.phase_suggestion).toBe('Try phase flip');
     });
 
     it('returns undefined when asked to record a result for an unknown ID', () => {
       expect(recordOutcome('rec_missing', outcome('success'))).toBeUndefined();
+    });
+
+    it('holds one result per recommendation: the same attempt again changes nothing, another attempt is turned away', () => {
+      const entry = recommend();
+      expect(recordOutcome(entry.id, outcome('partial'))?.recorded).toBe('new');
+
+      // The same after measurement again, this time without the note
+      const again = recordOutcome(entry.id, { ...outcome('partial'), change_made: undefined });
+      expect(again?.recorded).toBe('already');
+
+      // A different after measurement
+      const other = recordOutcome(entry.id, outcome('success', 'after-2'));
+      expect(other?.recorded).toBe('conflict');
+
+      const kept = getEntry(entry.id)?.outcome;
+      expect(kept?.improvement_type).toBe('partial');
+      expect(kept?.change_made).toBe('moved the left monitor 15 cm from the wall');
+      expect(kept?.after.id).toBe('after-1');
     });
   });
 
@@ -157,6 +201,24 @@ describe('journal', () => {
       expect(file.version).toBe(1);
       expect(file.entries).toHaveLength(1);
       expect(existsSync(join(dir, 'journal.json.tmp'))).toBe(false);
+    });
+
+    it('shows nothing it could not write', () => {
+      // The data directory is a file, so nothing can be written under it
+      const blocked = join(dir, 'not-a-directory');
+      writeFileSync(blocked, 'x');
+      process.env.REW_MCP_DATA_DIR = blocked;
+
+      expect(() => recommend()).toThrow();
+      expect(listEntries('default')).toEqual([]);
+
+      // Writable again: the failed attempts have left nothing behind
+      process.env.REW_MCP_DATA_DIR = dir;
+      reloadJournal();
+      const entry = recommend();
+      process.env.REW_MCP_DATA_DIR = blocked;
+      expect(() => recordOutcome(entry.id, outcome('partial'))).toThrow();
+      expect(getEntry(entry.id)?.outcome).toBeUndefined();
     });
 
     it('refuses to start over on top of a file it cannot read', () => {

@@ -12,6 +12,8 @@ export {
   listEntries,
   listSetups,
   reloadJournal,
+  sameIssue,
+  sameMeasurement,
   type JournalEntry,
   type JournalIssue,
   type JournalOutcome,

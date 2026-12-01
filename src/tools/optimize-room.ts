@@ -47,6 +47,8 @@ import {
   earlierAttempts,
   getEntry,
   recordOutcome,
+  sameIssue,
+  sameMeasurement,
   type JournalEntry,
   type JournalMeasurementRef
 } from '../journal/index.js';
@@ -106,7 +108,8 @@ export type OptimizeRoomInput = z.infer<typeof OptimizeRoomInputSchema>;
 export interface EarlierAttempt {
   recommendation_id: string;
   date: string;
-  action: string;
+  /** What was recommended then, as it was returned */
+  recommendation: Record<string, unknown>;
   change_made?: string;
   improvement_type: string;
   summary: string;
@@ -370,11 +373,7 @@ async function getRecommendation(
       channel: input.channel,
       measurement: measurementRef(measurement),
       issue,
-      recommendation: {
-        element: recommendation.element,
-        action: recommendation.action,
-        confidence: recommendation.confidence
-      }
+      recommendation: { ...recommendation }
     });
 
     journal = {
@@ -403,6 +402,8 @@ function measurementRef(measurement: StoredMeasurement): JournalMeasurementRef {
   return {
     id: measurement.id,
     rew_uuid: measurement.rew_uuid,
+    // A store ID is handed out again after a restart; this tells such twins apart
+    stored_at: measurement.rew_uuid ? undefined : measurement.timestamp,
     name: measurement.parsed_file_metadata?.measurement_name
   };
 }
@@ -411,7 +412,7 @@ function describeAttempt(entry: JournalEntry): EarlierAttempt {
   return {
     recommendation_id: entry.id,
     date: entry.outcome!.recorded_at,
-    action: entry.recommendation.action,
+    recommendation: entry.recommendation,
     change_made: entry.outcome!.change_made,
     improvement_type: entry.outcome!.improvement_type,
     summary: entry.outcome!.summary
@@ -514,6 +515,17 @@ async function validateAdjustmentAction(
     };
   }
 
+  // A before measurement taken from the journal has to be the one the
+  // recommendation was made from, not another that now carries its store ID
+  if (!input.pre_measurement_id && entry && !sameMeasurement(entry.measurement, measurementRef(preMeasurement))) {
+    return {
+      status: 'error',
+      error_type: 'measurement_not_found',
+      message: `The measurement recommendation ${entry.id} was made from ('${entry.measurement.name ?? entry.measurement.id}') is no longer in the store; '${preMeasurementId}' is now a different measurement`,
+      suggestion: 'Store IDs do not survive a restart. Load the before measurement again and pass its ID as pre_measurement_id.'
+    };
+  }
+
   if (!postMeasurement) {
     return {
       status: 'error',
@@ -568,8 +580,19 @@ function recordAttempt(
     return { ...journalNote(), recorded: false, recommendation_id: input.recommendation_id, reason: `The journal has no recommendation ${input.recommendation_id}.` };
   }
 
+  // What was validated has to be what was recommended
+  const validated = { category: input.target_category ?? entry.issue.category, frequency_hz: input.target_frequency_hz ?? entry.issue.frequency_hz };
+  if (!sameIssue(validated, entry.issue)) {
+    return {
+      ...journalNote(),
+      recorded: false,
+      recommendation_id: entry.id,
+      reason: `Recommendation ${entry.id} is about "${entry.issue.description}"; this validation was of a different issue (${validated.category} at ${validated.frequency_hz} Hz), so it was not filed under it.`
+    };
+  }
+
   try {
-    recordOutcome(entry.id, {
+    const outcome = recordOutcome(entry.id, {
       change_made: input.change_made,
       before: measurementRef(preMeasurement),
       after: measurementRef(postMeasurement),
@@ -578,6 +601,15 @@ function recordAttempt(
       post_value_db: result.post_value_db,
       summary: result.summary
     });
+
+    if (outcome?.recorded === 'conflict') {
+      return {
+        ...journalNote(),
+        recorded: false,
+        recommendation_id: entry.id,
+        reason: `Recommendation ${entry.id} already has a result on record (${outcome.entry.outcome!.recorded_at}) for a different after measurement, and it was kept. Call get_recommendation again and use the new recommendation_id for this attempt.`
+      };
+    }
   } catch (error) {
     return { persisted: false, recorded: false, recommendation_id: entry.id, error: error instanceof Error ? error.message : 'Journal unavailable' };
   }

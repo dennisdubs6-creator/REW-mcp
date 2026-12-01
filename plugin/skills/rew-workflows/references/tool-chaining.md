@@ -304,11 +304,24 @@ Returns a single `recommendation` with:
 - `confidence` -- high / medium / low
 - `issue_frequency_hz` -- the specific frequency being addressed
 
-Also returns `priority_rank` (always 1 -- it is the top priority) and `total_issues` (how many remain).
+Also returns `priority_rank` (always 1 -- it is the top priority), `total_issues` (how many remain), a `recommendation_id` to pass to `validate_adjustment`, and `earlier_attempts`: what was tried before for this issue in this setup and how it went (context only; the advice is not changed by it). Pass `setup_label` and `channel` to keep rooms, layouts and speakers apart in the journal.
 
 ### Validate After Adjustment
 
-After user makes the physical change and a new measurement is taken with `rew_api_measure_workflow` (`measure`, or `read_manual_measurement` without REW Pro), pass the new REW UUID and the previous one for that channel:
+After user makes the physical change and a new measurement is taken with `rew_api_measure_workflow` (`measure`, or `read_manual_measurement` without REW Pro), pass the new REW UUID with the recommendation's ID and what was changed:
+
+```
+rew_optimize_room({
+  action: "validate_adjustment",
+  measurement_id: "<post_adjustment_uuid>",
+  recommendation_id: "<recommendation_id from get_recommendation>",
+  change_made: "moved the left monitor 15 cm away from the back wall"
+})
+```
+
+The `recommendation_id` supplies the before measurement, the frequency and the category, and records the attempt and its result in the journal (the result's `journal.recorded` says whether it was). A recommendation holds one result: for another try at the same issue, call `get_recommendation` again and use the new ID.
+
+Without a `recommendation_id`, pass the before measurement and the target yourself; the attempt is then not recorded:
 
 ```
 rew_optimize_room({
@@ -320,7 +333,7 @@ rew_optimize_room({
 })
 ```
 
-Pass the recommendation's `issue_frequency_hz` and `issue_category` as `target_frequency_hz` and `target_category`. Categories: `peak`, `room_modes`, `null`, `sbir`, `sbir_candidate`, `sub_integration`, `lr_symmetry`. A peak or null is compared within a third of an octave either side of the target.
+`target_frequency_hz` and `target_category` are the recommendation's `issue_frequency_hz` and `issue_category`. Categories: `peak`, `room_modes`, `null`, `sbir`, `sbir_candidate`, `sub_integration`, `lr_symmetry`. A peak or null is compared within a third of an octave either side of the target.
 
 Result classification:
 - `success` -- 50%+ reduction in the issue. Proceed to next recommendation.

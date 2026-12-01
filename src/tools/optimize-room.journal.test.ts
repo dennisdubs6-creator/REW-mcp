@@ -118,6 +118,8 @@ describe('rew_optimize_room journal', () => {
       change_made: 'moved the left monitor 20 cm from the back wall',
       improvement_type: 'partial'
     });
+    // What was recommended then, in full
+    expect(again.earlier_attempts![0].recommendation).toEqual(first.recommendation);
     expect(again.earlier_attempts![0].summary).toContain('Peak at 62 Hz improved');
   });
 
@@ -153,7 +155,7 @@ describe('rew_optimize_room journal', () => {
     const [attempt] = readRecommendationsResource('default').attempts;
 
     expect(attempt.measurement).toEqual({ id: 'before', rew_uuid: 'uuid-before', name: 'Sweep before' });
-    expect(attempt.outcome?.after).toEqual({ id: 'after', name: 'Sweep after' });
+    expect(attempt.outcome?.after).toEqual({ id: 'after', stored_at: expect.any(String), name: 'Sweep after' });
   });
 
   it('still validates with an ID the journal does not know, and says the attempt was not recorded', async () => {
@@ -168,6 +170,67 @@ describe('rew_optimize_room journal', () => {
     expect(result.improvement_type).toBe('partial');
     expect(result.journal).toMatchObject({ recorded: false, recommendation_id: 'rec_unknown' });
     expect(result.journal?.reason).toContain('no recommendation rec_unknown');
+  });
+
+  it('does not validate against a different measurement that now carries the same store ID', async () => {
+    process.env.REW_MCP_DATA_DIR = dir;
+    store('imported', 62, 12);
+    const { recommendation_id } = await recommend('imported');
+
+    // Restart: the store is empty, and another import is handed the ID "imported"
+    reloadJournal();
+    measurementStore.clear();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    store('imported', 125, 12);
+    store('after', 62, 7);
+
+    const result = await executeOptimizeRoom({ action: 'validate_adjustment', measurement_id: 'after', recommendation_id });
+    expect(result.status).toBe('error');
+    expect(result.error_type).toBe('measurement_not_found');
+    expect(result.message).toContain('is no longer in the store');
+
+    // Nor is the old recommendation reused for the newcomer
+    expect((await recommend('imported')).recommendation_id).not.toBe(recommendation_id);
+  });
+
+  it('keeps the first result when the same recommendation is validated again', async () => {
+    const { recommendation_id } = await recommend('before');
+    await validate({ measurement_id: 'after', recommendation_id, change_made: 'toed the monitor in' });
+
+    // The same attempt again, without the note: nothing changes
+    const repeat = await validate({ measurement_id: 'after', recommendation_id });
+    expect(repeat.journal?.recorded).toBe(true);
+
+    // Another attempt under the same ID is not filed over the first
+    store('after-2', 62, 3);
+    const other = await validate({ measurement_id: 'after-2', recommendation_id, change_made: 'moved it back' });
+    expect(other.improvement_type).toBe('success');
+    expect(other.journal?.recorded).toBe(false);
+    expect(other.journal?.reason).toContain('already has a result on record');
+
+    const [attempt] = (await recommend('after')).earlier_attempts!;
+    expect(attempt.change_made).toBe('toed the monitor in');
+    expect(attempt.improvement_type).toBe('partial');
+  });
+
+  it('does not file the validation of another issue under the recommendation', async () => {
+    const { recommendation_id } = await recommend('before');
+    store('null-before', 120, -12);
+    store('null-after', 120, -6);
+
+    const result = await validate({
+      measurement_id: 'null-after',
+      pre_measurement_id: 'null-before',
+      target_frequency_hz: 120,
+      target_category: 'null',
+      recommendation_id
+    });
+
+    // Validated as asked, and not recorded against the 62 Hz peak
+    expect(result.metric_name).toBe('Null at 120 Hz');
+    expect(result.journal?.recorded).toBe(false);
+    expect(result.journal?.reason).toContain('different issue');
+    expect((await recommend('after')).earlier_attempts).toEqual([]);
   });
 
   it('says so when validation is not tied to a recommendation', async () => {
