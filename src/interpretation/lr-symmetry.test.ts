@@ -141,4 +141,32 @@ describe('the tools that report left/right symmetry', () => {
     expect(notCompared(out)).toContain('40-200 Hz');
     expect(out.recommendation.reason).toContain('Left against right was not compared');
   });
+
+  it('a level trim rew_optimize_room recommends is confirmed by the check it names', async () => {
+    const at = async (levelDb: number, speakerId: 'L' | 'R'): Promise<string> =>
+      rew.ingest(buildFrequencyResponse({ levelDb, speakerId }));
+    const left = await at(78, 'L');
+    const right = await at(75, 'R');
+    const checkup = await rew.callOk('rew_checkup', { left_measurement_id: left, right_measurement_id: right });
+    expect(checkup.next_step).toMatch(/left_right finding by measuring both speakers again and running rew_checkup/);
+
+    const out = await rew.callOk('rew_optimize_room', {
+      action: 'get_recommendation',
+      measurement_id: left,
+      left_measurement_id: left,
+      right_measurement_id: right
+    });
+    expect(out.recommendation.action).toMatch(/trim the left/i);
+    expect(out.next_steps).toContain('rew_analyze_room');
+    expect(out.next_steps).toContain('level_offset');
+    expect(out.next_steps).not.toMatch(/call validate_adjustment/);
+
+    const trimmed = await at(75, 'L');
+    const after = await rew.callOk('rew_analyze_room', {
+      measurement_id: trimmed,
+      left_measurement_id: trimmed,
+      right_measurement_id: right
+    });
+    expect(after.analysis_sections.lr_symmetry.data.level_offset.trim_recommended).toBe(false);
+  });
 });

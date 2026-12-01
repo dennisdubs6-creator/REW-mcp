@@ -162,6 +162,24 @@ describe('validateAdjustment - bands without data', () => {
 });
 
 // ============================================================================
+// Left/right symmetry stands on one measurement
+// ============================================================================
+
+describe('validateAdjustment - lr_symmetry sends the user to a check of both channels', () => {
+  it.each([[4, 4, 'unchanged'], [4, 2, 'improved'], [2, 4, 'worsened']])('%d dB to %d dB (%s)', (before, after, outcome) => {
+    const result = validateAdjustment(
+      createMockMeasurement(before, 100),
+      createMockMeasurement(after, 100),
+      { frequency_hz: 100, category: 'lr_symmetry' }
+    );
+    expect(result.improvement_type).toBe(outcome);
+    expect(result.next_action).toMatch(/both channels/);
+    expect(result.next_action).toContain('rew_analyze_room');
+    expect(result.next_action).not.toMatch(/ready to address|different adjustment|opposite direction/i);
+  });
+});
+
+// ============================================================================
 // Metric names
 // ============================================================================
 

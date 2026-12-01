@@ -99,7 +99,8 @@ export interface TargetIssue {
  * frequency (up to an octave away) with about the same depth has moved.
  * 'improved' means resolved: gone, under the detection threshold or a
  * severity step lower; a smaller feature in the same severity band is
- * 'slightly_improved'. Only 'improved' says the user is ready for the next issue.
+ * 'slightly_improved'. Only 'improved' says the user is ready for the next issue,
+ * and never for `lr_symmetry`, which one measurement cannot confirm.
  */
 export function validateAdjustment(
   preMeasurement: StoredMeasurement,
@@ -129,6 +130,7 @@ export function validateAdjustment(
     bandRangeDb(postMeasurement.frequency_response, shared),
     metricName,
     worstStdDevIn(repeatability, shared),
+    targetIssue.category,
     shared
   );
 }
@@ -320,6 +322,7 @@ function validateBandRange(
   postValue: number,
   metricName: string,
   stdDevDb: number | null,
+  category: ValidationCategory,
   comparedRange: FrequencyRange
 ): ValidationResult {
   const improvementDb = preValue - postValue;
@@ -354,7 +357,7 @@ function validateBandRange(
     repeatability: stdDevDb === null ? 'assumed' : 'measured',
     repeatability_std_dev_db: stdDevDb,
     summary: summaries[outcome],
-    next_action: nextAction(outcome),
+    next_action: category === 'lr_symmetry' ? lrSymmetryNextAction(outcome) : nextAction(outcome),
     explanation: explanations[outcome]
   };
 }
@@ -384,6 +387,18 @@ function nextAction(outcome: ImprovementType, after?: FeatureReading): string {
     case 'worsened':
       return 'This worsened the response. Try moving the opposite direction.';
   }
+}
+
+/**
+ * Next step for `lr_symmetry`: one measurement's band range says nothing about
+ * the other channel, and a level trim does not change it.
+ */
+function lrSymmetryNextAction(outcome: ImprovementType): string {
+  const found = outcome === 'unchanged'
+    ? "This measurement's band range did not change, and a level trim would not change it."
+    : `This measurement's band range ${outcome === 'improved' ? 'is smaller' : 'is larger'}; that does not show whether the channels match.`;
+  return `${found} Measure both channels from the same microphone position and compare them: rew_analyze_room with ` +
+    'left_measurement_id and right_measurement_id.';
 }
 
 // ============================================================================

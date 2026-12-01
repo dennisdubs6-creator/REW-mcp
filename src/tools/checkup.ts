@@ -243,7 +243,7 @@ export async function executeCheckup(input: CheckupInput): Promise<ToolResponse<
         next_step: ranked.length === 0
           ? 'Nothing above the detection thresholds. Nothing needs changing on this evidence.'
           : 'Pick one finding, change one thing, measure the same speaker again from the same microphone position, and check it with ' +
-            'rew_optimize_room validate_adjustment.',
+            'rew_optimize_room validate_adjustment; a left_right finding by measuring both speakers again and running rew_checkup on them.',
         ...guardrailFields({
           frequencyResponses: measurements,
           impulseResponses: mains.map(s => s.measurement),

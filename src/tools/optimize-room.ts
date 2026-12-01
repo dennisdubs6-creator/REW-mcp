@@ -533,10 +533,24 @@ async function getRecommendation(
       ...positionsUsed,
       lr_deviation_db: lrDeviationDb,
       sub_integration: subNotAssessed,
-      next_steps: 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.',
+      next_steps: nextStepsFor(topIssue),
       ...guardrails
     }
   };
+}
+
+/** How to check the recommended adjustment: left against right needs both channels, which validate_adjustment does not compare. */
+function nextStepsFor(issue: PrioritizedIssue): string {
+  if (issue.category !== 'lr_symmetry') {
+    return 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.';
+  }
+  const measureBoth = 'Make this adjustment, then measure both channels again from the same microphone position and ';
+  return issue.lr_level_offset
+    ? `${measureBoth}call rew_analyze_room with left_measurement_id and right_measurement_id: the trim worked when ` +
+        `analysis_sections.lr_symmetry.data.level_offset is under ${LR_LEVEL_TRIM_MIN_DB} dB. validate_adjustment cannot confirm it: ` +
+        "it compares one measurement's band range, which a level trim does not change."
+    : `${measureBoth}call check_progress with left_measurement_id and right_measurement_id: lr_balance is the largest left/right ` +
+        "deviation. validate_adjustment cannot confirm it: it compares one measurement's band range, not the two channels.";
 }
 
 /** Severity of a left/right deviation from the shared balance bands. */
