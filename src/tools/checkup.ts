@@ -173,7 +173,12 @@ export async function executeCheckup(input: CheckupInput): Promise<ToolResponse<
     const left = mains.find(s => s.channel === 'left')?.measurement;
     const right = mains.find(s => s.channel === 'right')?.measurement;
     if (left && right) {
-      for (const rec of interpretLRSymmetry(left.frequency_response, right.frequency_response).recommendations) {
+      const symmetry = interpretLRSymmetry(left.frequency_response, right.frequency_response);
+      if (symmetry.not_compared) {
+        notAssessed.push({ what: 'Left against right', reason: symmetry.not_compared });
+        gaps.push(limitation('not_analysed', `Left against right: ${symmetry.not_compared}`));
+      }
+      for (const rec of symmetry.recommendations) {
         drafts.push({
           kind: 'left_right',
           speakers: ['L', 'R'],
@@ -238,7 +243,7 @@ export async function executeCheckup(input: CheckupInput): Promise<ToolResponse<
         next_step: ranked.length === 0
           ? 'Nothing above the detection thresholds. Nothing needs changing on this evidence.'
           : 'Pick one finding, change one thing, measure the same speaker again from the same microphone position, and check it with ' +
-            'rew_optimize_room validate_adjustment.',
+            'rew_optimize_room validate_adjustment; a left_right finding by measuring both speakers again and running rew_checkup on them.',
         ...guardrailFields({
           frequencyResponses: measurements,
           impulseResponses: mains.map(s => s.measurement),

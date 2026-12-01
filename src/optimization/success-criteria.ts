@@ -1,7 +1,7 @@
 /**
  * Success Criteria Evaluation
  *
- * Evaluates progress toward +-3dB target with zone-based classification.
+ * Evaluates progress toward the band-range and balance targets with zone-based classification.
  * Provides separate evaluations for smoothness, L/R balance, and sub integration.
  */
 
@@ -32,6 +32,7 @@ export interface ZoneEvaluation {
   zone: SuccessZone;
   /** Band range (max − min SPL) in the evaluated band. */
   range_db: number;
+  /** The band range (max − min SPL) up to which the zone is 'good'; not ± about a mean. */
   target_db: number;
   message: string;
 }
@@ -167,7 +168,7 @@ function evaluateSmoothness(measurement: StoredMeasurement): ZoneEvaluation | No
     message = "Close to target (" + range_db.toFixed(1) + " dB range vs " + target_db + " dB goal) - improvement possible";
   } else {
     zone = 'needs_work';
-    message = range_db.toFixed(1) + " dB range - target is +-" + target_db + " dB";
+    message = range_db.toFixed(1) + " dB range - target is a range of " + target_db + " dB or less (max - min)";
   }
 
   return { zone, range_db, target_db, message };
@@ -249,13 +250,13 @@ function evaluateSubIntegration(
 
   if (range_db <= CROSSOVER_RANGE_DB.good) {
     zone = 'good';
-    message = "Smooth crossover (" + range_db.toFixed(1) + " dB range) - within +-" + target_db + " dB target";
+    message = "Smooth crossover (" + range_db.toFixed(1) + " dB range) - within the target range of " + target_db + " dB";
   } else if (range_db <= CROSSOVER_RANGE_DB.acceptable) {
     zone = 'acceptable';
     message = "Acceptable integration (" + range_db.toFixed(1) + " dB range vs " + target_db + " dB goal) - fine-tuning possible";
   } else {
     zone = 'needs_work';
-    message = range_db.toFixed(1) + " dB range in crossover region - target is +-" + target_db + " dB";
+    message = range_db.toFixed(1) + " dB range in crossover region - target is a range of " + target_db + " dB or less (max - min)";
   }
 
   return { zone, range_db, target_db, message };
@@ -311,7 +312,7 @@ function generateLimitationNote(
     );
 
   if (worst && worst.magnitude_db >= SEVERITY_BANDS_DB.significant) {
-    return "Target +-" + TARGET_TOLERANCE_DB + "dB may not be achievable without treatment at " + worst.frequency_hz.toFixed(0) + " Hz";
+    return "The target range of " + TARGET_TOLERANCE_DB + " dB may not be achievable without treatment at " + worst.frequency_hz.toFixed(0) + " Hz";
   }
 
   return undefined;

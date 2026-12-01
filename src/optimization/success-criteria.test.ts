@@ -127,7 +127,7 @@ describe('evaluateSuccessCriteria - smoothness zone thresholds', () => {
 
     expect(result.smoothness.zone).toBe('needs_work');
     expect(result.smoothness.message).toContain('5.1 dB range');
-    expect(result.smoothness.message).toContain('target is +-3 dB');
+    expect(result.smoothness.message).toContain('target is a range of 3 dB or less (max - min)');
   });
 });
 
@@ -386,7 +386,15 @@ describe('evaluateSuccessCriteria - message formatting', () => {
 
     expect(result.smoothness.zone).toBe('needs_work');
     expect(result.smoothness.message).toContain('7.5 dB');
-    expect(result.smoothness.message).toContain('+-3 dB');
+    expect(result.smoothness.message).toContain('range of 3 dB or less');
+  });
+
+  it('never words a band-range target as +-: a response within +-2.9 dB has a 5.8 dB range and needs work', () => {
+    const result = evaluateSuccessCriteria(createMockMeasurement(5.8));
+
+    expect(result.smoothness.zone).toBe('needs_work');
+    expect(JSON.stringify(result.smoothness)).not.toContain('+-');
+    expect(result.limitation_note ?? '').not.toContain('+-');
   });
 
   it('should generate plain language progress summary', () => {

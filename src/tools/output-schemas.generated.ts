@@ -4149,7 +4149,14 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
                 "type": "string"
               },
               "data": {
-                "$ref": "#/$defs/LRSymmetryData"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/CannotAssess"
+                  },
+                  {
+                    "$ref": "#/$defs/LRSymmetryData"
+                  }
+                ]
               },
               "severity": {
                 "type": "string"
@@ -4317,7 +4324,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               ]
             },
             "minItems": 2,
-            "maxItems": 2
+            "maxItems": 2,
+            "description": "The part of the band both channels cover, which the figures are for."
           },
           "left_avg_db": {
             "type": "number"
@@ -4342,9 +4350,6 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "range_deviation_db": {
             "type": "number",
             "description": "|left range − right range|."
-          },
-          "deviation_percentage": {
-            "type": "number"
           },
           "rating": {
             "enum": [
@@ -4373,7 +4378,6 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "level_deviation_db",
           "deviation_after_offset_db",
           "range_deviation_db",
-          "deviation_percentage",
           "rating",
           "imaging_impact"
         ]
@@ -5271,14 +5275,43 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "none"
             ]
           },
-          "asymmetry_score": {
-            "type": "number"
-          },
           "band_symmetry": {
             "type": "array",
             "items": {
               "$ref": "#/$defs/BandSymmetry"
-            }
+            },
+            "description": "The bands both channels cover enough of to compare (`BAND_COVERAGE`)."
+          },
+          "bands_not_compared": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "band_name": {
+                  "type": "string"
+                },
+                "frequency_range_hz": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ]
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              },
+              "required": [
+                "band_name",
+                "frequency_range_hz"
+              ]
+            },
+            "description": "The bands left out because the channels share too little data in them."
           },
           "worst_band": {
             "anyOf": [
@@ -5357,8 +5390,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
         "required": [
           "overall_rating",
           "overall_imaging_impact",
-          "asymmetry_score",
           "band_symmetry",
+          "bands_not_compared",
           "worst_band",
           "level_offset",
           "frequency_dependent"
@@ -8628,7 +8661,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
             "description": "Band range (max − min SPL) in the evaluated band."
           },
           "target_db": {
-            "type": "number"
+            "type": "number",
+            "description": "The band range (max − min SPL) up to which the zone is 'good'; not ± about a mean."
           },
           "message": {
             "type": "string"
