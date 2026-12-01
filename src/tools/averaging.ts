@@ -168,7 +168,10 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
         ...(repeatability && { repeatability }),
         data_quality: result.data_quality,
         parsed_file_metadata: {
-          source_description: spatialAverageDescription(measurements.map(m => m.id))
+          // Only different positions are a spatial average; repeats still rest on one position
+          source_description: validated.measurement_type === 'repeats'
+            ? `Repeated sweeps of one position: ${measurements.map(m => m.id).join(', ')}`
+            : spatialAverageDescription(measurements.map(m => m.id))
         }
       };
 

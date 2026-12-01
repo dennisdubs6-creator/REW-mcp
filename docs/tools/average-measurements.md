@@ -107,6 +107,9 @@ How much repeated sweeps of one position differ (docs/analysis-rules.md, "Measur
 
 The average is stored with these figures (`repeatability` on the stored measurement, without `notes`). `rew_optimize_room` (`validate_adjustment`, and `check_progress` with a `pre_measurement_id`) and the GLM pre/post comparison read them: a change under the larger of 1 dB and twice the standard deviation at a feature's frequency is unchanged. Take three to five repeats for a useful figure.
 
+An average of repeats still rests on one microphone position: the analysis tools keep the
+`single_measurement_position` limitation on it, which an average of positions does not carry.
+
 The default, `"positions"`, reports no repeatability: spread across listening positions is a different quantity and is not used to judge before/after changes.
 
 An unknown ID returns `error_type: "measurement_not_found"`; the message

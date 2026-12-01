@@ -5,8 +5,9 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildFrequencyResponse, buildImpulseResponse, startRewServer } from '../test-support/index.js';
-import type { RewTestServer } from '../test-support/index.js';
+import type { RewTestServer, ToolJson } from '../test-support/index.js';
 import { measurementStore } from '../store/measurement.js';
+import { isSpatialAverage } from '../interpretation/guardrails.js';
 
 let rew: RewTestServer;
 
@@ -17,6 +18,10 @@ beforeEach(async () => {
 afterEach(async () => {
   await rew.close();
 });
+
+function codes(out: ToolJson): string[] {
+  return (out.confidence_limitations as Array<{ code: string }>).map(l => l.code);
+}
 
 /** A 75 dB flat export with the same phase at every point (0 is what REW writes for "no phase"). */
 function flatWithPhase(phaseDeg: number): string {
@@ -76,6 +81,27 @@ describe('an impulse-only measurement among the inputs', () => {
 
     expect(out.repeatability.sweeps).toBe(3);
     expect(out.repeatability.source_measurement_ids).toEqual(ids);
+  });
+});
+
+describe('what the stored average is called', () => {
+  async function average(measurement_type: 'repeats' | 'positions'): Promise<string> {
+    const ids = [];
+    for (const seed of [1, 2, 3]) ids.push(await rew.ingest(buildFrequencyResponse({ noise: { stdDb: 0.5, seed } })));
+    return (await rew.callOk('rew_average_measurements', { measurement_ids: ids, measurement_type })).averaged_measurement_id;
+  }
+
+  it('repeats of one position stay one position', async () => {
+    const id = await average('repeats');
+    expect(isSpatialAverage(measurementStore.get(id)!)).toBe(false);
+    expect(measurementStore.get(id)!.parsed_file_metadata.source_description).toMatch(/^Repeated sweeps of one position/);
+    expect(codes(await rew.callOk('rew_analyze_room', { measurement_id: id }))).toContain('single_measurement_position');
+  });
+
+  it('positions are a spatial average', async () => {
+    const id = await average('positions');
+    expect(isSpatialAverage(measurementStore.get(id)!)).toBe(true);
+    expect(codes(await rew.callOk('rew_analyze_room', { measurement_id: id }))).not.toContain('single_measurement_position');
   });
 });
 
