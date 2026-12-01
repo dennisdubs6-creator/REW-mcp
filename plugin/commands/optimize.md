@@ -48,6 +48,8 @@ Call `rew_optimize_room` with action `validate_adjustment`. Provide:
 - `target_frequency_hz`: the frequency of the issue that was addressed
 - `target_category`: the recommendation's `issue_category` (one of peak, null, sbir, room_modes, sub_integration, lr_symmetry; anything else is a validation error)
 
+For `lr_symmetry`, follow the result's `next_action` instead of the list below: it compares one measurement's bass range, which a level trim does not change, so a left/right change is confirmed by running `rew_analyze_room` with both channels again.
+
 Present the validation result (`improvement_type`), which compares the same feature before and after:
 - **Improved**: the feature is at least 1 dB smaller and resolved (under the 3 dB detection threshold, or at least one severity step lower). Tell the user how much (`pre_value_db` → `post_value_db`) and move to the next issue.
 - **Slightly improved** (`slightly_improved`): at least 1 dB smaller but still in the same severity band. A small improvement, not done: keep working on this issue (take the same adjustment further or try another) and validate again.

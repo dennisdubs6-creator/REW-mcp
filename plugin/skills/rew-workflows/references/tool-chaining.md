@@ -353,7 +353,7 @@ rew_optimize_room({
 })
 ```
 
-The `target_frequency_hz` and `target_category` must match the issue from the recommendation (pass its `issue_category`). `target_category` is one of `peak`, `null`, `sbir`, `room_modes`, `sub_integration`, `lr_symmetry`; any other value is a `validation_error`.
+The `target_frequency_hz` and `target_category` must match the issue from the recommendation (pass its `issue_category`). `target_category` is one of `peak`, `null`, `sbir`, `room_modes`, `sub_integration`, `lr_symmetry`; any other value is a `validation_error`. For `lr_symmetry`, follow the result's `next_action`: it compares one measurement's bass range, which a level trim does not change, so a left/right change is confirmed by running `rew_analyze_room` with both channels again.
 
 Result classification (`improvement_type`) compares the same feature before and after (matched within 1/3 octave; when none is detected nearby, the after-level is read from the new measurement at the original frequency, never assumed to be 0 dB):
 - `improved` -- the feature is at least 1 dB smaller and resolved (under the detection threshold or a severity step lower). Proceed to next recommendation.
