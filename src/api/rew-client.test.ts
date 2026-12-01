@@ -745,6 +745,10 @@ describe('REWApiClient', () => {
 
     it('should execute measure command', async () => {
       server.use(
+        http.get('http://127.0.0.1:4735/measure/sweep/configuration', () => HttpResponse.json({ length: '256k' })),
+        http.get('http://127.0.0.1:4735/measure/sweep/repetitions', () => HttpResponse.json(1)),
+        http.get('http://127.0.0.1:4735/measure/start-delay', () => HttpResponse.json(0)),
+        http.get('http://127.0.0.1:4735/audio/samplerate', () => HttpResponse.json({ value: 48000, unit: 'Hz' })),
         http.post('http://127.0.0.1:4735/measure/command', () => {
           return HttpResponse.json({ status: 200 });
         })
