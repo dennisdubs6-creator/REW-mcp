@@ -39,7 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rew_optimize_room` labelled any sharp peak as an SBIR null.
 - `validate_adjustment` scored a peak or null that had only moved by more than 5 Hz as a 100% success. It now compares a fixed band around the target and says when the issue moved.
 - `validate_adjustment` reported a single trace's bass variance as "L/R symmetry".
-- The room dimensions given to `rew_optimize_room` were never used: a peak on a theoretical room mode is now a `room_modes` issue and gets the listening position advice.
+- The room dimensions given to `rew_optimize_room` were never used: a peak on an axial mode along the room's length is now a `room_modes` issue and gets the listening position advice.
+- `validate_adjustment` rejected an L/R or sub recommendation passed back as given, because its `issue_frequency_hz` is 0. A frequency is now needed for a peak or null only.
 - Analysis after a capture failed with "measurement not found": sessions and `rew_api_list_measurements` hand out REW UUIDs, and the analysis tools only knew store IDs.
 - `/rew:optimize` no longer needs a measurement session, and re-measures with `rew_api_measure_workflow` (a session takes each channel only once).
 

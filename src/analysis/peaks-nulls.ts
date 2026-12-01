@@ -86,11 +86,13 @@ function estimateQFactor(
 }
 
 /**
- * Whether a point is the extreme of its neighbourhood: beyond both adjacent
- * points and not beaten by anything within the detection smoothing window.
+ * Whether a point is the extreme of its neighbourhood: beyond the points
+ * either side and not beaten by anything within the detection smoothing
+ * window.
  *
- * Comparing adjacent points alone reports one physical peak or null several
- * times when its top is nearly flat.
+ * A flat top counts once, at its middle. Smoothing gives a narrow feature a
+ * flat top as wide as the window, and a top that is merely nearly flat would
+ * otherwise be reported at several adjacent points.
  */
 function isLocalExtreme(
   frequencies: number[],
@@ -98,20 +100,32 @@ function isLocalExtreme(
   index: number,
   kind: 'peak' | 'null'
 ): boolean {
+  const level = spl[index];
+  const levelWith = (i: number): boolean => Math.abs(spl[i] - level) < 1e-9;
   const beats = (a: number, b: number): boolean => kind === 'peak' ? a > b : a < b;
 
-  if (!beats(spl[index], spl[index - 1]) || !beats(spl[index], spl[index + 1])) return false;
+  // The flat run this point sits on; a single point is a run of one
+  let first = index;
+  let last = index;
+  while (first > 0 && levelWith(first - 1)) first--;
+  while (last < spl.length - 1 && levelWith(last + 1)) last++;
+
+  if (index !== Math.floor((first + last) / 2)) return false;
+
+  // The run has to fall away on both sides; the edge of the data is not an extreme
+  if (first === 0 || last === spl.length - 1) return false;
+  if (!beats(level, spl[first - 1]) || !beats(level, spl[last + 1])) return false;
 
   const reach = Math.pow(2, 1 / DETECTION_SMOOTHING_FRACTION);
   const minFreq = frequencies[index] / reach;
   const maxFreq = frequencies[index] * reach;
 
-  for (let i = index - 2; i >= 0 && frequencies[i] >= minFreq; i--) {
-    if (!beats(spl[index], spl[i])) return false;
+  for (let i = first - 2; i >= 0 && frequencies[i] >= minFreq; i--) {
+    if (!beats(level, spl[i])) return false;
   }
   // A tie with a later point goes to the earlier one, so exactly one is reported
-  for (let i = index + 2; i < spl.length && frequencies[i] <= maxFreq; i++) {
-    if (beats(spl[i], spl[index])) return false;
+  for (let i = last + 2; i < spl.length && frequencies[i] <= maxFreq; i++) {
+    if (beats(spl[i], level)) return false;
   }
   return true;
 }

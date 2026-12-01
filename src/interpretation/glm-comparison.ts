@@ -294,11 +294,13 @@ function createGLMBeyondScope(null_: DetectedNull, context: DiagnosisContext): G
     });
   }
 
-  // A candidate keeps the room mode explanation alongside
+  // A candidate keeps the room mode explanation alongside, for when the check says so
   if (finding.category !== 'sbir') {
     recommended_solutions.push({
       type: 'placement',
-      action: 'Reposition speaker or listening position to avoid room mode null',
+      action: finding.category === 'sbir_candidate'
+        ? 'If that check points to a room mode dip: reposition speaker or listening position to avoid room mode null'
+        : 'Reposition speaker or listening position to avoid room mode null',
       expected_improvement: 'May reduce null by 3-6 dB',
       confidence: 'medium',
       reversible: true,

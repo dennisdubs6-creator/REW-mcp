@@ -149,6 +149,16 @@ describe('golden: detection', () => {
     expect(peaks).toHaveLength(0);
   });
 
+  it('finds a spike one point wide, which smoothing spreads into a flat top', () => {
+    const spike = F.map(hz => Math.abs(hz - 125) < 0.5 ? 100 : 80);
+    expect(spike.filter(db => db === 100)).toHaveLength(1);
+
+    const peaks = detectPeaks(response(spike, F), { threshold_db: 3 });
+
+    expect(peaks).toHaveLength(1);
+    expect(peaks[0].frequency_hz).toBeCloseTo(125, 0);
+  });
+
   it('finds nothing in a flat response', () => {
     const flat = response(F.map(() => 80), F);
 
@@ -188,6 +198,17 @@ describe('golden: diagnosis', () => {
     // 343 / (4 x 125) = 0.69 m
     expect(recommendation.action).toContain('If one is about 0.69 m');
     expect(recommendation.reason).toContain('fits a room mode dip equally well');
+  });
+
+  it('does not send a candidate on to validation: the next step is the distance check', async () => {
+    store('m', TYPICAL_REFLECTION, F);
+
+    const candidate = await recommend();
+    expect(candidate.next_steps).toContain('Nothing to move yet');
+    expect(candidate.next_steps).toContain('call get_recommendation again with the measured speaker_boundary_distances');
+
+    const confirmed = await recommend({ speaker_boundary_distances: { wall_behind_speaker: 0.7, unit: 'm' } });
+    expect(confirmed.next_steps).toContain('validate_adjustment');
   });
 
   it('confirms SBIR, and names the boundary, when a measured distance matches', async () => {
@@ -246,6 +267,16 @@ describe('golden: diagnosis', () => {
     expect((await recommend()).recommendation.issue_category).toBe('peak');
   });
 
+  it('does not send the listener front to back for a width mode', async () => {
+    // 4 m wide room: first width mode at 343 / (2 x 4) = 42.9 Hz
+    store('m', bumps([{ hz: 42.9, gainDb: 12, q: 12 }], F), F);
+
+    const { recommendation } = await recommend({ room_dimensions: { length: 5, width: 4, height: 2.5, unit: 'm' } });
+
+    expect(recommendation.issue_category).toBe('peak');
+    expect(recommendation.action).not.toContain('room length');
+  });
+
   it('words a deep null the same way in the GLM section as in the peaks and nulls section', async () => {
     // 85% reflection: deep enough (>10 dB) for the GLM section to list it
     store('m', reflection(0.686, 0.85, F), F);
@@ -258,7 +289,7 @@ describe('golden: diagnosis', () => {
     expect(glmSolutions[0].action).toBe(peaksNullsAction);
     // A candidate is not high confidence, and the room mode route stays on the list
     expect(glmSolutions[0].confidence).toBe('low');
-    expect(glmSolutions[1].action).toContain('room mode null');
+    expect(glmSolutions[1].action).toContain('If that check points to a room mode dip: reposition');
   });
 });
 
@@ -324,6 +355,52 @@ describe('golden: validation', () => {
     expect(result.next_action).toContain('may have moved rather than gone');
   });
 
+  it('does not say the peak moved onto one that was already there', () => {
+    // 72 Hz is inside the band around 62 Hz, and was there before
+    const result = validateAdjustment(
+      measurement([peak(62), peak(72, 7)]),
+      measurement([peak(72, 7)]),
+      { frequency_hz: 62, category: 'peak' }
+    );
+
+    expect(result.improvement_type).toBe('success');
+    expect(result.post_value_db).toBe(0);
+    expect(result.moved_to_hz).toBeUndefined();
+    expect(result.new_issues).toBeUndefined();
+  });
+
+  it('follows the peak to a new, smaller one inside the band', () => {
+    const result = validateAdjustment(measurement([peak(62)]), measurement([peak(72, 7)]), { frequency_hz: 62, category: 'peak' });
+
+    expect(result.moved_to_hz).toBeCloseTo(72, 0);
+    expect(result.post_value_db).toBeGreaterThan(3);
+    expect(result.summary).toContain('moved from 62 Hz to 72 Hz');
+  });
+
+  it('flags a ripple nearby that grew into a peak', () => {
+    // 2 dB at 100 Hz before, far stronger after
+    const result = validateAdjustment(
+      measurement([peak(62), peak(100, 2)]),
+      measurement([peak(100, 12)]),
+      { frequency_hz: 62, category: 'peak' }
+    );
+
+    expect(result.improvement_type).toBe('partial');
+    expect(result.new_issues).toHaveLength(1);
+    expect(result.new_issues![0].frequency_hz).toBeCloseTo(100, 0);
+  });
+
+  it('scores identical data as unchanged even when one sweep stops short', () => {
+    // The after sweep covers the band (99-157 Hz) but little around it
+    const cropped = frequencies(96, 95, 160);
+    const before = store('full', TYPICAL_REFLECTION, F);
+    const after = store('cropped', reflection(0.686, 0.7, cropped), cropped);
+
+    const result = validateAdjustment(before, after, { frequency_hz: 125, category: 'null' });
+
+    expect(['unchanged', 'not_validated']).toContain(result.improvement_type);
+  });
+
   it('ignores a peak elsewhere that was already there before', () => {
     const result = validateAdjustment(
       measurement([peak(62), peak(100)]),
@@ -348,6 +425,6 @@ describe('golden: validation', () => {
     const result = validateAdjustment(measurement([peak(62)]), narrow, { frequency_hz: 62, category: 'peak' });
 
     expect(result.improvement_type).toBe('not_validated');
-    expect(result.summary).toContain('the after measurement has no data across 49-78 Hz');
+    expect(result.summary).toContain('the before and after measurements do not both cover 49-78 Hz');
   });
 });

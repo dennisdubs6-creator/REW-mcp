@@ -20,6 +20,7 @@ import {
 } from '../optimization/recommendations.js';
 import {
   validateAdjustment,
+  needsTargetFrequency,
   type ValidationResult,
   type TargetIssue
 } from '../optimization/validation.js';
@@ -309,7 +310,9 @@ async function getRecommendation(
       recommendation,
       priority_rank: 1,
       total_issues: allIssues.length,
-      next_steps: 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.'
+      next_steps: recommendation.issue_category === 'sbir_candidate'
+        ? 'Nothing to move yet. Do the check described in the action, then call get_recommendation again with the measured speaker_boundary_distances; it will then either name the boundary to act on or treat this as a room mode dip.'
+        : 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.'
     }
   };
 }
@@ -339,11 +342,21 @@ async function validateAdjustmentAction(
     };
   }
 
-  if (!input.target_frequency_hz || !input.target_category) {
+  // The frequency matters for a peak or a null only; an L/R or sub
+  // recommendation reports issue_frequency_hz 0 and is validated without one
+  if (!input.target_category) {
     return {
       status: 'error',
       error_type: 'validation_error',
-      message: 'validate_adjustment action requires target_frequency_hz and target_category parameters'
+      message: 'validate_adjustment action requires target_category (the issue_category of the recommendation)'
+    };
+  }
+
+  if (needsTargetFrequency(input.target_category) && !input.target_frequency_hz) {
+    return {
+      status: 'error',
+      error_type: 'validation_error',
+      message: `validate_adjustment action requires target_frequency_hz for a ${input.target_category} issue (the issue_frequency_hz of the recommendation)`
     };
   }
 
@@ -369,7 +382,7 @@ async function validateAdjustmentAction(
 
   // Validate the adjustment
   const targetIssue: TargetIssue = {
-    frequency_hz: input.target_frequency_hz,
+    frequency_hz: input.target_frequency_hz ?? 0,
     category: input.target_category
   };
 

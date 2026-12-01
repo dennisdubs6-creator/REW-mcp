@@ -177,12 +177,25 @@ describe('SBIR Classification', () => {
   });
 
   it('rules SBIR out only when all four distances are supplied and none matches', () => {
+    // Quarter wavelength 0.57 m; none of these is near 1, 3 or 5 times that
     const result = classifySBIR(createNull(150, 10, 12), {
-      boundaryDistances: { wall_behind_speaker: 0.2, side_wall: 1.4, floor: 1.1, ceiling: 1.3 }
+      boundaryDistances: { wall_behind_speaker: 0.2, side_wall: 0.9, floor: 1.1, ceiling: 1.3 }
     });
 
     expect(result.status).toBe('ruled_out');
     expect(result.alternatives).toEqual(['room mode dip']);
+  });
+
+  it('keeps a later null of a measured boundary\'s reflection as a candidate', () => {
+    // A wall 1.0 m behind: first null at 86 Hz, third at 257 Hz (quarter wavelength 0.33 m)
+    const boundaryDistances = { wall_behind_speaker: 1.0, side_wall: 2.4, floor: 0.9, ceiling: 1.6 };
+
+    expect(classifySBIR(createNull(86, 4, 9), { boundaryDistances }).status).toBe('confirmed');
+
+    const third = classifySBIR(createNull(257, 12, 10), { unit: 'm', boundaryDistances });
+    expect(third.status).toBe('candidate');
+    expect(third.matched_boundary).toBe('wall_behind_speaker');
+    expect(third.explanation).toContain('could be the third null of the reflection from the wall behind the speaker (1.00 m away, first null near 86 Hz)');
   });
 
   it('should reject frequency below 60 Hz (room mode range)', () => {

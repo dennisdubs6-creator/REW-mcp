@@ -24,6 +24,11 @@ const SBIR_MAX_DISTANCE_M = 1.2192;
 const BOUNDARY_MATCH_TOLERANCE = 0.2;
 const BOUNDARY_CLOSE_MATCH_TOLERANCE = 0.1;
 
+// A reflection also cancels at 3 and 5 times its first null: there the
+// boundary is 3 or 5 quarter wavelengths away
+const LATER_NULL_ORDERS = [3, 5];
+const ORDINALS: Record<number, string> = { 3: 'third', 5: 'fifth' };
+
 export type BoundaryName = 'wall_behind_speaker' | 'side_wall' | 'floor' | 'ceiling';
 
 const BOUNDARY_NAMES: BoundaryName[] = ['wall_behind_speaker', 'side_wall', 'floor', 'ceiling'];
@@ -58,6 +63,7 @@ export interface SBIRClassification {
   status: SBIRStatus;
   confidence: ConfidenceLevel;
   estimated_boundary_distance_m?: number;
+  /** The measured boundary that fits: the cause when confirmed, a lead when a candidate */
   matched_boundary?: BoundaryName;
   /** Other explanations that fit the same null */
   alternatives: string[];
@@ -140,6 +146,24 @@ export function classifySBIR(null_: DetectedNull, context: DiagnosisContext = {}
     };
   }
 
+  // Not a first null of any measured boundary. It can still be a later null
+  // of one, which the response alone cannot confirm.
+  for (const order of LATER_NULL_ORDERS) {
+    const boundary = supplied.find(name =>
+      Math.abs(measured(name)! - order * quarterWavelength) / (order * quarterWavelength) <= BOUNDARY_MATCH_TOLERANCE);
+
+    if (boundary) {
+      return {
+        status: 'candidate',
+        confidence: 'low',
+        estimated_boundary_distance_m: quarterWavelength,
+        matched_boundary: boundary,
+        alternatives: ['room mode dip'],
+        explanation: `Null at ${frequency} could be the ${ORDINALS[order]} null of the reflection from the ${BOUNDARY_LABELS[boundary]} (${formatDistance(measured(boundary)!, unit)} away, first null near ${(null_.frequency_hz / order).toFixed(0)} Hz), and fits a room mode dip equally well`
+      };
+    }
+  }
+
   const checked = supplied
     .map(name => `${BOUNDARY_LABELS[name]} ${formatDistance(measured(name)!, unit)}`)
     .join(', ');
@@ -189,6 +213,18 @@ export function describeNull(null_: DetectedNull, context: DiagnosisContext = {}
       action: `Change the distance between the speaker and the ${boundary}: that distance sets the ${frequency} null. Closer moves the null up in frequency, further away moves it down. Re-measure to confirm it moved`,
       reason: sbir.explanation,
       expected_improvement: 'Moves the null out of the way rather than filling it (nulls cannot be boosted with EQ); typically changes its depth at the listening position by 3-10 dB',
+      sbir
+    };
+  }
+
+  if (sbir.status === 'candidate' && sbir.matched_boundary) {
+    // A later null of a measured boundary's reflection: the move itself is the test
+    return {
+      category: 'sbir_candidate',
+      confidence: 'low',
+      action: `Change the distance between the speaker and the ${BOUNDARY_LABELS[sbir.matched_boundary]} and re-measure. If the ${frequency} null moves with it, it is boundary interference (SBIR); if it stays put, treat it as a room mode dip and try moving the listening position instead`,
+      reason: sbir.explanation,
+      expected_improvement: 'Identifies the cause first: a boundary null responds to speaker distance, a room mode dip to listening or speaker position',
       sbir
     };
   }

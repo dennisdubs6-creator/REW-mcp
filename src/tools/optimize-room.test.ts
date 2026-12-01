@@ -266,18 +266,37 @@ describe('executeOptimizeRoom - validate_adjustment', () => {
     expect(result.message).toContain('pre_measurement_id');
   });
 
-  it('should require target_frequency_hz and target_category', async () => {
-    const result = await executeOptimizeRoom({
-      action: 'validate_adjustment',
+  it('should require target_category, and target_frequency_hz for a peak or null', async () => {
+    const base = {
+      action: 'validate_adjustment' as const,
       measurement_id: 'post-measurement',
       pre_measurement_id: 'pre-measurement'
-      // Missing target_frequency_hz and target_category
+    };
+
+    const noCategory = await executeOptimizeRoom(base);
+    expect(noCategory.status).toBe('error');
+    expect(noCategory.error_type).toBe('validation_error');
+    expect(noCategory.message).toContain('target_category');
+
+    const noFrequency = await executeOptimizeRoom({ ...base, target_category: 'peak' });
+    expect(noFrequency.status).toBe('error');
+    expect(noFrequency.error_type).toBe('validation_error');
+    expect(noFrequency.message).toContain('target_frequency_hz');
+  });
+
+  it('should take an L/R recommendation back as it was given, with issue_frequency_hz 0', async () => {
+    mockMeasurementStoreGet.mockReturnValue(createMockMeasurement(4, 'any'));
+
+    const result = await executeOptimizeRoom({
+      action: 'validate_adjustment',
+      measurement_id: 'post',
+      pre_measurement_id: 'pre',
+      target_frequency_hz: 0,
+      target_category: 'lr_symmetry'
     });
 
-    expect(result.status).toBe('error');
-    expect(result.error_type).toBe('validation_error');
-    expect(result.message).toContain('target_frequency_hz');
-    expect(result.message).toContain('target_category');
+    expect(result.status).toBe('success');
+    expect((result.data as { improvement_type: string }).improvement_type).toBe('not_validated');
   });
 
   it('should return improvement_type and next_action', async () => {
