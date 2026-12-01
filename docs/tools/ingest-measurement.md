@@ -66,11 +66,11 @@ Parses and stores REW measurement data for subsequent analysis.
             "description": "Type of data in the measurement"
           },
           "frequency_range_hz": {
-            "type": "array",
+            "type": ["array", "null"],
             "items": { "type": "number" },
             "minItems": 2,
             "maxItems": 2,
-            "description": "Frequency range as [min, max]"
+            "description": "Frequency range as [min, max]; null without a frequency response"
           },
           "data_points": {
             "type": "integer",
@@ -89,8 +89,8 @@ Parses and stores REW measurement data for subsequent analysis.
             "description": "Whether impulse response data is included"
           },
           "overall_level_db": {
-            "type": "number",
-            "description": "Average SPL level"
+            "type": ["number", "null"],
+            "description": "Average SPL level; null without a frequency response"
           },
           "impulse_response": {
             "type": "object",
@@ -113,7 +113,7 @@ Parses and stores REW measurement data for subsequent analysis.
       },
       "quick_stats": {
         "type": "object",
-        "description": "Band averages; the variance_* keys hold the band range (max - min SPL), not a statistical variance",
+        "description": "Band averages; the range_* keys hold the band range (max - min SPL). Without a frequency response: { status: \"not_measured\", reason } instead",
         "properties": {
           "bass_avg_db": { "type": "number" },
           "midrange_avg_db": { "type": "number" },
@@ -259,15 +259,17 @@ REW's own broadband figure, recorded only and not graded from.
 ### Step 1: Format Detection and Parsing
 
 The export is recognised as an impulse response (REW's impulse-response
-header) or a frequency response. See [file-formats.md](../file-formats.md)
+header) or a frequency response. A `Freq … SPL` column header makes it a
+frequency response whatever its comments mention. See [file-formats.md](../file-formats.md)
 for the formats. An export that matches neither is parsed as a frequency
 response with an `unknown_format` warning and `low` confidence.
 
 ### Step 2: Reject Unusable Data
 
 The tool returns `parse_error` when the export holds no usable data: no
-frequency-response points, no impulse-response samples, or an impulse
-response whose samples are all zero.
+frequency-response points, no impulse-response samples, an impulse response
+whose samples are all zero, or one whose time column implies a sample rate
+outside 8-768 kHz (the column is not time in seconds).
 
 ### Step 3: Data Quality Warnings
 
@@ -292,7 +294,9 @@ Impulse-response exports can carry `assumed_sample_rate`,
 20-200 Hz, 200-2000 Hz and 2-20 kHz. Despite their names, the
 `range_20_200hz_db`, `range_200_2000hz_db` and
 `range_2000_20000hz_db` keys hold the band range (max − min SPL) of the
-same bands. An impulse-response-only export has all quick stats at 0.
+same bands. An impulse-response-only export measured no level: `quick_stats` is
+`{ "status": "not_measured", "reason" }`, and `summary.frequency_range_hz` and
+`summary.overall_level_db` are `null`.
 
 ### Step 5: Store Measurement
 
@@ -393,7 +397,7 @@ When the export gives no sample rate (a one-column file without its `Sample inte
 
 | Error Type | Cause | User Action |
 |------------|-------|-------------|
-| `parse_error` | No usable data: zero frequency-response points, zero impulse-response samples, or an all-zero impulse response | Re-export from REW as text |
+| `parse_error` | No usable data: zero frequency-response points, zero impulse-response samples, an all-zero impulse response, or a time column that implies a sample rate outside 8-768 kHz | Re-export from REW as text |
 | `validation_error` | Empty `file_contents` or invalid metadata values | Check speaker_id and condition values |
 
 Too few points (fewer than 10) or non-increasing frequencies are not errors:

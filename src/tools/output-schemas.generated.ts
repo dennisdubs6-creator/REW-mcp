@@ -33,19 +33,27 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
             ]
           },
           "frequency_range_hz": {
-            "type": "array",
-            "items": {
-              "anyOf": [
-                {
-                  "type": "number"
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
                 },
-                {
-                  "type": "number"
-                }
-              ]
-            },
-            "minItems": 2,
-            "maxItems": 2
+                "minItems": 2,
+                "maxItems": 2
+              }
+            ],
+            "description": "Null without a frequency response."
           },
           "data_points": {
             "type": "number"
@@ -60,7 +68,15 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
             "type": "boolean"
           },
           "overall_level_db": {
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "description": "Null without a frequency response."
           },
           "impulse_response": {
             "type": "object",
@@ -109,7 +125,27 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
         ]
       },
       "quick_stats": {
-        "$ref": "#/$defs/QuickStats"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/QuickStats"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "const": "not_measured"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "reason"
+            ]
+          }
+        ],
+        "description": "`not_measured` (no figure) without a frequency response."
       },
       "data_quality": {
         "$ref": "#/$defs/DataQuality"

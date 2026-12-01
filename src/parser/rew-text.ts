@@ -52,11 +52,27 @@ function splitDataLine(trimmed: string, expectMultiColumn: boolean): string[] {
   return [trimmed];
 }
 
+/** A frequency-response column header: `Freq(Hz) SPL(dB) …`, starred or not, in any delimiter. */
+const FREQUENCY_COLUMNS = /^\*?\s*freq(?:uency)?\s*(?:[([]\s*hz\s*[)\]])?[\s,;]+(?:spl|mag|level|db)/i;
+
+/** True when the lines above the first data line name frequency and level columns. */
+function hasFrequencyColumns(lines: string[]): boolean {
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (FREQUENCY_COLUMNS.test(line)) return true;
+    if (line && !line.startsWith('*') && !isNaN(parseNumber(splitDataLine(line, false)[0]))) return false;
+  }
+  return false;
+}
+
 /**
- * Detect the format of a REW export file
+ * Detect the format of a REW export file. A `Freq … SPL` column header decides:
+ * a comment may mention an impulse response in a frequency-response export.
  */
 export function detectFormat(content: string): 'frequency_response' | 'impulse_response' | 'unknown' {
   const allLines = content.split(/\r?\n/);
+  if (hasFrequencyColumns(allLines)) return 'frequency_response';
+
   const headerLines = allLines.slice(0, 30);
 
   let sawSampleRate = false;
@@ -367,7 +383,8 @@ function snapSampleRate(rawRate: number): number {
   return snapped ?? Math.round(rawRate);
 }
 
-function isPlausibleSampleRate(rate: number): boolean {
+/** True for a sample rate an audio measurement can have. */
+export function isPlausibleSampleRate(rate: number): boolean {
   return rate >= 8000 && rate <= 768000;
 }
 
@@ -416,6 +433,10 @@ function readHeaderField(text: string, header: ImpulseResponseHeader): boolean {
  * Sample rate, peak index and start time come from the header when present.
  * Without a header rate, Format B derives it from its timestamps and Format A
  * assumes 48 kHz, recording `sample_rate_source: 'assumed'` and a warning.
+ *
+ * Timestamps can imply a rate no audio measurement has (the first column is
+ * not time in seconds). It is returned unrounded, as they give it; ingest
+ * rejects it (`isPlausibleSampleRate`).
  */
 export function parseImpulseResponse(content: string): {
   impulse_response: ParsedImpulseResponse;
@@ -474,7 +495,7 @@ export function parseImpulseResponse(content: string): {
       const headerAgrees = header.sampleRateHz !== undefined &&
         Math.abs(rawRate - header.sampleRateHz) / header.sampleRateHz <= 0.02;
       if (!headerAgrees) {
-        sample_rate_hz = snapSampleRate(rawRate);
+        sample_rate_hz = isPlausibleSampleRate(rawRate) ? snapSampleRate(rawRate) : rawRate;
         sample_rate_source = 'timestamps';
       }
     }

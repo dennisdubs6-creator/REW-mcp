@@ -619,12 +619,14 @@ export interface IngestResult {
   measurement_id: string;
   summary: {
     data_type: 'frequency_response' | 'impulse_response' | 'combined';
-    frequency_range_hz: [number, number];
+    /** Null without a frequency response. */
+    frequency_range_hz: [number, number] | null;
     data_points: number;
     points_per_octave?: number;
     has_phase_data: boolean;
     has_impulse_data: boolean;
-    overall_level_db: number;
+    /** Null without a frequency response. */
+    overall_level_db: number | null;
     /** Present when the export held an impulse response. */
     impulse_response?: {
       sample_count: number;
@@ -635,7 +637,8 @@ export interface IngestResult {
       duration_s: number;
     };
   };
-  quick_stats: QuickStats;
+  /** `not_measured` (no figure) without a frequency response. */
+  quick_stats: QuickStats | { status: 'not_measured'; reason: string };
   data_quality: DataQuality;
   parsed_file_metadata: ParsedFileMetadata;
   /** Per octave band from the impulse response's tail; `not_measured` (no figure) without an impulse response. */
