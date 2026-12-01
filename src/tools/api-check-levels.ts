@@ -132,6 +132,75 @@ async function readTestSignal(client: REWApiClient): Promise<ApiCheckLevelsResul
   }
 }
 
+/** Stop monitoring after a failure: a second error here must not hide the first. */
+async function stopAfterFailure(client: REWApiClient): Promise<void> {
+  try {
+    await client.stopInputLevelMonitoring();
+  } catch {
+    // The failure being reported is the one that matters
+  }
+}
+
+/** Start monitoring, read the levels and grade them. The caller stops the monitoring. */
+async function readAndGradeLevels(client: REWApiClient, targetRms: number): Promise<ToolResponse<ApiCheckLevelsResult>> {
+  // Start input level monitoring
+  await client.startInputLevelMonitoring();
+
+  // Get input levels
+  const levels = await client.getInputLevels('dBFS');
+
+  if (!levels || levels.rms_levels.length === 0 || levels.peak_levels.length === 0) {
+    return {
+      status: 'error',
+      error_type: 'api_error',
+      message: 'Failed to read input levels. Monitoring may not have started or no audio device is active.',
+      suggestion: 'Check that REW has an input device selected via rew_api_audio'
+    };
+  }
+
+  // Calculate average RMS and max peak across channels
+  const avgRms = levels.rms_levels.reduce((sum, val) => sum + val, 0) / levels.rms_levels.length;
+  const maxPeak = Math.max(...levels.peak_levels);
+
+  // Determine zone
+  const testSignal = await readTestSignal(client);
+  const zone = determineLevelZone(avgRms, maxPeak, testSignal);
+
+  // Generate feedback
+  const feedback = generateFeedback(zone, avgRms, targetRms, testSignal);
+
+  // Check for channel mismatch
+  // Noise floors of two inputs say nothing about their balance
+  const mismatchWarning = zone === 'NO_TEST_SIGNAL' ? undefined : checkChannelMismatch(levels.rms_levels);
+  if (mismatchWarning) {
+    feedback.warning = mismatchWarning;
+  }
+
+  // Determine if measurement should be blocked (SETV-02, SETV-03)
+  const shouldBlock = zone === 'CLIPPING' || zone === 'VERY_LOW';
+
+  return {
+    status: 'success',
+    data: {
+      zone,
+      should_block_measurement: shouldBlock,
+      test_signal: testSignal,
+      levels: {
+        rms_db: avgRms,
+        peak_db: maxPeak,
+        channel_count: levels.rms_levels.length,
+        rms_per_channel: levels.rms_levels,
+        peak_per_channel: levels.peak_levels
+      },
+      feedback: {
+        status: feedback.status,
+        recommendation: feedback.recommendation,
+        warning: feedback.warning
+      }
+    }
+  };
+}
+
 /**
  * Execute API check levels tool
  */
@@ -151,68 +220,19 @@ export async function executeApiCheckLevels(input: ApiCheckLevelsInput): Promise
 
     const targetRms = validated.target_rms ?? -12;
 
+    let response: ToolResponse<ApiCheckLevelsResult>;
     try {
-      // Start input level monitoring
-      await client.startInputLevelMonitoring();
-
-      // Get input levels
-      const levels = await client.getInputLevels('dBFS');
-
-      if (!levels || levels.rms_levels.length === 0 || levels.peak_levels.length === 0) {
-        return {
-          status: 'error',
-          error_type: 'api_error',
-          message: 'Failed to read input levels. Monitoring may not have started or no audio device is active.',
-          suggestion: 'Check that REW has an input device selected via rew_api_audio'
-        };
-      }
-
-      // Calculate average RMS and max peak across channels
-      const avgRms = levels.rms_levels.reduce((sum, val) => sum + val, 0) / levels.rms_levels.length;
-      const maxPeak = Math.max(...levels.peak_levels);
-
-      // Determine zone
-      const testSignal = await readTestSignal(client);
-      const zone = determineLevelZone(avgRms, maxPeak, testSignal);
-
-      // Generate feedback
-      const feedback = generateFeedback(zone, avgRms, targetRms, testSignal);
-
-      // Check for channel mismatch
-      // Noise floors of two inputs say nothing about their balance
-      const mismatchWarning = zone === 'NO_TEST_SIGNAL' ? undefined : checkChannelMismatch(levels.rms_levels);
-      if (mismatchWarning) {
-        feedback.warning = mismatchWarning;
-      }
-
-      // Determine if measurement should be blocked (SETV-02, SETV-03)
-      const shouldBlock = zone === 'CLIPPING' || zone === 'VERY_LOW';
-
-      return {
-        status: 'success',
-        data: {
-          zone,
-          should_block_measurement: shouldBlock,
-          test_signal: testSignal,
-          levels: {
-            rms_db: avgRms,
-            peak_db: maxPeak,
-            channel_count: levels.rms_levels.length,
-            rms_per_channel: levels.rms_levels,
-            peak_per_channel: levels.peak_levels
-          },
-          feedback: {
-            status: feedback.status,
-            recommendation: feedback.recommendation,
-            warning: feedback.warning
-          }
-        }
-      };
-
-    } finally {
-      // Always stop monitoring in cleanup
+      response = await readAndGradeLevels(client, targetRms);
+    } catch (error) {
+      await stopAfterFailure(client);
+      throw error;
+    }
+    if (response.status === 'error') {
+      await stopAfterFailure(client);
+    } else {
       await client.stopInputLevelMonitoring();
     }
+    return response;
 
   } catch (error) {
     if (error instanceof z.ZodError) {
