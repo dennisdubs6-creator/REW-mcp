@@ -130,7 +130,7 @@ describe('executeApiMeasurementSession', () => {
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('validation_error');
       expect(result.message).toContain('channel required');
-      expect(result.suggestion).toContain('left, right, or sub');
+      expect(result.suggestion).toContain('left, right, sub, or combined');
     });
 
     it('should return session_error when session not found', async () => {
@@ -146,21 +146,28 @@ describe('executeApiMeasurementSession', () => {
       expect(result.suggestion).toContain('get_status');
     });
 
-    it('should validate sequence transitions', async () => {
+    it('should take the channels in any order', async () => {
+      mockClient.setMeasureNotes.mockResolvedValue(true);
+      mockClient.setBlockingMode.mockResolvedValue(true);
+      mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
+      mockClient.listMeasurements
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ uuid: 'right-uuid' }]);
+
       const session = await executeApiMeasurementSession({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      // Try to measure right before left (invalid)
+      // Right before left
       const result = await executeApiMeasurementSession({
         action: 'measure',
         session_id: sessionId,
         channel: 'right'
       });
 
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('sequence_error');
-      expect(result.message).toContain('Invalid measurement sequence');
-      expect(result.suggestion).toContain('measuring_left');
+      expect(result.status).toBe('success');
+      expect(result.data?.sequence_step).toBe('measuring_right');
+      expect(result.data?.missing_channels).toEqual(['left']);
+      expect(result.data?.current_measurements?.right?.uuid).toBe('right-uuid');
     });
 
     it('should set measurement name before measuring', async () => {
@@ -275,11 +282,12 @@ describe('executeApiMeasurementSession', () => {
 
       expect(result.status).toBe('success');
       expect(result.data?.message).toContain('Measurement complete');
-      expect(result.data?.guidance).toBeTruthy();
-      expect(result.data?.next_step).toBe('measuring_right');
+      expect(result.data?.guidance).toContain('Still needed: right');
+      // One more speaker completes the session
+      expect(result.data?.next_step).toBe('complete');
     });
 
-    it('should return license_error with manual-measure guidance when Pro is required', async () => {
+    it('should wait for a manual sweep, not fail, when Pro is required', async () => {
       mockClient.setMeasureNotes.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.listMeasurements.mockResolvedValue([]);
@@ -298,11 +306,12 @@ describe('executeApiMeasurementSession', () => {
         channel: 'left'
       });
 
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('license_error');
-      expect(result.message).toContain('manually');
-      expect(result.message).toContain('continue');
-      expect(result.suggestion).toContain('roomeqwizard.com');
+      expect(result.status).toBe('success');
+      expect(result.data?.message).toContain('manually');
+      expect(result.data?.message).toContain('rew_api_measurement_session with action adopt');
+      expect(result.data?.awaiting_manual_sweep).toEqual(['left']);
+      expect(result.data?.measurements).toEqual([]);
+      expect(result.data?.sequence_step).toBe('idle');
     });
 
     it('should set sequence_step to complete after subwoofer measurement', async () => {
@@ -354,8 +363,16 @@ describe('executeApiMeasurementSession', () => {
       expect(result.data?.next_step).toBeNull();
     });
 
-    it('should return api_error when setMeasureNotes fails', async () => {
+    it('should reach the manual-sweep path when REW refuses even the measurement label', async () => {
+      // A REW without a Pro licence answers 401 to POST /measure/notes as well as to the sweep
       mockClient.setMeasureNotes.mockResolvedValue(false);
+      mockClient.setBlockingMode.mockResolvedValue(true);
+      mockClient.listMeasurements.mockResolvedValue([]);
+      mockClient.executeMeasureCommand.mockResolvedValue({
+        success: false,
+        status: 401,
+        proLicenseRequired: true
+      });
 
       const session = await executeApiMeasurementSession({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
@@ -366,9 +383,8 @@ describe('executeApiMeasurementSession', () => {
         channel: 'left'
       });
 
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('api_error');
-      expect(result.message).toContain('Failed to set measurement notes');
+      expect(result.status).toBe('success');
+      expect(result.data?.awaiting_manual_sweep).toEqual(['left']);
     });
 
     it('should return api_error when setBlockingMode fails', async () => {
@@ -644,7 +660,7 @@ describe('executeApiMeasurementSession', () => {
       });
       expect(leftResult.status).toBe('success');
       expect(leftResult.data?.sequence_step).toBe('measuring_left');
-      expect(leftResult.data?.next_step).toBe('measuring_right');
+      expect(leftResult.data?.next_step).toBe('complete');
       expect(leftResult.data?.measurements).toHaveLength(1);
 
       // Measure right
@@ -658,8 +674,10 @@ describe('executeApiMeasurementSession', () => {
         channel: 'right'
       });
       expect(rightResult.status).toBe('success');
-      expect(rightResult.data?.sequence_step).toBe('measuring_right');
-      expect(rightResult.data?.next_step).toBe('measuring_sub');
+      // Left plus right is a complete session; the sub is optional
+      expect(rightResult.data?.sequence_step).toBe('complete');
+      expect(rightResult.data?.next_step).toBeNull();
+      expect(rightResult.data?.missing_channels).toEqual([]);
       expect(rightResult.data?.measurements).toHaveLength(2);
 
       // Measure sub
@@ -688,6 +706,176 @@ describe('executeApiMeasurementSession', () => {
       });
       expect(stopResult.status).toBe('success');
       expect(stopResult.data?.measurements).toHaveLength(3);
+    });
+  });
+
+  describe('sessions that match real use', () => {
+    const LEFT_1 = { uuid: 'left-1', title: 'Left take 1' };
+    const LEFT_2 = { uuid: 'left-2', title: 'Left take 2' };
+    const RIGHT_1 = { uuid: 'right-1', title: 'Right take 1' };
+
+    let sessionId: string;
+
+    beforeEach(async () => {
+      mockGetActiveApiClient.mockReturnValue(mockClient as any);
+      mockClient.setMeasureNotes.mockResolvedValue(true);
+      mockClient.setBlockingMode.mockResolvedValue(true);
+      mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
+      sessionId = (await executeApiMeasurementSession({ action: 'start_session' })).data?.session_id || '';
+    });
+
+    const measure = (channel: 'left' | 'right' | 'sub' | 'combined') =>
+      executeApiMeasurementSession({ action: 'measure', session_id: sessionId, channel });
+    const adopt = (channel: 'left' | 'right' | 'sub' | 'combined', measurement_uuid?: string) =>
+      executeApiMeasurementSession({ action: 'adopt', session_id: sessionId, channel, measurement_uuid });
+    // REW's measurement list before and after one call
+    const rewHolds = (...lists: Array<Array<{ uuid: string; title?: string }>>) => {
+      mockClient.listMeasurements.mockReset();
+      for (const list of lists) mockClient.listMeasurements.mockResolvedValueOnce(list);
+    };
+    const noProLicence = () => mockClient.executeMeasureCommand.mockResolvedValue(
+      { success: false, status: 401, proLicenseRequired: true });
+
+    it('re-measures a channel: the new take is current and the old one stays in the history', async () => {
+      rewHolds([], [LEFT_1]);
+      await measure('left');
+      rewHolds([LEFT_1], [LEFT_1, LEFT_2]);
+      const result = await measure('left');
+
+      expect(result.status).toBe('success');
+      expect(result.data?.measurements?.map(m => m.uuid)).toEqual(['left-1', 'left-2']);
+      expect(result.data?.current_measurements?.left?.uuid).toBe('left-2');
+      expect(result.data?.sequence_step).toBe('measuring_left');
+    });
+
+    it('finds the new sweep by UUID, wherever REW lists it', async () => {
+      // The new measurement is not the last entry
+      rewHolds([RIGHT_1], [LEFT_1, RIGHT_1]);
+      const result = await measure('left');
+
+      expect(result.data?.current_measurements?.left?.uuid).toBe('left-1');
+    });
+
+    it('records nothing when the sweep ran but no new measurement appeared', async () => {
+      rewHolds([RIGHT_1], [RIGHT_1]);
+      const result = await measure('left');
+
+      expect(result.status).toBe('error');
+      expect(result.error_type).toBe('measurement_not_verified');
+
+      const status = await executeApiMeasurementSession({ action: 'get_status', session_id: sessionId });
+      expect(status.data?.measurements).toEqual([]);
+      expect(status.data?.sequence_step).toBe('idle');
+    });
+
+    it('holds a combined measurement without needing it', async () => {
+      rewHolds([], [{ uuid: 'combined-1' }]);
+      const result = await measure('combined');
+
+      expect(result.status).toBe('success');
+      expect(result.data?.current_measurements?.combined?.uuid).toBe('combined-1');
+      expect(result.data?.missing_channels).toEqual(['left', 'right']);
+    });
+
+    it('adopts the one sweep the user ran after REW refused the API sweep', async () => {
+      noProLicence();
+      rewHolds([RIGHT_1]);
+      const refused = await measure('left');
+      expect(refused.data?.awaiting_manual_sweep).toEqual(['left']);
+
+      // The user has swept by hand
+      rewHolds([RIGHT_1, LEFT_1]);
+      const result = await adopt('left');
+
+      expect(result.status).toBe('success');
+      expect(result.data?.current_measurements?.left).toMatchObject({ uuid: 'left-1', name: 'Left take 1', source: 'adopted' });
+      expect(result.data?.awaiting_manual_sweep).toEqual([]);
+      expect(result.data?.sequence_step).toBe('measuring_left');
+    });
+
+    it('completes a whole session without a Pro licence and without a sub', async () => {
+      noProLicence();
+      rewHolds([]);
+      await measure('left');
+      rewHolds([LEFT_1]);
+      await adopt('left');
+
+      rewHolds([LEFT_1]);
+      await measure('right');
+      rewHolds([LEFT_1, RIGHT_1]);
+      const result = await adopt('right');
+
+      expect(result.data?.sequence_step).toBe('complete');
+      expect(result.data?.missing_channels).toEqual([]);
+      expect(result.data?.measurements?.map(m => `${m.channel}:${m.uuid}`)).toEqual(['left:left-1', 'right:right-1']);
+    });
+
+    it('does not adopt before the sweep has appeared', async () => {
+      noProLicence();
+      rewHolds([RIGHT_1]);
+      await measure('left');
+
+      rewHolds([RIGHT_1]);
+      const result = await adopt('left');
+
+      expect(result.status).toBe('error');
+      expect(result.error_type).toBe('no_new_measurement');
+    });
+
+    it('asks which one when several sweeps appeared, and adopts the one named', async () => {
+      noProLicence();
+      rewHolds([]);
+      await measure('left');
+
+      rewHolds([LEFT_1, LEFT_2]);
+      const ambiguous = await adopt('left');
+      expect(ambiguous.status).toBe('error');
+      expect(ambiguous.error_type).toBe('ambiguous_measurement');
+      expect(ambiguous.message).toContain('Left take 1 (left-1)');
+      expect(ambiguous.message).toContain('Left take 2 (left-2)');
+
+      rewHolds([LEFT_1, LEFT_2]);
+      const result = await adopt('left', 'left-2');
+      expect(result.status).toBe('success');
+      expect(result.data?.current_measurements?.left?.uuid).toBe('left-2');
+    });
+
+    it('does not offer a sweep another channel already took', async () => {
+      noProLicence();
+      rewHolds([]);
+      await measure('left');
+      rewHolds([]);
+      await measure('right');
+
+      // Both sweeps are in REW; left is named, right is then the only one left
+      rewHolds([LEFT_1, RIGHT_1]);
+      await adopt('left', 'left-1');
+      rewHolds([LEFT_1, RIGHT_1]);
+      const result = await adopt('right');
+
+      expect(result.status).toBe('success');
+      expect(result.data?.current_measurements?.right?.uuid).toBe('right-1');
+    });
+
+    it('adopts an existing measurement by UUID without a measure call first', async () => {
+      rewHolds([LEFT_1, RIGHT_1]);
+      const result = await adopt('right', 'right-1');
+
+      expect(result.status).toBe('success');
+      expect(result.data?.current_measurements?.right?.uuid).toBe('right-1');
+    });
+
+    it('rejects a UUID REW does not hold, and an adopt with nothing waiting', async () => {
+      rewHolds([LEFT_1]);
+      const unknown = await adopt('left', 'not-in-rew');
+      expect(unknown.status).toBe('error');
+      expect(unknown.error_type).toBe('measurement_not_found');
+
+      rewHolds([LEFT_1]);
+      const nothingWaiting = await adopt('left');
+      expect(nothingWaiting.status).toBe('error');
+      expect(nothingWaiting.error_type).toBe('validation_error');
+      expect(nothingWaiting.message).toContain('Nothing is waiting to be adopted for left');
     });
   });
 });

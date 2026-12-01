@@ -5,7 +5,7 @@
  * URI scheme: session://{session_id}
  */
 
-import { getSession, listActiveSessions, type SessionState } from '../session/index.js';
+import { getSession, listActiveSessions, type SessionChannel, type SessionState } from '../session/index.js';
 
 /**
  * Session resource data format (without full FR data)
@@ -17,7 +17,7 @@ export interface SessionResourceData {
   measurements: Array<{
     uuid?: string;
     name: string;
-    channel: 'left' | 'right' | 'sub';
+    channel: SessionChannel;
     timestamp: number;
   }>;
   target_spl?: number;

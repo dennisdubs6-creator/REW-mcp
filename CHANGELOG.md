@@ -22,12 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `speaker_boundary_distances` on `rew_analyze_room` and `rew_optimize_room`: measured distances from the speaker to the wall behind it, the side wall, floor and ceiling. A null whose quarter wavelength matches one is confirmed as boundary interference (SBIR), naming the boundary.
 - `validate_adjustment` can answer `not_validated`, and reports `band_hz`, `pre_frequency_hz`, `post_frequency_hz`, `moved_to_hz` and `new_issues` for peaks and nulls.
+- `rew_api_measurement_session` has an `adopt` action and a `combined` channel, and every result reports `current_measurements`, `missing_channels` and `awaiting_manual_sweep`.
 
 ### Changed
 
 - **Breaking:** a null is no longer declared SBIR from the frequency response alone. `sbir_classification` has `status` (`confirmed`, `candidate`, `ruled_out`, `not_applicable`) and `alternatives` instead of `is_sbir`; `rew_optimize_room` reports `sbir_candidate` until a measured boundary distance confirms it, and the advice for a candidate is the check that settles it rather than a move.
 - Peaks and nulls are detected on a 1/12 octave smoothed copy of the response, each reported once, and `rew_analyze_room` / `rew_optimize_room` diagnose them from 20 to 300 Hz only.
 - A null's depth is measured against the octave either side of it (was 0.3 octave).
+- **Breaking:** a measurement session no longer enforces left, then right, then sub. Channels are measured in any order and can be measured again; left plus right is a complete session. Without a REW Pro licence `measure` returns success with the channel under `awaiting_manual_sweep` (was a `license_error`), and `adopt` takes the sweep the user runs by hand.
 
 ### Fixed
 
@@ -42,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The room dimensions given to `rew_optimize_room` were never used: a peak on an axial room mode is now a `room_modes` issue, with advice along that mode's axis (the 38% starting point for a length mode only; one axis at a time when modes of two axes coincide).
 - `validate_adjustment` rejected an L/R or sub recommendation passed back as given, because its `issue_frequency_hz` is 0. A frequency is now needed for a peak or null only.
 - Analysis after a capture failed with "measurement not found": sessions and `rew_api_list_measurements` hand out REW UUIDs, and the analysis tools only knew store IDs.
+- On a REW without a Pro licence a measurement session failed with "Failed to set measurement notes" before it ever reached the manual-sweep path: REW refuses the label for the next sweep with the same HTTP 401 as the sweep. The label is now best effort.
+- A measurement session found a new sweep by counting measurements and taking the last one in REW's list, and moved on even when no new measurement had appeared. It now compares UUIDs and records nothing it cannot identify.
 - `/rew:optimize` no longer needs a measurement session, and re-measures with `rew_api_measure_workflow` (a session takes each channel only once).
 
 ## [1.0.0] - 2026-01-22

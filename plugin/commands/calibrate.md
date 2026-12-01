@@ -48,17 +48,19 @@ Once calibrated, call `rew_api_calibrate_spl` with action `stop`.
 
 Call `rew_api_measurement_session` with action `start_session` and notes describing this calibration session.
 
-For each channel in order (left, right, sub):
+For each channel (left, right, then sub if there is one):
 1. Tell the user which speaker to solo or which output to route.
 2. Call `rew_api_measurement_session` with action `measure` and the appropriate `channel` value (`left`, `right`, or `sub`).
-3. Report the measurement result and any guidance returned.
-4. Call `rew_api_measurement_session` with action `get_status` to confirm the measurement was captured.
+3. If the result lists the channel under `awaiting_manual_sweep`, REW has no Pro licence and cannot sweep on request. Relay the instructions in `message`, wait for the user to run exactly one sweep in REW, then call `rew_api_measurement_session` with action `adopt` and the same `channel`. If it reports several new measurements, ask which one is the sweep and call `adopt` again with its `measurement_uuid`.
+4. Report the measurement result and any guidance returned. The channel's entry in `current_measurements` holds the REW `uuid`.
 
-If the user does not have a subwoofer, skip the sub measurement. Ask before assuming.
+A channel can be measured again at any time (for example after a bad sweep); the latest measurement is the current one.
+
+If the user does not have a subwoofer, skip the sub measurement: left plus right is a complete session. Ask before assuming.
 
 ## Step 6: Analyze Room
 
-Call `rew_analyze_room` with the REW UUIDs the session recorded for each channel (the `uuid` of each entry in the session's `measurements`). The analysis tools take REW UUIDs directly. Provide:
+Call `rew_analyze_room` with the REW UUIDs the session holds for each channel (the `uuid` of each entry in `current_measurements`). The analysis tools take REW UUIDs directly. Provide:
 - `measurement_id`: the primary (combined or left) measurement
 - `left_measurement_id` and `right_measurement_id` for L/R symmetry analysis
 - `sub_measurement_id` if a sub was measured

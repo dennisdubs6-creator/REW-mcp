@@ -1,95 +1,106 @@
 /**
- * State machine for L/R/Sub measurement sequence enforcement.
+ * Progress of a measurement session.
  *
- * Ensures measurements are taken in the correct order:
- * idle -> Left -> Right -> Sub -> complete
- *
- * Prevents out-of-order measurements and provides user guidance.
+ * A session has one slot per channel. Channels can be measured in any order
+ * and measured again: the latest measurement of a channel is its current one,
+ * and earlier ones stay in the session's history. Left and right are needed
+ * for a complete session; sub and combined are optional.
  */
 
+import type { SessionChannel, SessionMeasurement, SessionState } from './session-state.js';
+
+export const SESSION_CHANNELS: SessionChannel[] = ['left', 'right', 'sub', 'combined'];
+
+const REQUIRED_CHANNELS: SessionChannel[] = ['left', 'right'];
+
 /**
- * Measurement sequence steps.
+ * A one-word summary of how far a session has got.
  */
 export type SequenceStep =
-  | 'idle'              // Session created, no measurements yet
-  | 'measuring_left'    // Left speaker measured
-  | 'measuring_right'   // Right speaker measured
-  | 'measuring_sub'     // Subwoofer measured
-  | 'complete';         // All measurements done
+  | 'idle'              // Nothing measured yet
+  | 'measuring_left'    // Left measured, right still needed
+  | 'measuring_right'   // Right measured, left still needed
+  | 'measuring_sub'     // Only the subwoofer measured so far
+  | 'complete';         // Left and right measured
 
 /**
- * Valid state transitions for the measurement sequence.
- * Each step can only transition to specific next steps.
+ * The current (latest) measurement of each channel.
  */
-export const validTransitions: Record<SequenceStep, SequenceStep[]> = {
-  idle: ['measuring_left'],
-  measuring_left: ['measuring_right'],
-  measuring_right: ['measuring_sub'],
-  measuring_sub: ['complete'],
-  complete: [], // No further transitions allowed
-};
-
-/**
- * Validates if a state transition is allowed.
- *
- * @param from - Current state
- * @param to - Desired next state
- * @throws Error if transition is invalid
- */
-export function validateTransition(from: SequenceStep, to: SequenceStep): void {
-  const validNext = validTransitions[from];
-
-  if (!validNext.includes(to)) {
-    const expected = validNext.length > 0
-      ? validNext.join(' or ')
-      : 'none (sequence complete)';
-
-    throw new Error(
-      `Invalid measurement sequence: Cannot go from '${from}' to '${to}'. Expected next step: ${expected}`
-    );
+export function currentMeasurements(
+  measurements: SessionMeasurement[]
+): Partial<Record<SessionChannel, SessionMeasurement>> {
+  const current: Partial<Record<SessionChannel, SessionMeasurement>> = {};
+  for (const measurement of measurements) {
+    current[measurement.channel] = measurement;
   }
+  return current;
 }
 
 /**
- * Gets the next expected step in the sequence.
- *
- * @param current - Current sequence step
- * @returns Next step, or null if sequence is complete
+ * Channels a complete session still needs.
  */
-export function getNextStep(current: SequenceStep): SequenceStep | null {
-  const validNext = validTransitions[current];
-  return validNext.length > 0 ? validNext[0] : null;
+export function missingChannels(measurements: SessionMeasurement[]): SessionChannel[] {
+  const current = currentMeasurements(measurements);
+  return REQUIRED_CHANNELS.filter(channel => !current[channel]);
+}
+
+export function sequenceStep(measurements: SessionMeasurement[]): SequenceStep {
+  const current = currentMeasurements(measurements);
+
+  if (current.left && current.right) return 'complete';
+  if (current.left) return 'measuring_left';
+  if (current.right) return 'measuring_right';
+  if (current.sub) return 'measuring_sub';
+  return 'idle';
 }
 
 /**
- * Gets user-friendly guidance for the current step.
- *
- * @param step - Current sequence step
- * @returns Guidance message for user
+ * The step that measuring the next needed channel leads to, or null when
+ * nothing more is needed.
  */
-export function getStepGuidance(step: SequenceStep): string {
-  switch (step) {
-    case 'idle':
-      return 'Ready to start. Measure Left speaker first.';
-    case 'measuring_left':
-      return 'Left speaker measured. Measure Right speaker next.';
-    case 'measuring_right':
-      return 'Left and Right measured. Measure Subwoofer next.';
-    case 'measuring_sub':
-      return 'All speakers measured. Sequence complete.';
-    case 'complete':
-      return 'Measurement sequence complete. Use stop_session to end.';
+export function getNextStep(measurements: SessionMeasurement[]): SequenceStep | null {
+  const missing = missingChannels(measurements);
+  if (missing.length === 0) return null;
+  return missing.length === 1 ? 'complete' : channelToStep(missing[0]);
+}
+
+/**
+ * User-facing guidance for where a session stands.
+ */
+export function getStepGuidance(session: Pick<SessionState, 'measurements' | 'pending_manual'>): string {
+  const current = currentMeasurements(session.measurements);
+  const measured = SESSION_CHANNELS.filter(channel => current[channel]);
+  const missing = missingChannels(session.measurements);
+  const optional = SESSION_CHANNELS.filter(channel => !REQUIRED_CHANNELS.includes(channel) && !current[channel]);
+  const awaiting = SESSION_CHANNELS.filter(channel => session.pending_manual?.[channel]);
+
+  const parts: string[] = [];
+
+  if (measured.length === 0) {
+    parts.push('Ready to start. Measure Left and Right, in either order.');
+  } else if (missing.length > 0) {
+    parts.push(`Measured: ${measured.join(', ')}. Still needed: ${missing.join(', ')}.`);
+  } else {
+    parts.push(`Measured: ${measured.join(', ')}. Left and right are in, so the session is complete; use stop_session to end it.`);
   }
+
+  if (optional.length > 0) {
+    parts.push(`Optional: ${optional.join(', ')}.`);
+  }
+
+  if (awaiting.length > 0) {
+    parts.push(`Waiting for a manual sweep of: ${awaiting.join(', ')}. After the sweep, call adopt for that channel.`);
+  }
+
+  parts.push('Any channel can be measured again.');
+
+  return parts.join(' ');
 }
 
 /**
- * Maps channel name to corresponding sequence step.
- * Helper for transition validation when recording measurements.
- *
- * @param channel - Channel being measured
- * @returns Corresponding sequence step
+ * The step a session is at once only this channel has been measured.
  */
-export function channelToStep(channel: 'left' | 'right' | 'sub'): SequenceStep {
+export function channelToStep(channel: SessionChannel): SequenceStep {
   switch (channel) {
     case 'left':
       return 'measuring_left';
@@ -97,5 +108,7 @@ export function channelToStep(channel: 'left' | 'right' | 'sub'): SequenceStep {
       return 'measuring_right';
     case 'sub':
       return 'measuring_sub';
+    case 'combined':
+      return 'idle';
   }
 }

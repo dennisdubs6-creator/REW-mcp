@@ -1,231 +1,128 @@
 /**
- * Unit tests for sequence state machine
- *
- * Tests L/R/Sub measurement sequence enforcement, transitions, and guidance.
- * Target: 80%+ line coverage of sequence-state-machine.ts
+ * Unit tests for session progress: per-channel slots, any order, re-measurable.
  */
 
 import { describe, it, expect } from 'vitest';
 import {
-  validateTransition,
+  currentMeasurements,
+  missingChannels,
+  sequenceStep,
   getNextStep,
   getStepGuidance,
   channelToStep,
-  type SequenceStep,
 } from './sequence-state-machine.js';
+import type { SessionChannel, SessionMeasurement } from './session-state.js';
 
-describe('sequence-state-machine', () => {
-  describe('validateTransition', () => {
-    describe('Valid transitions', () => {
-      it('should allow idle -> measuring_left', () => {
-        expect(() => validateTransition('idle', 'measuring_left')).not.toThrow();
-      });
+let clock = 0;
+const m = (channel: SessionChannel, uuid = `${channel}-${++clock}`): SessionMeasurement =>
+  ({ uuid, name: uuid, channel, timestamp: ++clock });
 
-      it('should allow measuring_left -> measuring_right', () => {
-        expect(() => validateTransition('measuring_left', 'measuring_right')).not.toThrow();
-      });
-
-      it('should allow measuring_right -> measuring_sub', () => {
-        expect(() => validateTransition('measuring_right', 'measuring_sub')).not.toThrow();
-      });
-
-      it('should allow measuring_sub -> complete', () => {
-        expect(() => validateTransition('measuring_sub', 'complete')).not.toThrow();
-      });
+describe('session progress', () => {
+  describe('currentMeasurements', () => {
+    it('is empty for a new session', () => {
+      expect(currentMeasurements([])).toEqual({});
     });
 
-    describe('Invalid transitions', () => {
-      it('should reject idle -> measuring_right (must start with left)', () => {
-        expect(() => validateTransition('idle', 'measuring_right')).toThrow();
-      });
+    it('takes the latest measurement of each channel and keeps the others out of it', () => {
+      const first = m('left', 'left-first');
+      const right = m('right', 'right-only');
+      const again = m('left', 'left-again');
 
-      it('should reject idle -> measuring_sub (must start with left)', () => {
-        expect(() => validateTransition('idle', 'measuring_sub')).toThrow();
-      });
+      const current = currentMeasurements([first, right, again]);
 
-      it('should reject idle -> complete (must measure first)', () => {
-        expect(() => validateTransition('idle', 'complete')).toThrow();
-      });
+      expect(current.left).toBe(again);
+      expect(current.right).toBe(right);
+      expect(current.sub).toBeUndefined();
+    });
+  });
 
-      it('should reject measuring_left -> measuring_sub (skipping right)', () => {
-        expect(() => validateTransition('measuring_left', 'measuring_sub')).toThrow();
-      });
+  describe('missingChannels', () => {
+    it('needs left and right, never sub or combined', () => {
+      expect(missingChannels([])).toEqual(['left', 'right']);
+      expect(missingChannels([m('left')])).toEqual(['right']);
+      expect(missingChannels([m('right')])).toEqual(['left']);
+      expect(missingChannels([m('sub'), m('combined')])).toEqual(['left', 'right']);
+      expect(missingChannels([m('right'), m('left')])).toEqual([]);
+    });
+  });
 
-      it('should reject measuring_left -> complete (skipping right and sub)', () => {
-        expect(() => validateTransition('measuring_left', 'complete')).toThrow();
-      });
-
-      it('should reject measuring_right -> measuring_left (backward)', () => {
-        expect(() => validateTransition('measuring_right', 'measuring_left')).toThrow();
-      });
-
-      it('should reject measuring_right -> complete (skipping sub)', () => {
-        expect(() => validateTransition('measuring_right', 'complete')).toThrow();
-      });
-
-      it('should reject complete -> measuring_left (sequence finished)', () => {
-        expect(() => validateTransition('complete', 'measuring_left')).toThrow();
-      });
-
-      it('should reject complete -> measuring_right (sequence finished)', () => {
-        expect(() => validateTransition('complete', 'measuring_right')).toThrow();
-      });
-
-      it('should reject complete -> measuring_sub (sequence finished)', () => {
-        expect(() => validateTransition('complete', 'measuring_sub')).toThrow();
-      });
+  describe('sequenceStep', () => {
+    it('is idle before anything is measured', () => {
+      expect(sequenceStep([])).toBe('idle');
     });
 
-    describe('Error messages', () => {
-      it('should include from step in error message', () => {
-        expect(() => validateTransition('idle', 'measuring_right')).toThrow(/idle/);
-      });
+    it('is complete once left and right are measured, in either order, with or without a sub', () => {
+      expect(sequenceStep([m('left'), m('right')])).toBe('complete');
+      expect(sequenceStep([m('right'), m('left')])).toBe('complete');
+      expect(sequenceStep([m('left'), m('right'), m('sub')])).toBe('complete');
+    });
 
-      it('should include to step in error message', () => {
-        expect(() => validateTransition('idle', 'measuring_right')).toThrow(/measuring_right/);
-      });
+    it('names the one main speaker measured so far', () => {
+      expect(sequenceStep([m('left')])).toBe('measuring_left');
+      expect(sequenceStep([m('right')])).toBe('measuring_right');
+      expect(sequenceStep([m('sub'), m('right')])).toBe('measuring_right');
+    });
 
-      it('should include expected next step in error message', () => {
-        expect(() => validateTransition('idle', 'measuring_right')).toThrow(/measuring_left/);
-      });
+    it('stays put when a channel is measured again', () => {
+      expect(sequenceStep([m('left'), m('left')])).toBe('measuring_left');
+      expect(sequenceStep([m('left'), m('right'), m('left')])).toBe('complete');
+    });
 
-      it('should indicate no transitions allowed when complete', () => {
-        expect(() => validateTransition('complete', 'measuring_left')).toThrow(/none.*sequence complete/i);
-      });
+    it('is measuring_sub when only the subwoofer is measured', () => {
+      expect(sequenceStep([m('sub')])).toBe('measuring_sub');
     });
   });
 
   describe('getNextStep', () => {
-    it('should return measuring_left for idle', () => {
-      const next = getNextStep('idle');
-      expect(next).toBe('measuring_left');
-    });
-
-    it('should return measuring_right for measuring_left', () => {
-      const next = getNextStep('measuring_left');
-      expect(next).toBe('measuring_right');
-    });
-
-    it('should return measuring_sub for measuring_right', () => {
-      const next = getNextStep('measuring_right');
-      expect(next).toBe('measuring_sub');
-    });
-
-    it('should return complete for measuring_sub', () => {
-      const next = getNextStep('measuring_sub');
-      expect(next).toBe('complete');
-    });
-
-    it('should return null for complete (sequence finished)', () => {
-      const next = getNextStep('complete');
-      expect(next).toBeNull();
+    it('leads to the first missing speaker, then to complete, then nowhere', () => {
+      expect(getNextStep([])).toBe('measuring_left');
+      expect(getNextStep([m('left')])).toBe('complete');
+      expect(getNextStep([m('right')])).toBe('complete');
+      expect(getNextStep([m('left'), m('right')])).toBeNull();
     });
   });
 
   describe('getStepGuidance', () => {
-    it('should return non-empty string for idle', () => {
-      const guidance = getStepGuidance('idle');
-      expect(guidance).toBeTruthy();
-      expect(typeof guidance).toBe('string');
+    it('asks for left and right at the start and offers the optional channels', () => {
+      const guidance = getStepGuidance({ measurements: [] });
+
+      expect(guidance).toContain('Measure Left and Right');
+      expect(guidance).toContain('Optional: sub, combined.');
+      expect(guidance).toContain('Any channel can be measured again.');
     });
 
-    it('should mention measuring left for idle step', () => {
-      const guidance = getStepGuidance('idle');
-      expect(guidance.toLowerCase()).toMatch(/left/);
+    it('says what is measured and what is still needed', () => {
+      expect(getStepGuidance({ measurements: [m('right')] }))
+        .toContain('Measured: right. Still needed: left.');
     });
 
-    it('should return guidance for measuring_left', () => {
-      const guidance = getStepGuidance('measuring_left');
-      expect(guidance).toBeTruthy();
-      expect(guidance.toLowerCase()).toMatch(/right/);
+    it('calls left plus right complete without asking for a sub', () => {
+      const guidance = getStepGuidance({ measurements: [m('left'), m('right')] });
+
+      expect(guidance).toContain('the session is complete');
+      expect(guidance).not.toContain('Still needed');
+      expect(guidance).toContain('Optional: sub, combined.');
     });
 
-    it('should return guidance for measuring_right', () => {
-      const guidance = getStepGuidance('measuring_right');
-      expect(guidance).toBeTruthy();
-      expect(guidance.toLowerCase()).toMatch(/sub/);
+    it('stops offering an optional channel once it is measured', () => {
+      const guidance = getStepGuidance({ measurements: [m('left'), m('right'), m('sub')] });
+
+      expect(guidance).toContain('Optional: combined.');
     });
 
-    it('should return guidance for measuring_sub', () => {
-      const guidance = getStepGuidance('measuring_sub');
-      expect(guidance).toBeTruthy();
-      expect(guidance.toLowerCase()).toMatch(/complete/);
-    });
+    it('says which channels are waiting for a manual sweep', () => {
+      const guidance = getStepGuidance({ measurements: [m('left')], pending_manual: { right: ['left-uuid'] } });
 
-    it('should return guidance for complete', () => {
-      const guidance = getStepGuidance('complete');
-      expect(guidance).toBeTruthy();
-      expect(guidance.toLowerCase()).toMatch(/stop_session/);
-    });
-
-    it('should provide different guidance for each step', () => {
-      const steps: SequenceStep[] = ['idle', 'measuring_left', 'measuring_right', 'measuring_sub', 'complete'];
-      const guidances = steps.map(step => getStepGuidance(step));
-
-      // All guidance should be unique
-      const uniqueGuidances = new Set(guidances);
-      expect(uniqueGuidances.size).toBe(steps.length);
+      expect(guidance).toContain('Waiting for a manual sweep of: right.');
+      expect(guidance).toContain('call adopt');
     });
   });
 
   describe('channelToStep', () => {
-    it('should map left to measuring_left', () => {
-      const step = channelToStep('left');
-      expect(step).toBe('measuring_left');
-    });
-
-    it('should map right to measuring_right', () => {
-      const step = channelToStep('right');
-      expect(step).toBe('measuring_right');
-    });
-
-    it('should map sub to measuring_sub', () => {
-      const step = channelToStep('sub');
-      expect(step).toBe('measuring_sub');
-    });
-  });
-
-  describe('Full workflow validation', () => {
-    it('should enforce complete L->R->Sub sequence', () => {
-      let currentStep: SequenceStep = 'idle';
-
-      // Step 1: Left
-      const leftStep = channelToStep('left');
-      expect(() => validateTransition(currentStep, leftStep)).not.toThrow();
-      currentStep = leftStep;
-
-      // Step 2: Right
-      const rightStep = channelToStep('right');
-      expect(() => validateTransition(currentStep, rightStep)).not.toThrow();
-      currentStep = rightStep;
-
-      // Step 3: Sub
-      const subStep = channelToStep('sub');
-      expect(() => validateTransition(currentStep, subStep)).not.toThrow();
-      currentStep = subStep;
-
-      // Step 4: Complete
-      expect(() => validateTransition(currentStep, 'complete')).not.toThrow();
-      currentStep = 'complete';
-
-      // No further transitions
-      expect(getNextStep(currentStep)).toBeNull();
-    });
-
-    it('should provide guidance at each step of workflow', () => {
-      const steps: SequenceStep[] = [
-        'idle',
-        'measuring_left',
-        'measuring_right',
-        'measuring_sub',
-        'complete'
-      ];
-
-      steps.forEach(step => {
-        const guidance = getStepGuidance(step);
-        expect(guidance).toBeTruthy();
-        expect(guidance.length).toBeGreaterThan(0);
-      });
+    it('maps each speaker to its step', () => {
+      expect(channelToStep('left')).toBe('measuring_left');
+      expect(channelToStep('right')).toBe('measuring_right');
+      expect(channelToStep('sub')).toBe('measuring_sub');
     });
   });
 });

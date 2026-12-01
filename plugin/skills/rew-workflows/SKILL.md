@@ -25,7 +25,7 @@ The REW MCP server exposes tools across six categories. Each tool follows an act
 ### Measurement
 
 - **`rew_api_measure`** -- Direct measurement control. Actions: `status`, `sweep`, `spl`, `cancel`, `configure`. Sweep measurements require REW Pro license.
-- **`rew_api_measurement_session`** -- Guided L/R/Sub measurement sequence with persistent session state. Actions: `start_session` (create new session, get UUID), `measure` (trigger measurement for a channel: left/right/sub), `get_status` (check progress or list active sessions), `stop_session`. Enforces sequence order: left -> right -> sub -> complete. Auto-names measurements with session prefix.
+- **`rew_api_measurement_session`** -- Guided measurement session with one slot per channel (`left`, `right`, `sub`, `combined`). Actions: `start_session` (create new session, get UUID), `measure` (trigger a sweep for a channel), `adopt` (take a sweep the user ran in REW as that channel's measurement), `get_status` (check progress or list active sessions), `stop_session`. Channels can be measured in any order and measured again; the latest is the current one and earlier ones stay in the history. Left plus right completes a session; sub and combined are optional.
 - **`rew_api_measure_workflow`** -- Orchestrated measurement workflow. Actions: `setup` (auto-configure devices), `check_levels`, `calibrate_level`, `measure` (single sweep), `measure_sequence` (L/R or multi-position). Handles device selection, blocking mode, and result retrieval.
 
 ### Analysis
@@ -196,12 +196,12 @@ Access resources to maintain context across tool calls without re-running analys
 
 ### Manual-Measurement Fallback (no REW Pro licence)
 
-Without a Pro licence REW does not allow API-triggered measurements. When a measure action returns `pro_license_required: true`, do NOT stop -- switch to a human-in-the-loop flow:
+Without a Pro licence REW does not allow API-triggered measurements. When a measure action reports that (`awaiting_manual_sweep` from the session tool, `baseline_measurement_ids` from `rew_api_measure_workflow`), do NOT stop -- switch to a human-in-the-loop flow:
 
 1. Relay the returned guidance to the user: they take the measurement themselves in REW's Measure dialog.
 2. Tell them exactly which settings to use -- level (dBFS), sweep start/end frequency, and sweep length -- taken from the tool's message (which reflects the current REW configuration) or the settings you intended.
 3. Wait. The user runs the sweep manually and confirms when the new measurement appears in REW.
-4. Resume: call `rew_api_list_measurements` (or `rew_api_get_measurement`) to pick up the new measurement by UUID, then continue the workflow (analysis, comparison, next channel) exactly as if the API had produced it.
+4. Resume. In a session: call `rew_api_measurement_session` with action `adopt` and the same `channel`; it takes the one measurement that appeared since `measure` was called (pass `measurement_uuid` if it reports several). Outside a session: call `rew_api_measure_workflow` with action `read_manual_measurement`. Then continue the workflow (analysis, comparison, next channel) exactly as if the API had produced it.
 
 Treat this as the normal path for non-Pro users: the assistant orchestrates and interprets; the user only performs the physical measurement. Pause for confirmation before each manual measurement, just as you would before playing audio or making a physical change.
 

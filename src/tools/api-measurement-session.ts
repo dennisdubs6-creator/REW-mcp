@@ -1,9 +1,13 @@
 /**
  * Tool: rew_api_measurement_session
  *
- * Guided L/R/Sub measurement workflow with session state.
+ * Guided measurement workflow with session state: one slot each for left,
+ * right, sub and combined, measured in any order and as often as needed.
  * Sessions persist across tool calls and can be resumed.
- * REW Pro license required for automated measurements.
+ *
+ * With a REW Pro licence `measure` runs the sweep. Without one REW refuses,
+ * the session remembers which measurements REW held at that moment, and
+ * `adopt` takes the sweep the user then runs by hand.
  */
 
 import { z } from 'zod';
@@ -12,6 +16,7 @@ import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
 import { tuiEventBus } from '../events/index.js';
 import { manualMeasureGuidance } from './measure-fallback.js';
+import { measurementIdentities } from './api-measure-workflow.js';
 import {
   createSession,
   getSession,
@@ -20,25 +25,30 @@ import {
   endSession,
   type SessionState,
   type SessionMeasurement,
+  type SessionChannel,
 } from '../session/index.js';
 import {
-  validateTransition,
+  currentMeasurements,
+  missingChannels,
+  sequenceStep,
   getNextStep,
   getStepGuidance,
-  channelToStep,
   type SequenceStep,
 } from '../session/index.js';
 
 // Input schema
 export const ApiMeasurementSessionInputSchema = z.object({
-  action: z.enum(['start_session', 'measure', 'get_status', 'stop_session'])
-    .describe('Session action: start_session (create new), measure (trigger measurement), get_status (check progress), stop_session (end)'),
+  action: z.enum(['start_session', 'measure', 'adopt', 'get_status', 'stop_session'])
+    .describe('Session action: start_session (create new), measure (trigger a sweep for a channel), adopt (take a sweep the user ran in REW as that channel\'s measurement), get_status (check progress), stop_session (end)'),
 
   session_id: z.string().uuid().optional()
-    .describe('Session UUID (required for measure/get_status/stop_session, omit for start_session)'),
+    .describe('Session UUID (required for measure/adopt/get_status/stop_session, omit for start_session)'),
 
-  channel: z.enum(['left', 'right', 'sub']).optional()
-    .describe('Channel to measure (required for measure action)'),
+  channel: z.enum(['left', 'right', 'sub', 'combined']).optional()
+    .describe('Channel to measure or adopt (required for measure and adopt). Any order; a channel can be measured again. combined is mains and sub playing together.'),
+
+  measurement_uuid: z.string().optional()
+    .describe('adopt only: REW UUID of the measurement to adopt. Omit to adopt the one measurement that appeared in REW since measure was called for this channel.'),
 
   notes: z.string().optional()
     .describe('User description for session (optional for start_session)')
@@ -53,9 +63,74 @@ export interface ApiMeasurementSessionResult {
   next_step?: string | null;
   message: string;
   guidance?: string;
+  /** History, oldest first */
   measurements?: SessionMeasurement[];
+  /** The latest measurement of each channel */
+  current_measurements?: Partial<Record<SessionChannel, SessionMeasurement>>;
+  /** Channels a complete session still needs */
+  missing_channels?: SessionChannel[];
+  /** Channels waiting for a sweep the user runs in REW, to be taken with adopt */
+  awaiting_manual_sweep?: SessionChannel[];
   session?: SessionState;
   active_sessions?: SessionState[];
+}
+
+/**
+ * Where a session stands, in the fields every action reports.
+ */
+function progress(session: SessionState): Pick<ApiMeasurementSessionResult,
+  'sequence_step' | 'next_step' | 'guidance' | 'measurements' | 'current_measurements' | 'missing_channels' | 'awaiting_manual_sweep'> {
+  return {
+    sequence_step: session.sequence_step,
+    next_step: getNextStep(session.measurements),
+    guidance: getStepGuidance(session),
+    measurements: session.measurements,
+    current_measurements: currentMeasurements(session.measurements),
+    missing_channels: missingChannels(session.measurements),
+    awaiting_manual_sweep: Object.keys(session.pending_manual ?? {}) as SessionChannel[]
+  };
+}
+
+/**
+ * Record a measurement as the channel's current one and report the session.
+ */
+function recordMeasurement(
+  session: SessionState,
+  action: 'measure' | 'adopt',
+  measurement: SessionMeasurement
+): ToolResponse<ApiMeasurementSessionResult> {
+  const previousStep = session.sequence_step;
+  const measurements = [...session.measurements, measurement];
+  const pending = { ...session.pending_manual };
+  delete pending[measurement.channel];
+
+  const updated = updateSession(session.session_id, {
+    sequence_step: sequenceStep(measurements),
+    measurements,
+    pending_manual: pending
+  });
+  const report = progress(updated);
+
+  tuiEventBus.emit('workflow:step_changed', {
+    session_id: updated.session_id,
+    previous_step: previousStep,
+    current_step: updated.sequence_step,
+    next_step: report.next_step as SequenceStep | null,
+    guidance: report.guidance ?? '',
+    measurement_just_completed: measurement,
+  });
+
+  return {
+    status: 'success',
+    data: {
+      action,
+      session_id: updated.session_id,
+      message: action === 'measure'
+        ? `Measurement complete: ${measurement.name}`
+        : `Adopted ${measurement.name} as the ${measurement.channel} measurement`,
+      ...report
+    }
+  };
 }
 
 /**
@@ -81,7 +156,7 @@ export async function executeApiMeasurementSession(
 
         // Create new session
         const session = createSession(validated.notes);
-        const guidance = getStepGuidance(session.sequence_step);
+        const guidance = getStepGuidance(session);
 
         tuiEventBus.emit('workflow:session_started', {
           session_id: session.session_id,
@@ -119,7 +194,7 @@ export async function executeApiMeasurementSession(
             status: 'error',
             error_type: 'validation_error',
             message: 'channel required for measure action',
-            suggestion: 'Provide channel: left, right, or sub'
+            suggestion: 'Provide channel: left, right, sub, or combined'
           };
         }
 
@@ -147,36 +222,14 @@ export async function executeApiMeasurementSession(
           };
         }
 
-        // Validate transition
-        const targetStep = channelToStep(validated.channel);
-        try {
-          validateTransition(session.sequence_step, targetStep);
-        } catch (error) {
-          return {
-            status: 'error',
-            error_type: 'sequence_error',
-            message: error instanceof Error ? error.message : 'Invalid sequence transition',
-            suggestion: `Current step: ${session.sequence_step}. Expected: ${getNextStep(session.sequence_step)}`
-          };
-        }
-
-        // Capture pre-transition step for event emission
-        const previousStep = session.sequence_step;
-
         // Generate measurement name: {short_session_id}_{channel}
         const shortSessionId = session.session_id.slice(0, 8);
         const measurementName = `${shortSessionId}_${validated.channel}`;
 
-        // Configure measurement notes
-        const notesSet = await client.setMeasureNotes(measurementName);
-        if (!notesSet) {
-          return {
-            status: 'error',
-            error_type: 'api_error',
-            message: 'Failed to set measurement notes',
-            suggestion: 'Check REW application state'
-          };
-        }
+        // Label the sweep in REW. Only a label: a REW without a Pro licence
+        // refuses even this (HTTP 401), and that must not stop the session
+        // from reaching the manual-sweep path below.
+        await client.setMeasureNotes(measurementName);
 
         // Enable blocking mode for synchronous measurement
         const blockingSet = await client.setBlockingMode(true);
@@ -189,21 +242,27 @@ export async function executeApiMeasurementSession(
           };
         }
 
-        // Get before count
-        const beforeMeasurements = await client.listMeasurements();
-        const beforeCount = beforeMeasurements.length;
+        // What REW holds now: the new sweep is the UUID that is not in here
+        const baseline = (await measurementIdentities(client)).map(m => m.uuid);
 
         // Trigger measurement
         const measureResult = await client.executeMeasureCommand('Measure');
 
         // Without a Pro licence REW rejects API-triggered measurements (HTTP 401).
-        // Guide the user to measure this position manually and continue.
+        // Not a failure: the user sweeps by hand and adopt takes the result.
         if (measureResult.proLicenseRequired) {
+          const waiting = updateSession(session.session_id, {
+            pending_manual: { ...session.pending_manual, [validated.channel]: baseline }
+          });
+
           return {
-            status: 'error',
-            error_type: 'license_error',
-            message: manualMeasureGuidance(),
-            suggestion: 'Measure this position manually in REW, then tell the assistant to continue. (REW Pro removes this manual step: https://www.roomeqwizard.com/wizardpurchase.html)'
+            status: 'success',
+            data: {
+              action: 'measure',
+              session_id: session.session_id,
+              message: manualMeasureGuidance(undefined, 'session_adopt'),
+              ...progress(waiting)
+            }
           };
         }
 
@@ -217,63 +276,133 @@ export async function executeApiMeasurementSession(
           };
         }
 
-        // Get after measurements to find the new one
-        const afterMeasurements = await client.listMeasurements();
-        const afterCount = afterMeasurements.length;
+        const created = (await measurementIdentities(client)).filter(m => !baseline.includes(m.uuid));
 
-        // Find new measurement (last in list if count increased)
-        let newMeasurement: SessionMeasurement | null = null;
-        if (afterCount > beforeCount) {
-          const latestMeasurement = afterMeasurements[afterCount - 1];
-          newMeasurement = {
-            uuid: latestMeasurement.uuid,
-            name: measurementName,
-            channel: validated.channel,
-            timestamp: Date.now()
+        if (created.length !== 1) {
+          // Keep the baseline, so adopt can still pick the sweep up
+          updateSession(session.session_id, {
+            pending_manual: { ...session.pending_manual, [validated.channel]: baseline }
+          });
+
+          return {
+            status: 'error',
+            error_type: 'measurement_not_verified',
+            message: created.length === 0
+              ? 'REW accepted the sweep, but no new measurement appeared'
+              : `REW accepted the sweep, but ${created.length} new measurements appeared`,
+            suggestion: created.length === 0
+              ? 'Check REW for an error dialog. Once the measurement is there, call adopt for this channel.'
+              : 'Call adopt for this channel with the measurement_uuid of the right one (see rew_api_list_measurements).'
           };
         }
 
-        // Update session with new measurement
-        const updatedMeasurements = [...session.measurements];
-        if (newMeasurement) {
-          updatedMeasurements.push(newMeasurement);
+        return recordMeasurement(session, 'measure', {
+          uuid: created[0].uuid,
+          name: measurementName,
+          channel: validated.channel,
+          timestamp: Date.now(),
+          source: 'sweep'
+        });
+      }
+
+      case 'adopt': {
+        if (!validated.session_id) {
+          return {
+            status: 'error',
+            error_type: 'validation_error',
+            message: 'session_id required for adopt action',
+            suggestion: 'Provide session_id from start_session response'
+          };
         }
 
-        // Update sequence step
-        let newSequenceStep: SequenceStep = targetStep;
-        if (validated.channel === 'sub') {
-          newSequenceStep = 'complete';
+        if (!validated.channel) {
+          return {
+            status: 'error',
+            error_type: 'validation_error',
+            message: 'channel required for adopt action',
+            suggestion: 'Provide channel: left, right, sub, or combined'
+          };
         }
 
-        updateSession(validated.session_id, {
-          sequence_step: newSequenceStep,
-          measurements: updatedMeasurements
-        });
+        let session: SessionState;
+        try {
+          session = getSession(validated.session_id);
+        } catch (error) {
+          return {
+            status: 'error',
+            error_type: 'session_error',
+            message: error instanceof Error ? error.message : 'Session not found',
+            suggestion: 'Use get_status action to list active sessions'
+          };
+        }
 
-        tuiEventBus.emit('workflow:step_changed', {
-          session_id: validated.session_id,
-          previous_step: previousStep,
-          current_step: newSequenceStep,
-          next_step: getNextStep(newSequenceStep),
-          guidance: getStepGuidance(newSequenceStep),
-          measurement_just_completed: newMeasurement ?? undefined,
-        });
+        const client = getActiveApiClient();
+        if (!client) {
+          return {
+            status: 'error',
+            error_type: 'connection_error',
+            message: 'Not connected to REW API. Use rew_api_connect first.',
+            suggestion: 'Call rew_api_connect to establish connection'
+          };
+        }
 
-        const nextStep = getNextStep(newSequenceStep);
-        const guidance = getStepGuidance(newSequenceStep);
+        const inRew = await measurementIdentities(client);
+        let adopted: { uuid: string; name?: string } | undefined;
 
-        return {
-          status: 'success',
-          data: {
-            action: 'measure',
-            session_id: validated.session_id,
-            sequence_step: newSequenceStep,
-            next_step: nextStep,
-            message: `Measurement complete: ${measurementName}`,
-            guidance,
-            measurements: updatedMeasurements
+        if (validated.measurement_uuid) {
+          adopted = inRew.find(m => m.uuid === validated.measurement_uuid);
+          if (!adopted) {
+            return {
+              status: 'error',
+              error_type: 'measurement_not_found',
+              message: `REW has no measurement with UUID ${validated.measurement_uuid}`,
+              suggestion: 'Use rew_api_list_measurements to see the UUIDs REW holds'
+            };
           }
-        };
+        } else {
+          const baseline = session.pending_manual?.[validated.channel];
+          if (!baseline) {
+            return {
+              status: 'error',
+              error_type: 'validation_error',
+              message: `Nothing is waiting to be adopted for ${validated.channel}`,
+              suggestion: 'Call measure for this channel first (it records what REW already holds), or pass measurement_uuid to adopt a specific measurement'
+            };
+          }
+
+          // New since measure was called, and not already another channel's
+          const taken = session.measurements.map(m => m.uuid);
+          const candidates = inRew.filter(m => !baseline.includes(m.uuid) && !taken.includes(m.uuid));
+
+          if (candidates.length === 0) {
+            return {
+              status: 'error',
+              error_type: 'no_new_measurement',
+              message: `No new measurement has appeared in REW since measure was called for ${validated.channel}`,
+              suggestion: 'Run one sweep in REW, wait for it to finish, then call adopt again'
+            };
+          }
+
+          if (candidates.length > 1) {
+            return {
+              status: 'error',
+              error_type: 'ambiguous_measurement',
+              message: `${candidates.length} new measurements have appeared in REW: ` +
+                candidates.map(m => `${m.name ?? 'unnamed'} (${m.uuid})`).join(', '),
+              suggestion: `Ask which one is the ${validated.channel} sweep and call adopt with its measurement_uuid`
+            };
+          }
+
+          adopted = candidates[0];
+        }
+
+        return recordMeasurement(session, 'adopt', {
+          uuid: adopted.uuid,
+          name: adopted.name ?? `${session.session_id.slice(0, 8)}_${validated.channel}`,
+          channel: validated.channel,
+          timestamp: Date.now(),
+          source: 'adopted'
+        });
       }
 
       case 'get_status': {
@@ -291,18 +420,13 @@ export async function executeApiMeasurementSession(
             };
           }
 
-          const nextStep = getNextStep(session.sequence_step);
-          const guidance = getStepGuidance(session.sequence_step);
-
           return {
             status: 'success',
             data: {
               action: 'get_status',
               session_id: validated.session_id,
-              sequence_step: session.sequence_step,
-              next_step: nextStep,
               message: `Session status: ${session.sequence_step}`,
-              guidance,
+              ...progress(session),
               session
             }
           };
@@ -375,7 +499,7 @@ export async function executeApiMeasurementSession(
           status: 'error',
           error_type: 'validation_error',
           message: `Unknown action: ${validated.action}`,
-          suggestion: 'Use one of: start_session, measure, get_status, stop_session'
+          suggestion: 'Use one of: start_session, measure, adopt, get_status, stop_session'
         };
     }
 

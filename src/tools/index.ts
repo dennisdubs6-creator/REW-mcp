@@ -162,7 +162,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_api_measurement_session',
           title: 'Measurement Session Workflow',
-          description: 'Guided L/R/Sub measurement workflow with session state. Actions: start_session (create new), measure (trigger measurement), get_status (check progress), stop_session (end). Sessions persist across tool calls and can be resumed. REW Pro license required for automated measurements.',
+          description: 'Guided measurement workflow with session state: one slot each for left, right, sub and combined, measured in any order and re-measured as often as needed (the latest is current, earlier ones stay in the history). Left plus right is a complete session; sub and combined are optional. Actions: start_session, measure (trigger a sweep for a channel), adopt (take a sweep the user ran in REW), get_status, stop_session. Without a REW Pro licence measure does not fail: it reports the channel as awaiting_manual_sweep, the user runs one sweep in REW, and adopt takes it. Results carry REW UUIDs that the analysis tools accept directly.',
           inputSchema: zodToJsonSchema(ApiMeasurementSessionInputSchema)
         },
         {

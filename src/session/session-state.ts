@@ -8,13 +8,20 @@
 import { randomUUID } from 'crypto';
 
 /**
+ * What a session can hold a measurement of. `combined` is mains and sub
+ * playing together.
+ */
+export type SessionChannel = 'left' | 'right' | 'sub' | 'combined';
+
+/**
  * Individual measurement within a session
  */
 export interface SessionMeasurement {
   uuid?: string;              // REW measurement UUID, assigned after measurement
   name: string;               // Auto-generated name (e.g., "Left Speaker")
-  channel: 'left' | 'right' | 'sub';
+  channel: SessionChannel;
   timestamp: number;          // Unix timestamp (ms)
+  source?: 'sweep' | 'adopted'; // API-triggered sweep, or a sweep the user ran in REW
 }
 
 /**
@@ -24,7 +31,12 @@ export interface SessionState {
   session_id: string;                   // UUID
   created_at: number;                   // Unix timestamp (ms)
   sequence_step: 'idle' | 'measuring_left' | 'measuring_right' | 'measuring_sub' | 'complete';
-  measurements: SessionMeasurement[];
+  measurements: SessionMeasurement[];     // History, oldest first; the latest per channel is current
+  /**
+   * Channels waiting for a sweep the user runs in REW, with the UUIDs REW held
+   * when that was asked for. The new sweep is whatever is not in that list.
+   */
+  pending_manual?: Partial<Record<SessionChannel, string[]>>;
   target_spl?: number;                  // Optional, from calibration (dB SPL)
   notes?: string;                       // User description
 }
