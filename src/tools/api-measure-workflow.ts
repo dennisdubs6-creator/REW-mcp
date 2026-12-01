@@ -11,6 +11,8 @@ import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
 import { SWEEP_MEASURE_COMMAND, type REWClientLike, type SweepConfig } from '../api/schemas.js';
 import { tuiEventBus } from '../events/index.js';
+import type { SPLMeterLevels } from '../api/rew-client.js';
+import { splReadingError } from './api-spl-meter.js';
 import {
   LevelCapError,
   MAX_LEVEL_ENV,
@@ -118,7 +120,10 @@ export interface ApiMeasureWorkflowResult {
   levels?: {
     input_level_db?: number;
     output_level_dbfs?: number;
+    /** The measured SPL plus the level change made; not measured again at the new level. */
     estimated_spl_db?: number;
+    /** calibrate_level: whether the level the target needs was within the limits, so `estimated_spl_db` is the target. */
+    target_reached?: boolean;
     clipping: boolean;
     too_low: boolean;
     recommendation?: string;
@@ -464,7 +469,8 @@ async function calibrateLevel(
   const output = await describeOutput(client);
 
   let recommendation: string;
-  let measuredSpl: number | undefined;
+  let estimatedSpl: number;
+  let targetReached: boolean;
   const playStarted = Date.now();
 
   try {
@@ -474,40 +480,32 @@ async function calibrateLevel(
     // Wait a moment for levels to stabilize
     await new Promise(resolve => setTimeout(resolve, 1000));
 
-    // Try to read SPL meter (handle 404/NOT_FOUND gracefully if meter isn't running)
-    let splLevels: { spl?: number; leq?: number; sel?: number } | undefined;
-    try {
-      splLevels = await client.getSPLMeterLevels(1) as { spl?: number; leq?: number; sel?: number } | undefined;
-    } catch (err) {
-      if (err instanceof REWApiError && err.code === 'NOT_FOUND') {
-        splLevels = undefined;
-      } else {
-        throw err;
-      }
-    }
+    // A stopped meter answers too, so a level is sent only from a real reading
+    const splLevels = await client.getSPLMeterLevels(1) as Partial<SPLMeterLevels> | null | undefined;
+    const unread = splReadingError(
+      splLevels,
+      1,
+      'Start the meter with rew_api_spl_meter action: start, then run calibrate_level again'
+    );
+    if (unread) return unread;
 
-    if (splLevels && splLevels.spl !== undefined) {
-      const currentSPL = splLevels.spl;
-      measuredSpl = currentSPL;
-      const adjustment = targetSPL - currentSPL;
-      // Never above the cap: a target the cap does not reach is reported, not chased
-      const wanted = currentLevel + adjustment;
-      const newLevel = Math.max(-60, Math.min(cap, wanted));
+    const currentSPL = splLevels!.spl!;
+    // Never above the cap: a target the cap does not reach is reported, not chased
+    const wanted = currentLevel + (targetSPL - currentSPL);
+    const newLevel = Math.max(-60, Math.min(cap, wanted));
+    targetReached = newLevel === wanted;
+    estimatedSpl = currentSPL + (newLevel - currentLevel);
 
-      await client.setGeneratorLevel(newLevel, 'dBFS');
+    await client.setGeneratorLevel(newLevel, 'dBFS');
 
-      recommendation = `Adjusted from ${currentLevel} to ${newLevel} dBFS. ` +
-        `Current SPL: ${currentSPL.toFixed(1)} dB, Target: ${targetSPL} dB` +
-        (wanted > cap
-          ? `. The target needs about ${wanted.toFixed(1)} dBFS, above this server's cap of ${cap} dBFS ` +
-            `(${MAX_LEVEL_ENV} raises it); raise the monitor gain instead.`
-          : '');
+    recommendation = `Adjusted from ${currentLevel} to ${newLevel} dBFS. ` +
+      `Current SPL: ${currentSPL.toFixed(1)} dB, Target: ${targetSPL} dB` +
+      (wanted > cap
+        ? `. The target needs about ${wanted.toFixed(1)} dBFS, above this server's cap of ${cap} dBFS ` +
+          `(${MAX_LEVEL_ENV} raises it); raise the monitor gain instead.`
+        : '');
 
-      currentLevel = newLevel;
-    } else {
-      recommendation = `SPL meter not running. Start it with rew_api_spl_meter first, ` +
-        `then manually adjust level to achieve ${targetSPL} dB SPL.`;
-    }
+    currentLevel = newLevel;
   } finally {
     // Always stop generator even if an error occurred
     await client.executeGeneratorCommand('Stop');
@@ -518,10 +516,13 @@ async function calibrateLevel(
     data: {
       action: 'calibrate_level',
       success: true,
-      message: `Level calibration for ${targetSPL} dB SPL target`,
+      message: targetReached
+        ? `Level calibration for ${targetSPL} dB SPL target`
+        : `Level calibration for ${targetSPL} dB SPL target: target not reached, about ${estimatedSpl.toFixed(1)} dB SPL expected at ${currentLevel} dBFS`,
       levels: {
         output_level_dbfs: currentLevel,
-        estimated_spl_db: measuredSpl !== undefined ? targetSPL : undefined,
+        estimated_spl_db: estimatedSpl,
+        target_reached: targetReached,
         clipping: currentLevel > -3,
         too_low: currentLevel < -30,
         recommendation

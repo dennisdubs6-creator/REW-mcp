@@ -193,18 +193,36 @@ describe('executeApiSPLMeter', () => {
       mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
-    it('should return failure when getSPLMeterLevels returns null', async () => {
-      mockClient.getSPLMeterLevels.mockResolvedValue(null);
+    it.each([
+      ['nothing', null],
+      // What REW answers for a meter that is not running
+      ['a stopped meter', { spl: -180, leq: -180, sel: -180, weighting: 'Z', filter: 'Slow', elapsed_time_s: 0 }],
+      ['a meter that has measured for 0 s', { spl: 70, leq: 70, sel: 70, weighting: 'Z', filter: 'Slow', elapsed_time_s: 0 }],
+      // What the client gives when REW sends no reading
+      ['no reading', { spl: NaN, leq: NaN, sel: NaN, weighting: '', filter: '' }]
+    ])('refuses %s as a reading and says to start the meter', async (_label, levels) => {
+      mockClient.getSPLMeterLevels.mockResolvedValue(levels);
 
       const result = await executeApiSPLMeter({
         action: 'read'
       });
 
       expect(mockClient.getSPLMeterLevels).toHaveBeenCalledWith(1);
-      expect(result.status).toBe('success');
-      expect(result.data?.success).toBe(false);
-      expect(result.data?.message).toContain('Failed to read SPL meter');
-      expect(result.data?.message).toContain('Meter may not be running');
+      expect(result.status).toBe('error');
+      expect(result.error_type).toBe('no_spl_reading');
+      expect(result.suggestion).toContain('rew_api_spl_meter');
+      expect(result.suggestion).toContain('start');
+      expect(result.data).toBeUndefined();
+    });
+
+    it('leaves out an Leq or SEL that REW did not report', async () => {
+      mockClient.getSPLMeterLevels.mockResolvedValue({
+        spl: 75, leq: NaN, sel: -180, weighting: 'A', filter: 'Slow', elapsed_time_s: 3
+      });
+
+      const result = await executeApiSPLMeter({ action: 'read' });
+
+      expect(result.data?.levels).toEqual({ spl_db: 75, weighting: 'A', filter: 'Slow', elapsed_time_s: 3 });
     });
 
     it('should return levels object with all fields', async () => {

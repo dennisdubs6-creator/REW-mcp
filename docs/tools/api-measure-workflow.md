@@ -83,10 +83,14 @@ Verify signal chain levels before measurement. Sets `level_dbfs` (default
 the cap, runs REW's `Check levels`, then stops the generator, also on failure.
 
 ### calibrate_level
-Auto-calibrate output level to achieve target SPL (requires SPL meter
-running). Pink noise starts at -20 dBFS and is never raised above the cap; when
-the target would need more, `recommendation` says so and suggests raising the
-monitor gain instead. The generator is stopped afterwards, also on failure.
+Auto-calibrate output level to achieve target SPL. SPL meter 1 must be running
+(`rew_api_spl_meter` `start`): with no reading, or a meter that is not running,
+the result is an error (`no_spl_reading`) and no level is sent. Pink noise
+starts at -20 dBFS and is never raised above the cap; when the target would need
+more, `target_reached` is false, and `recommendation` says so and suggests
+raising the monitor gain instead. `estimated_spl_db` is the measured SPL plus the level
+change made, not the target, and is not measured again. The generator is stopped
+afterwards, also on failure.
 
 ### measure
 Execute a single sweep measurement at the level REW reads back.
@@ -235,7 +239,7 @@ await rew_api_measure_workflow({
 Other fields: `setup` returns `devices` (`input_devices`, `output_devices`,
 `recommended_input`, `recommended_output`); `check_levels` and
 `calibrate_level` return `levels` (`input_level_db`, `output_level_dbfs`,
-`estimated_spl_db`, `clipping`, `too_low`, `recommendation`); a failed
+`estimated_spl_db`, `target_reached`, `clipping`, `too_low`, `recommendation`); a failed
 measurement entry carries `error`; any action may return `warnings`.
 
 A new measurement exists only in REW. Fetch it with

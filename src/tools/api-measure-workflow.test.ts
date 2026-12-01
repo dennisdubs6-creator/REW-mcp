@@ -614,6 +614,8 @@ describe('executeApiMeasureWorkflow', () => {
       expect(result.data?.levels?.recommendation).toContain('Adjusted from -20 to -15');
       expect(result.data?.levels?.recommendation).toContain('Current SPL: 70.0 dB');
       expect(result.data?.levels?.recommendation).toContain('Target: 75 dB');
+      expect(result.data?.levels?.estimated_spl_db).toBe(75);
+      expect(result.data?.levels?.target_reached).toBe(true);
     });
 
     it('should clamp adjustment to -60 dBFS minimum', async () => {
@@ -658,13 +660,21 @@ describe('executeApiMeasureWorkflow', () => {
       expect(mockClient.setGeneratorLevel).toHaveBeenCalledWith(-12, 'dBFS');
       expect(mockClient.setGeneratorLevel).not.toHaveBeenCalledWith(0, 'dBFS');
       expect(result.data?.levels?.recommendation).toContain('above this server\'s cap of -12 dBFS');
+      // 8 dB was added to a measured 50 dB: the 75 dB target is not claimed
+      expect(result.data?.levels?.estimated_spl_db).toBe(58);
+      expect(result.data?.levels?.target_reached).toBe(false);
+      expect(result.data?.message).toContain('not reached');
     });
 
-    it('should handle missing SPL meter gracefully', async () => {
+    it.each([
+      ['nothing', null],
+      ['a stopped meter', { spl: -180, leq: -180, sel: -180, weighting: 'Z', filter: 'Slow', elapsed_time_s: 0 }],
+      ['no reading', { spl: NaN, leq: NaN, sel: NaN, weighting: '', filter: '' }]
+    ])('sends no new level on %s and says to start the meter', async (_label, levels) => {
       mockClient.setGeneratorSignal.mockResolvedValue(true);
       mockClient.setGeneratorLevel.mockResolvedValue(true);
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
-      mockClient.getSPLMeterLevels.mockResolvedValue(null);
+      mockClient.getSPLMeterLevels.mockResolvedValue(levels);
 
       const promise = executeApiMeasureWorkflow({
         action: 'calibrate_level',
@@ -677,8 +687,12 @@ describe('executeApiMeasureWorkflow', () => {
 
       const result = await promise;
 
-      expect(result.data?.levels?.recommendation).toContain('SPL meter not running');
-      expect(result.data?.levels?.recommendation).toContain('rew_api_spl_meter');
+      expect(result.status).toBe('error');
+      expect(result.error_type).toBe('no_spl_reading');
+      expect(result.suggestion).toContain('rew_api_spl_meter');
+      // Only the start level was ever sent, and the pink noise was stopped
+      expect(mockClient.setGeneratorLevel.mock.calls).toEqual([[-20, 'dBFS']]);
+      expect(mockClient.executeGeneratorCommand).toHaveBeenLastCalledWith('Stop');
     });
 
     it('should stop generator after calibration', async () => {
@@ -702,7 +716,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setGeneratorSignal.mockResolvedValue(true);
       mockClient.setGeneratorLevel.mockResolvedValue(true);
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
-      mockClient.getSPLMeterLevels.mockResolvedValue(null);
+      mockClient.getSPLMeterLevels.mockResolvedValue({ spl: 70, leq: 69, sel: 71 });
 
       const promise = executeApiMeasureWorkflow({
         action: 'calibrate_level'
@@ -712,7 +726,7 @@ describe('executeApiMeasureWorkflow', () => {
 
       const result = await promise;
 
-      expect(result.data?.levels?.recommendation).toContain('75 dB SPL');
+      expect(result.data?.levels?.recommendation).toContain('Target: 75 dB');
     });
   });
 

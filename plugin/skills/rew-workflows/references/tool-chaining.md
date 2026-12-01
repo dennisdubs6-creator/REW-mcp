@@ -83,7 +83,7 @@ rew_api_calibrate_spl({
 
 Read the `calibration_status` fields:
 - `within_tolerance: true` -- target achieved, proceed to stop
-- `adjustment_db > 0` -- too quiet, tell user to increase volume by that amount
+- `adjustment_db > 0` -- too quiet, tell user to increase volume by that amount, 10 dB at most before the next check
 - `adjustment_db < 0` -- too loud, tell user to decrease volume by that amount
 
 After user adjusts, call `check` again. Repeat until `within_tolerance` is true. Typical convergence: 2-4 iterations.
