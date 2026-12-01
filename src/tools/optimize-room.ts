@@ -358,6 +358,7 @@ async function getRecommendation(
 
   // 2. L/R symmetry analysis (if provided)
   let lrDeviationDb: number | undefined;
+  let lrNotCompared: string | undefined;
   if (input.left_measurement_id && input.right_measurement_id) {
     const leftMeasurement = measurementStore.get(input.left_measurement_id);
     const rightMeasurement = measurementStore.get(input.right_measurement_id);
@@ -369,8 +370,14 @@ async function getRecommendation(
     // Calculate L/R deviation (shared implementation and bands)
     const left = leftMeasurement.frequency_response;
     const right = rightMeasurement.frequency_response;
-    const lrDeviation = channelDeviation(left, right, FREQUENCY_RANGES.lr_balance).max_deviation_db;
-    lrDeviationDb = lrDeviation;
+    const lrDeviation = channelDeviation(left, right, FREQUENCY_RANGES.lr_balance);
+    if (lrDeviation.points_compared > 0) {
+      lrDeviationDb = lrDeviation.max_deviation_db;
+    } else {
+      const [minHz, maxHz] = FREQUENCY_RANGES.lr_balance;
+      lrNotCompared = `Left against right was not compared: the measurements share no points in ${minHz}-${maxHz} Hz`;
+      gaps.push(limitation('not_analysed', `${lrNotCompared}.`));
+    }
 
     // A broadband level offset is a level trim; only what remains after it is a placement question.
     const offsetDb = broadbandLevelOffset(left, right, FREQUENCY_RANGES.lr_level_offset) ?? 0;
@@ -465,6 +472,7 @@ async function getRecommendation(
           element: 'listening_position',
           action: 'No significant issues detected - room response is well optimized',
           reason: 'All measurements show good frequency response within target thresholds' +
+            (lrNotCompared ? `. ${lrNotCompared}` : '') +
             (subNotAssessed ? '. Sub integration was not assessed: ' + subNotAssessed.reason : ''),
           confidence: 'high',
           expected_improvement: 'Response is already optimal',

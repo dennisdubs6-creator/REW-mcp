@@ -173,7 +173,12 @@ export async function executeCheckup(input: CheckupInput): Promise<ToolResponse<
     const left = mains.find(s => s.channel === 'left')?.measurement;
     const right = mains.find(s => s.channel === 'right')?.measurement;
     if (left && right) {
-      for (const rec of interpretLRSymmetry(left.frequency_response, right.frequency_response).recommendations) {
+      const symmetry = interpretLRSymmetry(left.frequency_response, right.frequency_response);
+      if (symmetry.not_compared) {
+        notAssessed.push({ what: 'Left against right', reason: symmetry.not_compared });
+        gaps.push(limitation('not_analysed', `Left against right: ${symmetry.not_compared}`));
+      }
+      for (const rec of symmetry.recommendations) {
         drafts.push({
           kind: 'left_right',
           speakers: ['L', 'R'],

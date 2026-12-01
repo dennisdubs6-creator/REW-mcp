@@ -61,7 +61,7 @@ Two measurements are compared over a band only on the part of it both cover (`sh
 
 ### Left/right deviation
 
-One implementation: the right channel is interpolated (log-frequency) at each left-channel frequency. Max deviation (40–200 Hz) drives the progress L/R zone (good ≤ 1 dB, acceptable ≤ 2 dB) and the recommendation's L/R issue (> 2 dB; `significant` from 3 dB). Band level offset (|mean L − mean R|) drives the L/R symmetry rating (< 1 excellent, < 2 good, < 3 fair, otherwise poor).
+One implementation: the right channel is interpolated (log-frequency) at each left-channel frequency. Max deviation (40–200 Hz) drives the progress L/R zone (good ≤ 1 dB, acceptable ≤ 2 dB) and the recommendation's L/R issue (> 2 dB; `significant` from 3 dB). Band level offset (|mean L − mean R|) drives the L/R symmetry rating (< 1 excellent, < 2 good, < 3 fair, otherwise poor). A band the channels share too little of (`BAND_COVERAGE` above) is left out and listed in `bands_not_compared`; with none left the pair is `cannot_assess`, with no rating.
 
 A broadband level offset is separated from frequency-dependent asymmetry. The offset is the median of left − right over 60 Hz–20 kHz; from 1 dB (`LR_LEVEL_TRIM_MIN_DB`) it gets a level-trim recommendation (`settings`), never toe-in or reflection advice. Only what remains once the offset is taken out (each band's |mean L − mean R − offset|, `deviation_after_offset_db`; in `rew_optimize_room` the max |L − R − offset| over 40–200 Hz, issue from > 2 dB) is a placement question, and its candidate causes are worded as possibilities. `rew_analyze_room` reports both as `lr_symmetry.data.level_offset` and `lr_symmetry.data.frequency_dependent`.
 

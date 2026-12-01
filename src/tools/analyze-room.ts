@@ -45,11 +45,13 @@ import type { IssueList } from '../types/issues.js';
 import { RoomDimensionsInputSchema, positionsEvidence, resolvePlacement, roomDimensionsInMetres } from './room-dimensions.js';
 import type { RoomPositionsUsed } from './room-dimensions.js';
 import { sbirSummary } from '../analysis/causes.js';
+import type { CannotAssess } from '../types/availability.js';
 import type { ConfidenceLimitation, GuardrailFields } from '../types/guardrails.js';
 import {
   guardrailFields,
   glmEffectivenessLimitations,
   glmPostOnlyLimitation,
+  limitation,
   lrNotAnalysedLimitation,
   subNotAnalysedLimitation
 } from '../interpretation/guardrails.js';
@@ -121,7 +123,7 @@ export interface AnalyzeRoomResult extends GuardrailFields {
     };
     lr_symmetry?: {
       summary: string;
-      data: LRSymmetryData;
+      data: LRSymmetryData | CannotAssess;
       severity: string;
       confidence: string;
     };
@@ -271,6 +273,10 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
         severity: lrSymmetryInterpretation.severity,
         confidence: lrSymmetryInterpretation.confidence
       };
+
+      if (lrSymmetryInterpretation.not_compared) {
+        gaps.push(limitation('not_analysed', `Left against right: ${lrSymmetryInterpretation.not_compared}`));
+      }
 
       // Collect issues from L/R symmetry recommendations
       allIssues.push(...lrSymmetryInterpretation.recommendations.map(fromInterpretation));
@@ -498,10 +504,13 @@ function generateOverallSummary(
     }
   }
 
-  if (sections.lr_symmetry) {
-    const { level_offset: offset, frequency_dependent: fd } = sections.lr_symmetry.data;
+  const lr = sections.lr_symmetry?.data;
+  if (lr && 'status' in lr) {
+    summary += `L/R symmetry: cannot assess. ${lr.reason} `;
+  } else if (lr) {
+    const { level_offset: offset, frequency_dependent: fd } = lr;
     if (offset.trim_recommended && offset.louder !== 'neither') {
-      summary += `Left/right level offset: ${offset.louder} is ${Math.abs(offset.offset_db).toFixed(1)} dB louder across the range - a level trim is recommended. `;
+      summary += `Left/right level offset: ${offset.louder} is ${Math.abs(offset.offset_db).toFixed(1)} dB louder ${lr.bands_not_compared.length === 0 ? 'across the range' : 'in the bands compared'} - a level trim is recommended. `;
     }
     if (fd.rating === 'poor' || fd.rating === 'fair') {
       summary += `Frequency-dependent L/R asymmetry is ${fd.rating} - compare the speakers' placement. `;
@@ -534,11 +543,11 @@ function determineOverallSeverity(
 
   if (sections.peaks_nulls) severities.push(sections.peaks_nulls.severity as Severity);
   if (sections.room_modes) severities.push(sections.room_modes.severity as Severity);
-  // A sub section that could not be assessed contributes no severity
+  // A sub or L/R section that could not be assessed contributes no severity
   if (sections.sub_integration && sections.sub_integration.severity !== 'cannot_assess') {
     severities.push(sections.sub_integration.severity as Severity);
   }
-  if (sections.lr_symmetry) severities.push(sections.lr_symmetry.severity as Severity);
+  if (sections.lr_symmetry && sections.lr_symmetry.severity !== 'cannot_assess') severities.push(sections.lr_symmetry.severity as Severity);
 
   // Issues beyond GLM scope keep their own severity (from the shared bands)
   if (sections.glm_comparison) {
