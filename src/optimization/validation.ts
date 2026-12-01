@@ -9,7 +9,7 @@
 
 import { detectIssues } from '../analysis/peaks-nulls.js';
 import type { DetectedIssue } from '../types/issues.js';
-import { bandRangeDb } from '../analysis/band-stats.js';
+import { bandRangeDb, sharedBand } from '../analysis/band-stats.js';
 import {
   compareFeature,
   findFeature,
@@ -93,8 +93,9 @@ export interface TargetIssue {
  * Validate that an adjustment improved the response.
  *
  * Peak, null, SBIR and room-mode targets compare the same feature before and
- * after (shared feature matching); other categories compare a band range.
- * A change under the unchanged bound is unchanged; a feature at a different
+ * after (shared feature matching); other categories compare a band range over
+ * the part of the band both measurements cover, and are not measurable when
+ * that is too little of it. A change under the unchanged bound is unchanged; a feature at a different
  * frequency (up to an octave away) with about the same depth has moved.
  * 'improved' means resolved: gone, under the detection threshold or a
  * severity step lower; a smaller feature in the same severity band is
@@ -118,12 +119,17 @@ export function validateAdjustment(
       repeatability
     );
   }
-  const range = bandFor(targetIssue.category);
+  const band = bandFor(targetIssue.category);
+  const shared = sharedBand(preMeasurement.frequency_response, postMeasurement.frequency_response, band);
+  if (!shared || missesTarget(targetIssue.frequency_hz, band, shared)) {
+    return bandNotMeasurable(metricName, band, shared, targetIssue.frequency_hz);
+  }
   return validateBandRange(
-    bandRangeDb(preMeasurement.frequency_response, range),
-    bandRangeDb(postMeasurement.frequency_response, range),
+    bandRangeDb(preMeasurement.frequency_response, shared),
+    bandRangeDb(postMeasurement.frequency_response, shared),
     metricName,
-    worstStdDevIn(repeatability, range)
+    worstStdDevIn(repeatability, shared),
+    shared
   );
 }
 
@@ -279,14 +285,50 @@ function bandFor(category: ValidationCategory): FrequencyRange {
   }
 }
 
-function validateBandRange(preValue: number, postValue: number, metricName: string, stdDevDb: number | null): ValidationResult {
+/** "40-100 Hz" */
+function rangeLabel([minHz, maxHz]: FrequencyRange): string {
+  return `${minHz.toFixed(0)}-${maxHz.toFixed(0)} Hz`;
+}
+
+/** Whether the validated frequency is in the band but outside the part of it both measurements cover. */
+function missesTarget(frequencyHz: number, [minHz, maxHz]: FrequencyRange, [from, to]: FrequencyRange): boolean {
+  if (frequencyHz < minHz || frequencyHz > maxHz) return false;
+  const tolerance = 2 ** FEATURE_MATCHING.same_frequency_octaves;
+  return frequencyHz < from / tolerance || frequencyHz > to * tolerance;
+}
+
+function bandNotMeasurable(
+  metricName: string,
+  band: FrequencyRange,
+  shared: FrequencyRange | null,
+  frequencyHz: number
+): ValidationNotMeasurable {
+  const reason = shared
+    ? `The measurements both cover only ${rangeLabel(shared)} of ${rangeLabel(band)}, which leaves out ${frequencyHz.toFixed(0)} Hz.`
+    : `The before- and after-measurements have too little data in common in ${rangeLabel(band)} to compare the band.`;
+  return {
+    improvement_type: 'not_measurable',
+    metric_name: metricName,
+    reason,
+    summary: `${metricName}: cannot be compared. ${reason}`,
+    next_action: `Measure both before and after over a range that covers ${rangeLabel(band)}, then validate again.`
+  };
+}
+
+function validateBandRange(
+  preValue: number,
+  postValue: number,
+  metricName: string,
+  stdDevDb: number | null,
+  comparedRange: FrequencyRange
+): ValidationResult {
   const improvementDb = preValue - postValue;
   const bound = boundForStdDev(stdDevDb);
   const repeatability = repeatabilityPhrase(bound, stdDevDb).replace(' at this frequency', ' in this band');
   const outcome: ImprovementType = Math.abs(improvementDb) < bound
     ? 'unchanged'
     : improvementDb > 0 ? 'improved' : 'worsened';
-  const values = `${preValue.toFixed(1)} dB → ${postValue.toFixed(1)} dB band range`;
+  const values = `${preValue.toFixed(1)} dB → ${postValue.toFixed(1)} dB band range over ${rangeLabel(comparedRange)}`;
   const summaries: Record<ImprovementType, string> = {
     improved: `${metricName} improved: ${values} (${improvementDb.toFixed(1)} dB smaller).`,
     worsened: `${metricName} worsened: ${values} (${(-improvementDb).toFixed(1)} dB larger).`,

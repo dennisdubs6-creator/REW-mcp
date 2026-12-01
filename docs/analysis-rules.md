@@ -55,7 +55,9 @@ The modal and GLM tools report the same issue list restricted to their range.
 
 ### Band range
 
-"Range" is max − min SPL inside a band. Field names before 2.0.0 called it "variance" (`quick_stats.variance_20_200hz_db` is now `range_20_200hz_db`); it is not a statistical variance. Progress zones: smoothness good ≤ 3 dB, acceptable ≤ 5 dB; crossover good ≤ 4 dB, acceptable ≤ 6 dB.
+"Range" is max − min SPL inside a band. Field names before 2.0.0 called it "variance" (`quick_stats.variance_20_200hz_db` is now `range_20_200hz_db`); it is not a statistical variance. Progress zones: smoothness good ≤ 3 dB, acceptable ≤ 5 dB; crossover good ≤ 4 dB, acceptable ≤ 6 dB. These are the whole range, not ± about a mean: a response within ±2.9 dB has a 5.8 dB range and is past both smoothness zones.
+
+Two measurements are compared over a band only on the part of it both cover (`sharedBand` in `src/analysis/band-stats.ts`), and not at all when that part is under half the band's width in octaves or either has fewer than 2 points in it (`BAND_COVERAGE`). Half is a choice, not a measured figure: less than that says more about the missing part than about the band. It governs the `validate_adjustment` band-range categories (`not_measurable`, also when the validated frequency lies in the missing part) and the L/R symmetry bands.
 
 ### Left/right deviation
 

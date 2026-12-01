@@ -598,7 +598,7 @@ async function validateAdjustmentAction(
     gaps.push(...validationRepeatabilityLimitations(validationResult));
   }
   const proxy = proxyMetricLimitation(input.target_category);
-  if (proxy) gaps.push(proxy);
+  if (proxy && validationResult.improvement_type !== 'not_measurable') gaps.push(proxy);
 
   return {
     status: 'success',
@@ -1212,13 +1212,13 @@ function proxyMetricLimitation(category: ValidationCategory | undefined): Confid
     case 'sub_integration':
       return limitation(
         'proxy_metric',
-        `Validated as the ${FREQUENCY_RANGES.crossover[0]}-${FREQUENCY_RANGES.crossover[1]} Hz band range of each measurement, ` +
+        `Validated as the band range of each measurement in the part of ${FREQUENCY_RANGES.crossover[0]}-${FREQUENCY_RANGES.crossover[1]} Hz both cover, ` +
           'not a mains-plus-sub phase analysis; check sub integration with check_progress and a sub measurement.'
       );
     case 'lr_symmetry':
       return limitation(
         'proxy_metric',
-        `Validated as the ${FREQUENCY_RANGES.bass[0]}-${FREQUENCY_RANGES.bass[1]} Hz band range of each measurement, ` +
+        `Validated as the band range of each measurement in the part of ${FREQUENCY_RANGES.bass[0]}-${FREQUENCY_RANGES.bass[1]} Hz both cover, ` +
           'not a left/right comparison; check balance with check_progress and both channel measurements.'
       );
     default:
