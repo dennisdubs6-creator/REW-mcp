@@ -4660,27 +4660,48 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
             "description": "Where the crossover came from: given by the caller, the frequency where the sub and mains responses intersect, or (when they do not intersect) the geometric mean of their -6 dB roll-off points."
           },
           "mains_rolloff_hz": {
-            "type": "number",
-            "description": "-3 dB points relative to each response's own passband level, nearest the crossover."
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "description": "-3 dB points relative to each response's own passband level, nearest the crossover; null when that measurement does not reach the crossover."
           },
           "sub_rolloff_hz": {
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "number"
+              }
+            ]
           },
           "overlap_range_hz": {
-            "type": "array",
-            "items": {
-              "anyOf": [
-                {
-                  "type": "number"
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
                 },
-                {
-                  "type": "number"
-                }
-              ]
-            },
-            "minItems": 2,
-            "maxItems": 2,
-            "description": "Band around the crossover where sub and mains are within 12 dB of each other (both contribute to the sum)."
+                "minItems": 2,
+                "maxItems": 2
+              }
+            ],
+            "description": "Band around the crossover where sub and mains are within 12 dB of each other (both contribute to the sum); null when the crossover is not in the range both measurements cover."
           },
           "phase_at_crossover_mains_deg": {
             "anyOf": [
@@ -4691,7 +4712,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
                 "type": "number"
               }
             ],
-            "description": "Phase values are null, and the quality 'cannot_assess', when either measurement has no phase data."
+            "description": "Phase values are null, and the quality 'cannot_assess', when either measurement has no phase data or does not reach the crossover."
           },
           "phase_at_crossover_sub_deg": {
             "anyOf": [
