@@ -5,7 +5,7 @@
  */
 
 import { z } from 'zod';
-import { parseREWExport } from '../parser/index.js';
+import { isPlausibleSampleRate, parseREWExport } from '../parser/index.js';
 import { measurementStore } from '../store/measurement.js';
 import { calculateQuickStats, lowResolutionWarning, pointsPerOctave } from '../analysis/index.js';
 import { MIN_POINTS_PER_OCTAVE_FOR_PEAKS } from '../analysis/rules.js';
@@ -184,6 +184,14 @@ function describeUnusableData(parsed: ParseResult): { message: string; suggestio
       return {
         message: `Impulse response samples are all zero (${ir.samples.length} samples); there is no response to analyse`,
         suggestion: irSuggestion
+      };
+    }
+    if (!isPlausibleSampleRate(ir.sample_rate_hz)) {
+      return {
+        message: `Read as an impulse response, the file's time column gives a sample rate of ${Number(ir.sample_rate_hz.toPrecision(3))} Hz, which no audio measurement has: ` +
+          'the first column is not time in seconds',
+        suggestion: 'For a frequency response, re-export from REW with File → Export → Export measurement as text and keep its "Freq(Hz) SPL(dB)" header line; ' +
+          'for an impulse response, export times in seconds'
       };
     }
     return null;

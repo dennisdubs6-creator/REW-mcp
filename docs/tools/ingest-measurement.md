@@ -259,15 +259,17 @@ REW's own broadband figure, recorded only and not graded from.
 ### Step 1: Format Detection and Parsing
 
 The export is recognised as an impulse response (REW's impulse-response
-header) or a frequency response. See [file-formats.md](../file-formats.md)
+header) or a frequency response. A `Freq … SPL` column header makes it a
+frequency response whatever its comments mention. See [file-formats.md](../file-formats.md)
 for the formats. An export that matches neither is parsed as a frequency
 response with an `unknown_format` warning and `low` confidence.
 
 ### Step 2: Reject Unusable Data
 
 The tool returns `parse_error` when the export holds no usable data: no
-frequency-response points, no impulse-response samples, or an impulse
-response whose samples are all zero.
+frequency-response points, no impulse-response samples, an impulse response
+whose samples are all zero, or one whose time column implies a sample rate
+outside 8-768 kHz (the column is not time in seconds).
 
 ### Step 3: Data Quality Warnings
 
@@ -395,7 +397,7 @@ When the export gives no sample rate (a one-column file without its `Sample inte
 
 | Error Type | Cause | User Action |
 |------------|-------|-------------|
-| `parse_error` | No usable data: zero frequency-response points, zero impulse-response samples, or an all-zero impulse response | Re-export from REW as text |
+| `parse_error` | No usable data: zero frequency-response points, zero impulse-response samples, an all-zero impulse response, or a time column that implies a sample rate outside 8-768 kHz | Re-export from REW as text |
 | `validation_error` | Empty `file_contents` or invalid metadata values | Check speaker_id and condition values |
 
 Too few points (fewer than 10) or non-increasing frequencies are not errors:
