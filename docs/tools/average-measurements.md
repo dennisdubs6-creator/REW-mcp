@@ -83,12 +83,12 @@ method, an average of inputs that do not all have phase has no phase.
 Returns averaged measurement with:
 - `averaged_measurement_id` - ID of the stored average, usable as `measurement_id` in the analysis tools; `null` when `store_result` is false
 - `method_used` - Averaging method applied; differs from `method` when an input has no phase (see above)
-- `input_measurements` - Number of measurements averaged
+- `input_measurements` - Number of measurements averaged. An input without a frequency response (an impulse-only import) is left out, with its weight, and named in `warnings`; fewer than two with one is an `insufficient_data` error
 - `frequency_range_hz` - Frequency range of the average
 - `spl_alignment_applied` - Whether SPL alignment was applied
-- `alignment_offsets_db` - SPL alignment offsets applied, one per input
+- `alignment_offsets_db` - SPL alignment offsets applied, one per averaged measurement
 - `quick_stats` - Bass/mid/treble statistics
-- `source_measurements` - `id`, `speaker_id` and `condition` of each input
+- `source_measurements` - `id`, `speaker_id` and `condition` of each averaged measurement
 - `repeatability` - only with `measurement_type: "repeats"` (see below); `null` when no third-octave band held enough common points
 - `warnings` - Any issues detected
 
