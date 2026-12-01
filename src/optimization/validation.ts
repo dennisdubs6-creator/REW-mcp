@@ -70,8 +70,8 @@ const MAX_GAP_OCTAVES = 1 / 3;
 const MAX_STEP_RATIO = 1.5;
 
 // A level difference between the two sweeps counts as a plain gain change
-// when this share of the points around the target differ by the same amount,
-// give or take the tolerance
+// when this share of all the points both cover differ by the same amount,
+// give or take the tolerance, and the comparison band differs by it too
 const GAIN_ONLY_SHARE = 0.8;
 const GAIN_ONLY_TOLERANCE_DB = 1;
 
@@ -249,12 +249,22 @@ function validatePeakOrNull(
   }
 
   // A sweep taken a little louder or quieter is the same response at another
-  // level. Where the two differ by one amount nearly everywhere around the
-  // target, that amount is a gain change and is taken out before comparing.
-  const gain = gainOnlyChange(pre, postMeasurement.frequency_response, nearby);
+  // level. Where the two differ by one amount nearly everywhere, the band
+  // included, that amount is a gain change and is taken out before comparing.
+  const level = levelChange(pre, postMeasurement.frequency_response, band);
+
+  if (level.kind === 'ambiguous') {
+    return notValidated(
+      metricName,
+      `${metricName} cannot be validated: the after measurement is ${Math.abs(level.gain_db).toFixed(1)} dB ${level.gain_db > 0 ? 'louder' : 'quieter'} nearly everywhere, but not in ${bandText}. A different sweep level with a real change at the target, and a change in the response everywhere else, look the same.`,
+      'Re-measure at the same level as the before measurement, then validate again.'
+    );
+  }
+
+  const gain = level.kind === 'gain' ? level.gain_db : undefined;
   const post = gain === undefined
     ? postMeasurement.frequency_response
-    : { ...postMeasurement.frequency_response, spl_db: postMeasurement.frequency_response.spl_db.map(level => level - gain) };
+    : { ...postMeasurement.frequency_response, spl_db: postMeasurement.frequency_response.spl_db.map(db => db - gain) };
 
   // One reference level for both sweeps: the typical level within an octave of
   // the target before the change. Each sweep against its own reference would
@@ -363,50 +373,63 @@ function validatePeakOrNull(
  * octave smoothed levels, which a narrow peak or null does not drag with it.
  */
 function typicalLevel(fr: FrequencyResponseData, range: [number, number]): number {
-  const levels = smoothFractionalOctave(fr.frequencies_hz, fr.spl_db, 12)
-    .filter((_, i) => fr.frequencies_hz[i] >= range[0] && fr.frequencies_hz[i] <= range[1])
-    .sort((a, b) => a - b);
-  const middle = Math.floor(levels.length / 2);
-  return levels.length % 2 === 1 ? levels[middle] : (levels[middle - 1] + levels[middle]) / 2;
+  return median(
+    smoothFractionalOctave(fr.frequencies_hz, fr.spl_db, 12)
+      .filter((_, i) => fr.frequencies_hz[i] >= range[0] && fr.frequencies_hz[i] <= range[1])
+  );
 }
 
 /**
- * The level difference between two sweeps, if it is a plain gain change: the
- * after sweep louder or quieter by one amount at nearly every point of the
- * range. Undefined when the two differ in shape, which is a change in the
- * response and not in level.
+ * How the level of two sweeps differs, point by point over everything both
+ * cover:
+ * - `gain`: the after sweep is louder or quieter by one amount nearly
+ *   everywhere, the comparison band included. A different sweep level.
+ * - `ambiguous`: by one amount nearly everywhere, but not in the band. A gain
+ *   change plus a real change at the target, or the response changing
+ *   everywhere but there: the data cannot say which.
+ * - `shape`: no single amount. The response changed; nothing to take out.
  */
-function gainOnlyChange(
+function levelChange(
   before: FrequencyResponseData,
   after: FrequencyResponseData,
-  range: [number, number]
-): number | undefined {
+  band: [number, number]
+): { kind: 'gain' | 'ambiguous'; gain_db: number } | { kind: 'shape' } {
   const beforeLevels = smoothFractionalOctave(before.frequencies_hz, before.spl_db, 12);
   const afterLevels = smoothFractionalOctave(after.frequencies_hz, after.spl_db, 12);
 
   // The after sweep's level at each of the before sweep's frequencies
-  const differences: number[] = [];
+  const everywhere: number[] = [];
+  const inBand: number[] = [];
   let j = 0;
   for (let i = 0; i < before.frequencies_hz.length; i++) {
     const hz = before.frequencies_hz[i];
-    if (hz < range[0] || hz > range[1]) continue;
 
     while (j < after.frequencies_hz.length - 2 && after.frequencies_hz[j + 1] < hz) j++;
     const [f0, f1] = [after.frequencies_hz[j], after.frequencies_hz[j + 1]];
     if (f1 === undefined || hz < f0 || hz > f1) continue;
 
     const t = f1 === f0 ? 0 : (hz - f0) / (f1 - f0);
-    differences.push(afterLevels[j] + t * (afterLevels[j + 1] - afterLevels[j]) - beforeLevels[i]);
+    const difference = afterLevels[j] + t * (afterLevels[j + 1] - afterLevels[j]) - beforeLevels[i];
+    everywhere.push(difference);
+    if (hz >= band[0] && hz <= band[1]) inBand.push(difference);
   }
 
-  if (differences.length === 0) return undefined;
+  if (everywhere.length === 0 || inBand.length === 0) return { kind: 'shape' };
 
-  const sorted = [...differences].sort((a, b) => a - b);
+  const gain = median(everywhere);
+  const alike = everywhere.filter(d => Math.abs(d - gain) <= GAIN_ONLY_TOLERANCE_DB).length;
+  if (alike / everywhere.length < GAIN_ONLY_SHARE) return { kind: 'shape' };
+
+  if (Math.abs(median(inBand) - gain) <= GAIN_ONLY_TOLERANCE_DB) return { kind: 'gain', gain_db: gain };
+
+  // Under the tolerance there is no level change worth the name to be unsure about
+  return Math.abs(gain) > GAIN_ONLY_TOLERANCE_DB ? { kind: 'ambiguous', gain_db: gain } : { kind: 'shape' };
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
-  const median = sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
-  const alike = differences.filter(d => Math.abs(d - median) <= GAIN_ONLY_TOLERANCE_DB).length;
-
-  return alike / differences.length >= GAIN_ONLY_SHARE ? median : undefined;
+  return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
 /**

@@ -628,31 +628,53 @@ describe('golden: validation', () => {
     }
   });
 
-  it('measures a real change the same whether or not the sweep level also changed', () => {
-    const before = measurement([peak(62, 12)]);
-    const sameLevel = validateAdjustment(before, measurement([peak(62, 5)]), { frequency_hz: 62, category: 'peak' });
+  it('takes a level change out when the change at the target is narrow enough to tell from it', () => {
+    // A sharp peak (Q 40): most of the band is untouched by its removal and moves with the level alone
+    const sharp = (gainDb: number): { hz: number; gainDb: number; q: number } => ({ hz: 62, gainDb, q: 40 });
+    const before = measurement([sharp(14)]);
+    const sameLevel = validateAdjustment(before, measurement([sharp(4)]), { frequency_hz: 62, category: 'peak' });
     const quieter = validateAdjustment(
-      before, store('quieter', bumps([peak(62, 5)], F).map(level => level - 2.5), F), { frequency_hz: 62, category: 'peak' });
+      before, store('quieter', bumps([sharp(4)], F).map(level => level - 2.5), F), { frequency_hz: 62, category: 'peak' });
 
     expect(sameLevel.improvement_type).toBe('success');
     expect(quieter.improvement_type).toBe('success');
     expect(quieter.post_value_db).toBeCloseTo(sameLevel.post_value_db, 1);
+    expect(quieter.summary).toContain('2.5 dB quieter overall');
+  });
+
+  it('gives no verdict when the level changed and the band changed with it', () => {
+    // A broad peak cut from 12 to 5 dB in a sweep that is also 2.5 dB quieter: the band as a whole
+    // moved differently from the rest, which a level change and a change in the response both explain
+    const result = validateAdjustment(
+      measurement([peak(62, 12)]),
+      store('quieter-broad', bumps([peak(62, 5)], F).map(level => level - 2.5), F),
+      { frequency_hz: 62, category: 'peak' }
+    );
+
+    expect(result.improvement_type).toBe('not_validated');
+    expect(result.next_action).toContain('same level');
   });
 
   it('does not read a rise in the level around an untouched peak as the peak improving', () => {
     const before = measurement([peak(100)]);
-    const band = (hz: number): boolean => hz >= 79 && hz <= 126;
-    // Same peak, same level in the band; everything around it 2 dB, then 10 dB, higher
-    const raised = (db: number): StoredMeasurement =>
-      store(`raised-${db}`, bumps([peak(100)], F).map((level, i) => band(F[i]) ? level : level + db), F);
+    const flat = bumps([peak(100)], F);
 
-    const slightly = validateAdjustment(before, raised(2), { frequency_hz: 100, category: 'peak' });
-    expect(slightly.improvement_type).toBe('unchanged');
-    expect(slightly.post_value_db).toBeCloseTo(slightly.pre_value_db, 0);
+    // The octave around the peak rises 2.5 dB; the peak itself and everything further out do not
+    const aroundThePeak = store('raised-around', flat.map((level, i) =>
+      F[i] >= 50 && F[i] <= 200 && (F[i] < 90 || F[i] > 111) ? level + 2.5 : level), F);
+    const nearby = validateAdjustment(before, aroundThePeak, { frequency_hz: 100, category: 'peak' });
+    expect(nearby.improvement_type).toBe('unchanged');
+    expect(nearby.post_value_db).toBeCloseTo(nearby.pre_value_db, 0);
 
-    const far = validateAdjustment(before, raised(10), { frequency_hz: 100, category: 'peak' });
-    expect(far.improvement_type).toBe('not_validated');
-    expect(far.summary).toContain('higher in the after measurement');
+    // Everything but the band rises: a louder sweep with the peak cut, or the rest of the
+    // response lifted around an untouched peak. The data cannot say which, so no verdict.
+    for (const db of [2, 10]) {
+      const allButTheBand = store(`raised-${db}`, flat.map((level, i) => F[i] >= 79 && F[i] <= 126 ? level : level + db), F);
+      const result = validateAdjustment(before, allButTheBand, { frequency_hz: 100, category: 'peak' });
+
+      expect(result.improvement_type).toBe('not_validated');
+      expect(result.summary).toContain('louder nearly everywhere, but not in 79-126 Hz');
+    }
   });
 
   it('still sees a peak that barely stands out from its immediate surroundings', () => {
