@@ -35,6 +35,18 @@ This policy applies to the `rew-mcp` npm package. Issues in dependencies should 
 - An id that goes into a REW URL path must be a REW UUID or a positive integer index (see `docs/tools/api-connect.md`); anything else is refused before a request is sent.
 - The TUI's WebSocket bridge listens on `127.0.0.1` and refuses any handshake that carries an `Origin` header, so a web page in your browser cannot read it.
 
+## The web app
+
+Off unless you start it: `rew-mcp web`, or `REW_WEB_PORT` in the MCP server's environment (`docs/web-app.md`).
+
+- It listens on `127.0.0.1` only. There is no option to listen on another address.
+- A request must name the server as `127.0.0.1:<port>` or `localhost:<port>` in `Host`; anything else is refused, so a web page that points its own domain at your computer (DNS rebinding) gets nothing.
+- Every `/api/` request must carry the token the page was served with, in a header another site's page cannot set, and is refused when it carries another site's `Origin` or a `Sec-Fetch-Site` other than `same-origin`. The token is new each time the server starts. A tool call is taken as `application/json` only.
+- The page loads nothing from the network: its scripts and stylesheet come from the server itself, under a Content-Security-Policy without `unsafe-inline`. Titles, notes and file names are shown as text, never as markup.
+- From the page only these tools run: `rew_demo_room`, `rew_ingest_measurement`, `rew_api_connect`, `rew_api_list_measurements`, `rew_api_get_measurement`, `rew_checkup` and, of `rew_optimize_room`, `validate_adjustment`. None plays sound, changes REW or writes to disk; REW is sent nothing but GETs. Every other tool is refused there.
+- The room typed into the page is kept in that browser (its local storage for `127.0.0.1:<port>`), not by the server.
+- Not protected against: another program or another user account on the same computer. Either can read the page, and with it the token.
+
 ## What the server will write
 
 - Nothing, unless `REW_NOTEBOOK_DIR` in the server's environment names a directory. Then `rew_notebook`, and `rew_room_scan` with `save_as`, write there and nowhere else: one folder per room (its name is restricted to letters, digits, `-` and `_`), an append-only log and the measurements saved, readable by the owner only. Nothing is rewritten or deleted.

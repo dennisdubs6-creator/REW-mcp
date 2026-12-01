@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Web app**: a page in the browser with the measurements, their response, the
+  room, the checkup's findings and the check of a change. `rew-mcp web` runs it
+  on its own; `REW_WEB_PORT` runs it beside the MCP server, on the same
+  measurements. 127.0.0.1 only; it plays nothing and writes nothing
+  (`docs/web-app.md`).
 - **Room scan** (`rew_room_scan`): a phone scan (PLY, OBJ or GLB) and three
   clicks instead of a tape measure. Finds every flat surface at any angle and
   where it is; `rew_analyze_impulse` and `rew_checkup` match reflections to them.

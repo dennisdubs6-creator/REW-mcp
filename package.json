@@ -32,7 +32,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsc && node -e \"require('fs').chmodSync('dist/index.js','755');try{require('fs').chmodSync('dist/tui/index.js','755')}catch{}\"",
+    "build": "tsc && tsc -p src/web/client && node -e \"require('fs').chmodSync('dist/index.js','755');try{require('fs').chmodSync('dist/tui/index.js','755')}catch{}\"",
     "start": "node dist/index.js",
     "dev": "tsc --watch",
     "bundle": "npm run build && node scripts/build-bundle.mjs",

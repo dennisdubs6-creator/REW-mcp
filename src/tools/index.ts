@@ -191,6 +191,28 @@ function toCallToolResult(name: string, result: ToolResponse<unknown>): CallTool
 }
 
 /**
+ * Run a tool by name, as every caller gets it: a throw becomes an
+ * `internal_error`, and a REW action that did not succeed is an error.
+ * Undefined for a tool that does not exist. The MCP handler and the web app
+ * (`src/web/`) both call this, so a result is the same wherever it is read.
+ */
+export async function callTool(name: string, args: unknown): Promise<ToolResponse<unknown> | undefined> {
+  const execute = TOOL_HANDLERS[name];
+  if (!execute) return undefined;
+  let result: ToolResponse<unknown>;
+  try {
+    result = await execute(args ?? {});
+  } catch (error) {
+    result = {
+      status: 'error',
+      error_type: 'internal_error',
+      message: error instanceof Error ? error.message : 'Unknown error occurred'
+    };
+  }
+  return errorOf(result) ?? result;
+}
+
+/**
  * Register all tools with the MCP server
  */
 export function registerTools(server: Server): void {
@@ -430,21 +452,10 @@ export function registerTools(server: Server): void {
   // Call tool handler
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const { name, arguments: args } = request.params;
-    const execute = TOOL_HANDLERS[name];
-    if (!execute) {
+    const result = await callTool(name, args);
+    if (!result) {
       // A tool that does not exist is a protocol error (MCP 2025-11-25, "Error Handling")
       throw new McpError(ErrorCode.InvalidParams, `Unknown tool: ${name}`);
-    }
-
-    let result: ToolResponse<unknown>;
-    try {
-      result = await execute(args ?? {});
-    } catch (error) {
-      result = {
-        status: 'error',
-        error_type: 'internal_error',
-        message: error instanceof Error ? error.message : 'Unknown error occurred'
-      };
     }
     return toCallToolResult(name, result);
   });
