@@ -228,6 +228,8 @@ describe('errors use the right channel', () => {
       http.get(`${BASE}/audio/java/output-device`, () => HttpResponse.json({ device: 'Test Interface' })),
       http.get(`${BASE}/audio/java/output-channel`, () => HttpResponse.json({ channel: 'L' })),
       http.get(`${BASE}/measure/sweep/configuration`, () => HttpResponse.json({ startFrequency: 0, endFrequency: 20000, length: '256k' })),
+      http.get(`${BASE}/measure/sweep/repetitions`, () => HttpResponse.json(1)),
+      http.get(`${BASE}/measure/start-delay`, () => HttpResponse.json(0)),
       http.get(`${BASE}/audio/samplerate`, () => HttpResponse.json({ value: 48000.0, unit: 'Hz' })),
       http.post(`${BASE}/measure/command`, () => HttpResponse.json({ message: 'Input device not available' }, { status: 500 }))
     );

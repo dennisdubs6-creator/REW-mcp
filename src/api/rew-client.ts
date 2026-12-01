@@ -8,6 +8,7 @@
 import { decodeREWFloatArray } from './base64-decoder.js';
 import type { FrequencyResponseData, ImpulseResponseData, GroupDelayData, DistortionData } from '../types/index.js';
 import { REWApiError } from './rew-api-error.js';
+import { sweepSamples } from '../tools/level-cap.js';
 import {
   MeasurementSummarySchema,
   type MeasurementSummary,
@@ -80,7 +81,7 @@ export interface MeasurementData {
 }
 
 export interface FrequencyResponseOptions {
-  smoothing?: string;  // '1/3', '1/6', etc.
+  smoothing?: string;  // '1/3', '1/6', etc.; 'None' when left out
   ppo?: number;        // Points per octave
   unit?: string;       // 'dBFS', 'dB SPL'
 }
@@ -398,6 +399,42 @@ function parseRewVersion(data: unknown): string | undefined {
   return message.replace(/\s+API\s+\S+\s*$/, '').trim();
 }
 
+/** Measure commands that play no sweep, so the request timeout is enough for them. */
+const NO_SWEEP_COMMANDS: readonly string[] = ['Cancel', 'Check levels'];
+
+/** What {@link sweepDeadlineMs} goes by, as REW reports it; a missing or unusable value is allowed. */
+export interface SweepTiming {
+  /** REW's sweep length string, e.g. "512k" */
+  length?: unknown;
+  sampleRateHz?: unknown;
+  /** How often the sweep is repeated within one measurement */
+  repetitions?: unknown;
+  startDelayS?: unknown;
+}
+
+/** The longest sweep REW 0.9.9 offers, at the lowest rate it is usually run at: taken when REW does not say. */
+const LONGEST_SWEEP_SAMPLES = 4 * 1024 * 1024;
+const LOWEST_USUAL_RATE_HZ = 44100;
+
+/** Room for what surrounds a sweep: noise floor capture, dither, timing reference, processing. */
+const SWEEP_MARGIN_MS = 30_000;
+
+/**
+ * How long to wait for REW to answer a sweep command in blocking mode, where
+ * the answer comes when the sweep has ended. Never less than the request
+ * timeout. A setting REW did not give is taken at its longest, so a sweep that
+ * is still playing is not reported as failed.
+ */
+export function sweepDeadlineMs(timing: SweepTiming, requestTimeoutMs: number): number {
+  const positive = (value: unknown): number | undefined =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+  const samples = sweepSamples(timing.length) ?? LONGEST_SWEEP_SAMPLES;
+  const rate = positive(timing.sampleRateHz) ?? LOWEST_USUAL_RATE_HZ;
+  const sweeps = positive(timing.repetitions) ?? 1;
+  const playsMs = (sweeps * samples / rate + (positive(timing.startDelayS) ?? 0)) * 1000;
+  return Math.max(requestTimeoutMs, Math.ceil(playsMs + SWEEP_MARGIN_MS));
+}
+
 /**
  * REW API Client Class
  */
@@ -421,24 +458,27 @@ export class REWApiClient {
 
   /**
    * Make an HTTP request to the REW API
-   */
-  /**
+   *
    * Every call passes `path` as a string literal or a {@link rewPath} template
    * and any query separately, so src/ticket-cf-03-client-matches-rew-api.test.ts
    * can check each method and path against REW's API description.
+   *
+   * `timeoutMs` covers the whole exchange, body included. A redirect is not
+   * followed: the host was checked for this URL only.
    */
   private async request(
     method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
     body?: unknown,
-    query?: URLSearchParams
+    query?: URLSearchParams,
+    timeoutMs: number = this.config.timeout
   ): Promise<REWApiResponse> {
     assertSafePath(path);
     const search = query?.toString();
     const url = `${this.baseUrl}${path}${search ? `?${search}` : ''}`;
     
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const options: RequestInit = {
@@ -447,7 +487,8 @@ export class REWApiClient {
           'Content-Type': 'application/json',
           'Accept': 'application/json'
         },
-        signal: controller.signal
+        signal: controller.signal,
+        redirect: 'manual'
       };
 
       if (body !== undefined) {
@@ -455,7 +496,14 @@ export class REWApiClient {
       }
 
       const response = await fetch(url, options);
-      clearTimeout(timeoutId);
+
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel();
+        return {
+          status: response.status,
+          error: `The server at ${this.baseUrl} answered with a redirect (HTTP ${response.status}), which is not followed.`
+        };
+      }
 
       let data;
       const contentType = response.headers.get('content-type');
@@ -470,8 +518,6 @@ export class REWApiClient {
         data
       };
     } catch (error) {
-      clearTimeout(timeoutId);
-      
       if (error instanceof Error && error.name === 'AbortError') {
         return {
           status: 408,
@@ -483,6 +529,8 @@ export class REWApiClient {
         status: 0,
         error: error instanceof Error ? error.message : 'Unknown error'
       };
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
@@ -809,7 +857,12 @@ export class REWApiClient {
    * - magnitude: Base64-encoded magnitudes
    * - phase: Base64-encoded phases (optional)
    *
+   * - smoothing: the smoothing REW applied
+   *
    * Frequencies must be computed from startFrequency + ppo/freqStep.
+   *
+   * REW takes a left-out `smoothing` as the measurement's current smoothing, so
+   * the parameter is always sent: "None" unless the caller names another.
    */
   async getFrequencyResponse(
     uuid: string,
@@ -817,9 +870,7 @@ export class REWApiClient {
   ): Promise<FrequencyResponseData> {
     const params = new URLSearchParams();
 
-    if (options?.smoothing) {
-      params.set('smoothing', options.smoothing);
-    }
+    params.set('smoothing', options?.smoothing ?? 'None');
     if (options?.ppo) {
       params.set('ppo', options.ppo.toString());
     }
@@ -848,10 +899,12 @@ export class REWApiClient {
     // Compute frequencies from startFrequency + ppo/freqStep per REW API spec
     const frequencies = this.decodeFrequencyAxis(data, spl.length);
 
+    const smoothing = nonEmptyString(data.smoothing);
     const result: FrequencyResponseData = {
       frequencies_hz: frequencies,
       spl_db: spl,
-      phase_degrees: phase
+      phase_degrees: phase,
+      ...(smoothing !== undefined && { smoothing })
     };
 
     // Validate structure matches schema
@@ -1012,6 +1065,9 @@ export class REWApiClient {
    * throw on a refusal: `message` carries REW's text and `pro_license_required`
    * is true when REW refused for want of a Pro licence (HTTP 401 or 403, or a
    * body that says so).
+   *
+   * In blocking mode REW answers a sweep only when it has ended, so a sweep
+   * command is given {@link sweepDeadlineMs} instead of the request timeout.
    */
   async executeMeasureCommand(command: string, parameters?: string[]): Promise<MeasureCommandResult> {
     const body = {
@@ -1019,7 +1075,8 @@ export class REWApiClient {
       parameters: parameters || []
     };
 
-    const response = await this.request('POST', '/measure/command', body);
+    const timeoutMs = NO_SWEEP_COMMANDS.includes(command) ? this.config.timeout : await this.sweepTimeout();
+    const response = await this.request('POST', '/measure/command', body, undefined, timeoutMs);
     const success = response.status === 200 || response.status === 202;
     const proLicenseRequired = !success && isProLicenceRefusal(response.status, response.data);
 
@@ -1032,6 +1089,17 @@ export class REWApiClient {
       pro_license_required: proLicenseRequired,
       data: response.data
     };
+  }
+
+  /** {@link sweepDeadlineMs} for the sweep REW is set to play. Reads only; a setting it cannot read is left out. */
+  private async sweepTimeout(): Promise<number> {
+    const [config, sampleRateHz, repetitions, startDelayS] = await Promise.all([
+      this.getSweepConfig().catch(() => undefined),
+      this.getSampleRate().catch(() => undefined),
+      this.getSweepRepetitions().catch(() => undefined),
+      this.getMeasureStartDelay().catch(() => undefined)
+    ]);
+    return sweepDeadlineMs({ length: config?.length, sampleRateHz, repetitions, startDelayS }, this.config.timeout);
   }
 
   /**
@@ -1087,6 +1155,17 @@ export class REWApiClient {
       this.handleResponseError(response, 'Sweep configuration');
     }
     return response.data as SweepConfig;
+  }
+
+  /**
+   * Get how often the sweep is repeated within one measurement
+   */
+  async getSweepRepetitions(): Promise<unknown> {
+    const response = await this.request('GET', '/measure/sweep/repetitions');
+    if (response.status !== 200) {
+      this.handleResponseError(response, 'Sweep repetitions');
+    }
+    return response.data;
   }
 
   /**

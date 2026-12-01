@@ -75,6 +75,8 @@ describe('the client sends only what REW API 0.9.9 lists', () => {
 const server = setupServer();
 /** Every request MSW saw: method, path with query, and parsed JSON body. */
 const sent: Array<{ method: string; path: string; body: unknown }> = [];
+/** Requests no handler answered: the client takes the refusal as REW not answering, so a test could pass on it. */
+const unhandled: string[] = [];
 server.events.on('request:start', async ({ request }) => {
   const url = new URL(request.url);
   const text = await request.clone().text();
@@ -104,18 +106,26 @@ function sweepReadHandlers() {
     http.get(`${BASE}/audio/java/output-device`, () => HttpResponse.json({ device: 'Test Interface' })),
     http.get(`${BASE}/audio/java/output-channel`, () => HttpResponse.json({ channel: 'L' })),
     http.get(`${BASE}/measure/sweep/configuration`, () => HttpResponse.json({ startFrequency: 0, endFrequency: 20000, length: '256k' })),
+    http.get(`${BASE}/measure/sweep/repetitions`, () => HttpResponse.json(1)),
+    http.get(`${BASE}/measure/start-delay`, () => HttpResponse.json(0)),
     http.get(`${BASE}/audio/samplerate`, () => HttpResponse.json({ value: 48000.0, unit: 'Hz' }))
   ];
 }
 
 let rew: RewTestServer | undefined;
 
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({
+  onUnhandledRequest(request, print) {
+    unhandled.push(`${request.method} ${new URL(request.url).pathname}`);
+    print.error();
+  }
+}));
 afterEach(async () => {
   server.resetHandlers();
   sent.length = 0;
   await rew?.close();
   rew = undefined;
+  expect(unhandled.splice(0)).toEqual([]);
 });
 afterAll(() => server.close());
 
@@ -290,14 +300,22 @@ describe('measurement tools send REW 0.9.9\'s bodies and read its answers', () =
     expect(sent).toEqual([]);
   });
 
-  it('input levels: Start and Stop as REW lists them, with parameters', async () => {
+  it.each([
+    [true, 'playing', 'LOW'],
+    [false, 'not_playing', 'NO_TEST_SIGNAL']
+  ])('input levels: Start and Stop as REW lists them, with parameters; generator playing %s is read back', async (playing, testSignal, zone) => {
     const r = await connected(
       http.post(`${BASE}/input-levels/command`, ok),
       http.get(`${BASE}/input-levels/last-levels`, () =>
         HttpResponse.json({ unit: 'dBFS', rms: [-24.0, -25.0], peak: [-12.0, -13.0], timeSpanSeconds: 1.0 })
+      ),
+      http.get(`${BASE}/generator/status`, () =>
+        HttpResponse.json({ enabled: true, playing, signal: 'pinknoise', level: -20.0, levelUnit: 'dBFS' })
       )
     );
-    await r.callOk('rew_api_check_levels', {});
+    const levels = await r.callOk('rew_api_check_levels', {});
+    expect(levels).toMatchObject({ test_signal: testSignal, zone });
+    expect(sent).toContainEqual({ method: 'GET', path: '/generator/status', body: undefined });
     expect(sent.filter(s => s.method === 'POST')).toEqual([
       { method: 'POST', path: '/input-levels/command', body: { command: 'Start', parameters: [] } },
       { method: 'POST', path: '/input-levels/command', body: { command: 'Stop', parameters: [] } }
