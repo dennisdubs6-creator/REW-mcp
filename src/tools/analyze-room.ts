@@ -5,7 +5,7 @@
  */
 
 import { z } from 'zod';
-import { measurementStore } from '../store/measurement.js';
+import { resolveMeasurement } from './resolve-measurement.js';
 import type { ToolResponse } from '../types/index.js';
 import { roomDimensionsInMetres } from '../analysis/units.js';
 import { RoomDimensionsInputSchema } from './room-dimensions.js';
@@ -102,7 +102,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     const validated = AnalyzeRoomInputSchema.parse(input);
 
     // Get primary measurement
-    const primaryMeasurement = measurementStore.get(validated.measurement_id);
+    const primaryMeasurement = await resolveMeasurement(validated.measurement_id);
     if (!primaryMeasurement) {
       return {
         status: 'error',
@@ -167,7 +167,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
 
     // 3. Sub Integration Analysis (if sub measurement provided)
     if (validated.sub_measurement_id) {
-      const subMeasurement = measurementStore.get(validated.sub_measurement_id);
+      const subMeasurement = await resolveMeasurement(validated.sub_measurement_id);
       if (!subMeasurement) {
         return {
           status: 'error',
@@ -204,8 +204,8 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
 
     // 4. L/R Symmetry Analysis (if both L and R measurements provided)
     if (validated.left_measurement_id && validated.right_measurement_id) {
-      const leftMeasurement = measurementStore.get(validated.left_measurement_id);
-      const rightMeasurement = measurementStore.get(validated.right_measurement_id);
+      const leftMeasurement = await resolveMeasurement(validated.left_measurement_id);
+      const rightMeasurement = await resolveMeasurement(validated.right_measurement_id);
 
       if (!leftMeasurement) {
         return {
@@ -249,7 +249,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
     // 5. GLM Comparison Analysis (always run - full or heuristic mode)
     if (validated.pre_measurement_id) {
       // Full comparison mode
-      const preMeasurement = measurementStore.get(validated.pre_measurement_id);
+      const preMeasurement = await resolveMeasurement(validated.pre_measurement_id);
       if (!preMeasurement) {
         return {
           status: 'error',

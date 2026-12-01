@@ -24,13 +24,12 @@ If no argument is provided:
 2. Call `rew_api_list_measurements` to enumerate available measurements.
 3. Present the measurement list to the user with names, dates, and indices.
 4. Ask the user to select which measurement(s) to analyze. Accept one primary measurement and optionally L/R/Sub designations.
-5. For each selected measurement, call `rew_api_get_measurement` with the measurement UUID. Set `metadata.speaker_id` from the measurement name in REW, and `metadata.condition` to a short label of letters, digits and underscores only (or omit it). The call stores the measurement (`store_measurement` defaults to true).
-6. Note the `measurement_id` each call returns. The analysis tools take this ID, not the REW UUID. Do not call `rew_ingest_measurement` here: it parses REW text exports, not API data.
-7. Proceed to the Analysis section below.
+5. Note the UUID of each selected measurement. The analysis tools take REW UUIDs directly and fetch the data from REW themselves, so there is nothing to fetch or ingest first.
+6. Proceed to the Analysis section below.
 
 ## Analysis
 
-Call `rew_analyze_room` with the collected measurement IDs:
+Call `rew_analyze_room` with the collected measurement IDs (store IDs from Branch A, REW UUIDs from Branch B):
 - `measurement_id`: the primary measurement
 - `left_measurement_id` and `right_measurement_id`: if L and R measurements are available
 - `sub_measurement_id`: if a subwoofer measurement is available

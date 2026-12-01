@@ -10,9 +10,9 @@ Run the iterative room optimization loop. The core principle is: one change at a
 
 Call `rew_api_connect` with default parameters. If connection fails, stop and tell the user to launch REW with the API enabled.
 
-Check for an active measurement session by calling `rew_api_measurement_session` with action `get_status`. If a session exists, use it. If not, tell the user to run `/rew:calibrate` or `/rew:analyze` first so measurements are available, then stop.
+Call `rew_api_list_measurements` to see what measurements are available. Identify the most recent L/R/Sub measurements; if the names do not make it obvious which they are, ask the user. These are the baseline. Use their REW UUIDs as measurement IDs throughout: `rew_optimize_room` takes REW UUIDs directly, and no measurement session is needed.
 
-Call `rew_api_list_measurements` to see what measurements are available. Identify the most recent L/R/Sub measurements.
+If REW has no measurements, tell the user to run `/rew:calibrate` or to take sweeps in REW first, then stop.
 
 ## Optimization Loop
 
@@ -33,15 +33,19 @@ Tell the user to make this single physical change now. Wait for them to confirm 
 
 After the user confirms the change, guide a re-measurement:
 
-1. Call `rew_api_check_levels` to verify the mic is still getting good signal. If levels have changed (e.g., mic was bumped), address before proceeding.
-2. Call `rew_api_measurement_session` with action `measure` for the relevant channel(s). At minimum, re-measure the channel affected by the change.
-3. Call `rew_api_measurement_session` with action `get_status` to confirm the new measurement was captured.
+1. Say which channel is being re-measured (the one affected by the change). REW sweeps through whichever output is selected in REW, so ask the user to route or solo that speaker exactly as for its baseline measurement. REW also sweeps at whatever level and range its Measure dialog currently holds, which may have changed since the baseline (for example after measuring a different speaker), so ask them to check that the level and sweep range are the ones used for that baseline and to restore them if not. Wait for them to confirm both. A sweep of the wrong speaker, or at another level or range, cannot be compared with the baseline.
+2. Call `rew_api_check_levels` to verify the mic is still getting good signal. If levels have changed (e.g., mic was bumped), address before proceeding.
+3. Call `rew_api_measure_workflow` with action `measure` and no `measurement` object. Leaving it out keeps the level and sweep range the user just confirmed; passing it would apply the tool's defaults (-12 dBFS, 20 Hz to 20 kHz) instead. (A measurement session takes each channel only once, so it cannot be used to re-measure.)
+   - If the sweep runs, the result has `success: true` and `measurements[0].uuid` is the new measurement.
+   - Without a REW Pro licence the result instead explains how to measure by hand and returns `baseline_measurement_ids`. Relay those instructions; the level and sweep range stay as the user confirmed them. Wait for them to confirm they ran exactly one sweep, then call `rew_api_measure_workflow` with action `read_manual_measurement` and the same `baseline_measurement_ids`. Its `measurements[0].uuid` is the new measurement.
+   - Go on only when the result has `success: true` and a `uuid`. If no new measurement was found, nothing was captured: do not fall back to an existing measurement. Find out why the sweep did not complete, have it run again and read it back again. If more than one new measurement appeared, call `rew_api_list_measurements` and ask the user which of the new ones is this sweep.
+4. Keep both UUIDs: the previous measurement of that channel is the "before", the new one is the "after" and becomes the current measurement for that channel.
 
 ### 3. Validate Adjustment
 
 Call `rew_optimize_room` with action `validate_adjustment`. Provide:
-- `measurement_id`: the new (post-adjustment) measurement ID
-- `pre_measurement_id`: the previous measurement ID (before the adjustment)
+- `measurement_id`: the REW UUID of the new (post-adjustment) measurement
+- `pre_measurement_id`: the REW UUID of the previous measurement of the same channel (before the adjustment)
 - `target_frequency_hz`: the frequency of the issue that was addressed
 - `target_category`: the category of the issue (peak, null, sub_integration, lr_symmetry)
 

@@ -116,9 +116,10 @@ Or for measurements already in REW:
 ```
 rew_api_connect
   -> rew_api_list_measurements
-  -> rew_api_get_measurement (for each relevant measurement)
-  -> rew_analyze_room
+  -> rew_analyze_room (with the REW UUIDs from the list)
 ```
+
+The frequency-response analysis tools (`rew_analyze_room`, `rew_optimize_room`, `rew_compare_measurements`, `rew_compare_to_target`, `rew_average_measurements`, `rew_analyze_room_modes`, `rew_interpret_with_glm_context`) accept either a store ID or a REW measurement UUID. A REW UUID is fetched from REW the first time it is used, with the least smoothing REW offers (1/48 octave at 96 points per octave), whatever smoothing is selected in REW. The impulse-response tools (`rew_analyze_decay`, `rew_analyze_impulse`) still need `rew_api_get_measurement` with `include_ir: true` and take the store ID it returns.
 
 ### 4. Optimization Cycle (iterative improvement)
 
@@ -127,7 +128,7 @@ The measure-adjust-validate loop. Never skip validation:
 ```
 rew_optimize_room (action: get_recommendation)
   -> [User makes physical change]
-  -> rew_api_measurement_session (measure the affected channel)
+  -> rew_api_measure_workflow (measure the affected channel; read_manual_measurement without REW Pro)
   -> rew_optimize_room (action: validate_adjustment, with pre/post IDs + target freq)
   -> rew_optimize_room (action: check_progress)
   -> [Repeat until should_stop or user satisfied]

@@ -5,7 +5,7 @@
  */
 
 import { z } from 'zod';
-import { measurementStore } from '../store/measurement.js';
+import { resolveMeasurement } from './resolve-measurement.js';
 import type { ToolResponse, GLMCorrection, GLMBeyondScope, ConfidenceLevel } from '../types/index.js';
 
 // Input schema
@@ -64,7 +64,7 @@ export async function executeGLMInterpret(input: GLMInterpretInput): Promise<Too
     // Full comparison interpretation would require storing comparison results
     
     if (validated.measurement_id) {
-      const measurement = measurementStore.get(validated.measurement_id);
+      const measurement = await resolveMeasurement(validated.measurement_id);
       if (!measurement) {
         return {
           status: 'error',

@@ -53,13 +53,13 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_compare_measurements',
           title: 'Compare REW Measurements',
-          description: 'Compare two or more REW measurements to determine what improved, worsened, or stayed the same. Supports pre/post GLM comparison, placement comparisons, and L/R symmetry analysis.',
+          description: 'Compare two or more REW measurements to determine what improved, worsened, or stayed the same. Supports pre/post GLM comparison, placement comparisons, and L/R symmetry analysis. Measurement IDs may be store IDs or REW measurement UUIDs; a REW UUID is fetched from REW on first use (requires rew_api_connect).',
           inputSchema: zodToJsonSchema(CompareInputSchema)
         },
         {
           name: 'rew_analyze_room_modes',
           title: 'Analyze Room Modes',
-          description: 'Analyze a measurement for room modes, peaks, and nulls. Optionally correlates detected issues with theoretical room modes based on room dimensions.',
+          description: 'Analyze a measurement for room modes, peaks, and nulls. Optionally correlates detected issues with theoretical room modes based on room dimensions. Measurement IDs may be store IDs or REW measurement UUIDs; a REW UUID is fetched from REW on first use (requires rew_api_connect).',
           inputSchema: zodToJsonSchema(RoomModesInputSchema)
         },
         {
@@ -77,19 +77,19 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_interpret_with_glm_context',
           title: 'GLM-Aware Interpretation',
-          description: 'Interpret measurement analysis results considering Genelec GLM\'s capabilities and limitations. Explains what GLM can address, what requires physical solutions, and provides calibration-aware recommendations.',
+          description: 'Interpret measurement analysis results considering Genelec GLM\'s capabilities and limitations. Explains what GLM can address, what requires physical solutions, and provides calibration-aware recommendations. Measurement IDs may be store IDs or REW measurement UUIDs; a REW UUID is fetched from REW on first use (requires rew_api_connect).',
           inputSchema: zodToJsonSchema(GLMInterpretInputSchema)
         },
         {
           name: 'rew_average_measurements',
           title: 'Average Measurements',
-          description: 'Create a spatial average from multiple measurement positions. Implements REW\'s averaging methods: RMS (incoherent, recommended for spatial averaging), Vector (coherent, requires phase data), or hybrid methods. Useful for multi-position room calibration.',
+          description: 'Create a spatial average from multiple measurement positions. Implements REW\'s averaging methods: RMS (incoherent, recommended for spatial averaging), Vector (coherent, requires phase data), or hybrid methods. Useful for multi-position room calibration. Measurement IDs may be store IDs or REW measurement UUIDs; a REW UUID is fetched from REW on first use (requires rew_api_connect).',
           inputSchema: zodToJsonSchema(AveragingInputSchema)
         },
         {
           name: 'rew_analyze_room',
           title: 'Unified Room Analysis',
-          description: 'Comprehensive room analysis combining peaks/nulls, room modes, sub integration, and L/R symmetry. Returns top 5 prioritized recommendations based on fixability-first scoring (60% fixability + 40% severity). Automatically handles missing optional inputs.',
+          description: 'Comprehensive room analysis combining peaks/nulls, room modes, sub integration, and L/R symmetry. Returns top 5 prioritized recommendations based on fixability-first scoring (60% fixability + 40% severity). Automatically handles missing optional inputs. Measurement IDs may be store IDs or REW measurement UUIDs; a REW UUID is fetched from REW on first use (requires rew_api_connect).',
           inputSchema: zodToJsonSchema(AnalyzeRoomInputSchema)
         },
         {
@@ -113,7 +113,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_compare_to_target',
           title: 'Compare to Target Curve',
-          description: 'Compare a measurement against a target response curve. Supports flat, REW room curve (LF rise + HF fall), Harman curve, or custom curves. Provides deviation statistics and recommendations.',
+          description: 'Compare a measurement against a target response curve. Supports flat, REW room curve (LF rise + HF fall), Harman curve, or custom curves. Provides deviation statistics and recommendations. Measurement IDs may be store IDs or REW measurement UUIDs; a REW UUID is fetched from REW on first use (requires rew_api_connect).',
           inputSchema: zodToJsonSchema(TargetCompareInputSchema)
         },
         // Remote measurement tools
@@ -168,7 +168,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_optimize_room',
           title: 'Room Optimization Guidance',
-          description: 'Get placement recommendations, validate adjustments, and track optimization progress. Actions: get_recommendation (next issue to fix), validate_adjustment (check if change helped), check_progress (overall status toward +-3dB target). One recommendation at a time for scientific approach.',
+          description: 'Get placement recommendations, validate adjustments, and track optimization progress. Actions: get_recommendation (next issue to fix), validate_adjustment (check if change helped), check_progress (overall status toward +-3dB target). One recommendation at a time for scientific approach. Measurement IDs may be store IDs or REW measurement UUIDs; a REW UUID is fetched from REW on first use (requires rew_api_connect).',
           inputSchema: zodToJsonSchema(OptimizeRoomInputSchema)
         },
         {

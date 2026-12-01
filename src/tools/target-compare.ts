@@ -6,7 +6,7 @@
  */
 
 import { z } from 'zod';
-import { measurementStore } from '../store/measurement.js';
+import { resolveMeasurement, MEASUREMENT_ID_HINT } from './resolve-measurement.js';
 import {
   getBuiltInCurve,
   createCustomCurve,
@@ -140,13 +140,13 @@ export async function executeTargetCompare(input: TargetCompareInput): Promise<T
     const validated = TargetCompareInputSchema.parse(input);
 
     // Get measurement
-    const measurement = measurementStore.get(validated.measurement_id);
+    const measurement = await resolveMeasurement(validated.measurement_id);
     if (!measurement) {
       return {
         status: 'error',
         error_type: 'measurement_not_found',
         message: `Measurement not found: ${validated.measurement_id}`,
-        suggestion: 'Use rew_ingest_measurement to load the measurement first'
+        suggestion: MEASUREMENT_ID_HINT
       };
     }
 

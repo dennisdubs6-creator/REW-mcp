@@ -8,6 +8,7 @@
 
 import { z } from 'zod';
 import { measurementStore } from '../store/measurement.js';
+import { resolveMeasurement, MEASUREMENT_ID_HINT } from './resolve-measurement.js';
 import { averageMeasurements, AveragingMethod } from '../analysis/averaging.js';
 import { calculateQuickStats } from '../analysis/peaks-nulls.js';
 import type { StoredMeasurement, ToolResponse, FrequencyResponseData } from '../types/index.js';
@@ -71,7 +72,7 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
     const missingIds: string[] = [];
 
     for (const id of validated.measurement_ids) {
-      const measurement = measurementStore.get(id);
+      const measurement = await resolveMeasurement(id);
       if (measurement) {
         measurements.push(measurement);
       } else {
@@ -84,7 +85,7 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
         status: 'error',
         error_type: 'measurement_not_found',
         message: `Measurements not found: ${missingIds.join(', ')}`,
-        suggestion: 'Use rew_ingest_measurement to load measurements first'
+        suggestion: MEASUREMENT_ID_HINT
       };
     }
 
