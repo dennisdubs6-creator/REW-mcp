@@ -134,7 +134,7 @@ npm test -- src/analysis/room-modes.test.ts
 
 ### Live test against a running REW
 
-`src/ticket-cf-04-live-rew.live.test.ts` checks the REW client and the `rew_api_*` tools against a real REW. It is opt-in: `vitest.config.ts` excludes `*.live.test.ts`, so `npm test` and CI never run it, and it has its own config (`vitest.live.config.ts`).
+`src/behaviour-tests/rew-connection/live-rew.live.test.ts` checks the REW client and the `rew_api_*` tools against a real REW. It is opt-in: `vitest.config.ts` excludes `*.live.test.ts`, so `npm test` and CI never run it, and it has its own config (`vitest.live.config.ts`).
 
 Open REW, start its API (Preferences → API → Start), then:
 

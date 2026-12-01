@@ -11,7 +11,7 @@ Repo: /Users/dubs/projects/rew-mac (rew-mcp, a TypeScript MCP server that analys
 
 ## How to work
 - Test first. For each acceptance criterion write a failing test at the MCP tool seam using the fixtures, see it fail for the right reason, then make it pass. Assert on what the user is told (verdict, state, error), not on internal helpers.
-- Put your tests in a NEW test file named after your ticket (e.g. src/ticket-03-ir-ingest.test.ts or co-located beside the module); do not append to shared test files, other agents may be editing concurrently.
+- Put your tests in a NEW test file named after the behaviour, in src/behaviour-tests/ (see its README.md) or beside the module; do not append to shared test files, other agents may be editing concurrently.
 - Existing tests that encode the old, wrong behaviour should be updated or deleted with the behaviour. Never weaken a test just to get green; never skip tests.
 - Do only your ticket. Follow the spec's decisions; where the spec is silent, choose the simplest thing consistent with it and report the choice.
 - Update docs (docs/*.md, docs/tools, plugin/) where your change alters a documented default or tool input/output.

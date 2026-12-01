@@ -424,7 +424,7 @@ export class REWApiClient {
    */
   /**
    * Every call passes `path` as a string literal or a {@link rewPath} template
-   * and any query separately, so src/ticket-cf-03-client-matches-rew-api.test.ts
+   * and any query separately, so src/behaviour-tests/rew-connection/client-matches-rew-api.test.ts
    * can check each method and path against REW's API description.
    */
   private async request(

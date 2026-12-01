@@ -2,7 +2,7 @@
  * Unit tests for optimization validation
  *
  * Feature outcomes (improved / unchanged / worsened / moved) are tested at the
- * tool seam in src/ticket-06-validation-outcomes.test.ts. These cover the
+ * tool seam in src/behaviour-tests/advice/validation-outcomes.test.ts. These cover the
  * band-range categories and the metric names.
  */
 

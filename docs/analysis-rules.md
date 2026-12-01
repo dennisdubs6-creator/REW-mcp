@@ -125,7 +125,7 @@ Implemented in `src/analysis/signal-to-noise.ts`; reported as `signal_to_noise` 
 - **Bands.** Octave bands with nominal centres 31.5 Hz to 16 kHz, edges at the centre × 2^(±½), up to 90 % of Nyquist. Each band is the impulse response through the decay band filter (6th-order Butterworth, run over the time-reversed response).
 - **Signal.** The band's energy above the noise: the squared filtered response from its peak to where the decay meets the noise, less the noise energy, plus the extrapolated decay beyond that point.
 - **Noise.** The noise energy per sample times the impulse response's full length: the noise a frequency response computed from the whole response holds.
-- **Figure.** `snr_db = 10·log10(signal / noise)` per band. It is how far the band's frequency response stands above the noise in it. A longer impulse response holds more noise and reads lower; a frequency response REW computed from a shorter window holds less, so the figure errs low. On synthetic responses with noise 40 dB below the peak it is within 3 dB of the true band ratio from 63 Hz to 4 kHz (`src/ticket-cf-13-signal-to-noise-limits-claims.test.ts`).
+- **Figure.** `snr_db = 10·log10(signal / noise)` per band. It is how far the band's frequency response stands above the noise in it. A longer impulse response holds more noise and reads lower; a frequency response REW computed from a shorter window holds less, so the figure errs low. On synthetic responses with noise 40 dB below the peak it is within 3 dB of the true band ratio from 63 Hz to 4 kHz (`src/behaviour-tests/honesty/signal-to-noise-limits-claims.test.ts`).
 - **Not measurable.** A band is `not_measurable`, with the reason, when the filter cannot settle in the response, no noise floor is found, or the decay is still falling at the end (the noise is below what the response shows). In a narrow low band a noise-dominated tail can fluctuate enough to read as still decaying; the band then has no figure. No figure is ever substituted.
 - **Not measured.** Without an impulse response, or with no measurable band, `signal_to_noise` is `{ "status": "not_measured", "reason" }`: no number anywhere, never 0 dB.
 - **Nulls near the noise.** A stored measurement's frequency response is taken to be the same measurement as its impulse response (as `rew_api_get_measurement` returns them), so a band's energy-mean level in the frequency response stands for the band's energy. The noise level in the frequency response's dB scale is that level less the band's `snr_db`. A null whose bottom is less than 10 dB above it (`SNR_NULL_MARGIN_DB`, a default to revisit) is noise-limited: it carries `depth_is_lower_bound: true` and `noise_level_db`, its text reads "at least N dB", and the call lists `low_snr`. Noise fills a null in, so the true null may be deeper.
@@ -319,10 +319,10 @@ may be missing or read shallower than they are.
 | 32,768 linear-spaced points, 0.73 Hz to 24 kHz | `rew_analyze_room` in about 0.5 s (15 s before the flank median was bounded) |
 | Flat, ±1–2 dB/oct tilt, LR4/Butterworth high- and low-pass | no peaks or nulls |
 
-`src/ticket-05-true-depth-peaks-nulls.test.ts` asserts them at the tool seam
+`src/behaviour-tests/analysis/peak-and-null-depth.test.ts` asserts them at the tool seam
 (15 dB null within 1 dB, 10 dB Q 2 peak within 1 dB, ripple case within 4% and
 Q between 1.5 and 6, no features on the smooth responses);
-`src/ticket-cf-06-feature-frequency-and-baseline.test.ts` asserts the
+`src/behaviour-tests/analysis/peak-and-null-frequency.test.ts` asserts the
 neighbour, modal-sum, close-peak and timing rows (under 2 s).
 
 ### Peak Classification
@@ -422,7 +422,7 @@ A feature frequency is compared with the nearest candidate mode:
 Measured on synthetic rooms (a 1:1.4:1.9 room, 5 × 4 × 2.5 m, 7.3 × 5.2 ×
 2.9 m and a 3 m cube), an arbitrary frequency in 25–290 Hz is reported as a
 match about 3% of the time (the earlier ±5% all-mode-type rule matched 95–100%
-of frequencies in 80–300 Hz). `src/ticket-09-room-mode-matches.test.ts` asserts
+of frequencies in 80–300 Hz). `src/behaviour-tests/analysis/room-mode-matches.test.ts` asserts
 the rate stays at or below 10%.
 
 ### Mode shapes at the given positions
@@ -466,7 +466,7 @@ reported again. Measured on the four layouts of
 `.scratch/comparison-findings/spec.md` (5,000 log-uniform frequencies from
 40 Hz to the transition each), a random frequency is reported as a match 5–7%
 of the time for peaks and 1.5–3.7% for nulls, within the 10% bound
-(`src/ticket-cf-08-positions-weight-mode-matches.test.ts`). In the 5 × 4 ×
+(`src/behaviour-tests/causes/positions-weight-mode-matches.test.ts`). In the 5 × 4 ×
 2.5 m modal-sum fixture with its positions, the peaks on the length #2
 (68.6 Hz) and height #2 (137.2 Hz) axial modes are reported as matches; without
 positions none of its peaks is.
