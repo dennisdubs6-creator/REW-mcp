@@ -65,8 +65,15 @@ const MIN_POINTS_IN_BAND = 3;
 const MAX_GAP_OCTAVES = 1 / 3;
 
 // A step this many times wider than the steps either side of it is a hole
-// in data of any density: two or more points are missing
-const MAX_STEP_RATIO = 2.5;
+// in data of any density: a point is missing. (Neighbouring steps of a sweep
+// differ by a few percent at most.)
+const MAX_STEP_RATIO = 1.5;
+
+// A level difference between the two sweeps counts as a plain gain change
+// when this share of the points around the target differ by the same amount,
+// give or take the tolerance
+const GAIN_ONLY_SHARE = 0.8;
+const GAIN_ONLY_TOLERANCE_DB = 1;
 
 // The typical level around the target may differ this much between the two
 // sweeps. Beyond it, either the sweep level or the response as a whole
@@ -209,9 +216,8 @@ function validatePeakOrNull(
   const db = (issue: LocatedIssue): string => `${issue.magnitude_db.toFixed(1)} dB`;
 
   const pre = preMeasurement.frequency_response;
-  const post = postMeasurement.frequency_response;
 
-  if (!spansBand(pre, band) || !spansBand(post, band)) {
+  if (!spansBand(pre, band) || !spansBand(postMeasurement.frequency_response, band)) {
     return notValidated(
       metricName,
       `${metricName} cannot be validated: the before and after measurements do not both cover ${bandText} without gaps.`,
@@ -223,7 +229,7 @@ function validatePeakOrNull(
   // and neither may have a hole where issues are located
   const surroundings = octaves(LIKE_FOR_LIKE_OCTAVES);
   const preReach = reach(pre, surroundings);
-  const postReach = reach(post, surroundings);
+  const postReach = reach(postMeasurement.frequency_response, surroundings);
   const range = (r: [number, number]): string => `${r[0].toFixed(0)}-${r[1].toFixed(0)} Hz`;
 
   if (!sameEdge(preReach[0], postReach[0]) || !sameEdge(preReach[1], postReach[1])) {
@@ -234,13 +240,21 @@ function validatePeakOrNull(
     );
   }
 
-  if (hasGap(pre, nearby) || hasGap(post, nearby)) {
+  if (hasGap(pre, nearby) || hasGap(postMeasurement.frequency_response, nearby)) {
     return notValidated(
       metricName,
       `${metricName} cannot be validated: one of the measurements has a gap in its data within an octave of the target (${range(nearby)}).`,
       'Re-measure, or export the measurement again without gaps, then validate again.'
     );
   }
+
+  // A sweep taken a little louder or quieter is the same response at another
+  // level. Where the two differ by one amount nearly everywhere around the
+  // target, that amount is a gain change and is taken out before comparing.
+  const gain = gainOnlyChange(pre, postMeasurement.frequency_response, nearby);
+  const post = gain === undefined
+    ? postMeasurement.frequency_response
+    : { ...postMeasurement.frequency_response, spl_db: postMeasurement.frequency_response.spl_db.map(level => level - gain) };
 
   // One reference level for both sweeps: the typical level within an octave of
   // the target before the change. Each sweep against its own reference would
@@ -313,6 +327,10 @@ function validatePeakOrNull(
     result.summary += ` The strongest ${kind} in the band is at ${at(bandAfter)} (${db(bandAfter)}), ${origin(bandAfter)}.`;
   }
 
+  if (gain !== undefined && Math.abs(gain) >= 0.5) {
+    result.summary += ` The after measurement is ${Math.abs(gain).toFixed(1)} dB ${gain > 0 ? 'louder' : 'quieter'} overall; that difference in level was taken out before comparing.`;
+  }
+
   result.band_hz = band;
   result.pre_frequency_hz = requested.frequency_hz;
   result.post_frequency_hz = tracked?.frequency_hz;
@@ -350,6 +368,45 @@ function typicalLevel(fr: FrequencyResponseData, range: [number, number]): numbe
     .sort((a, b) => a - b);
   const middle = Math.floor(levels.length / 2);
   return levels.length % 2 === 1 ? levels[middle] : (levels[middle - 1] + levels[middle]) / 2;
+}
+
+/**
+ * The level difference between two sweeps, if it is a plain gain change: the
+ * after sweep louder or quieter by one amount at nearly every point of the
+ * range. Undefined when the two differ in shape, which is a change in the
+ * response and not in level.
+ */
+function gainOnlyChange(
+  before: FrequencyResponseData,
+  after: FrequencyResponseData,
+  range: [number, number]
+): number | undefined {
+  const beforeLevels = smoothFractionalOctave(before.frequencies_hz, before.spl_db, 12);
+  const afterLevels = smoothFractionalOctave(after.frequencies_hz, after.spl_db, 12);
+
+  // The after sweep's level at each of the before sweep's frequencies
+  const differences: number[] = [];
+  let j = 0;
+  for (let i = 0; i < before.frequencies_hz.length; i++) {
+    const hz = before.frequencies_hz[i];
+    if (hz < range[0] || hz > range[1]) continue;
+
+    while (j < after.frequencies_hz.length - 2 && after.frequencies_hz[j + 1] < hz) j++;
+    const [f0, f1] = [after.frequencies_hz[j], after.frequencies_hz[j + 1]];
+    if (f1 === undefined || hz < f0 || hz > f1) continue;
+
+    const t = f1 === f0 ? 0 : (hz - f0) / (f1 - f0);
+    differences.push(afterLevels[j] + t * (afterLevels[j + 1] - afterLevels[j]) - beforeLevels[i]);
+  }
+
+  if (differences.length === 0) return undefined;
+
+  const sorted = [...differences].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  const alike = differences.filter(d => Math.abs(d - median) <= GAIN_ONLY_TOLERANCE_DB).length;
+
+  return alike / differences.length >= GAIN_ONLY_SHARE ? median : undefined;
 }
 
 /**

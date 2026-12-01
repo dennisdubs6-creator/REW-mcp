@@ -595,6 +595,50 @@ describe('golden: validation', () => {
     }
   });
 
+  it('does not validate across a single missing point', () => {
+    // 24 points per octave; the one point nearest 64 Hz is taken out of the after sweep
+    const coarse = frequencies(24);
+    const nearest64 = coarse.reduce((best, hz) => Math.abs(hz - 64) < Math.abs(best - 64) ? hz : best);
+    const holed = coarse.filter(hz => hz !== nearest64);
+    const before = store('coarse', bumps([peak(62)], coarse), coarse);
+    const after = store('coarse-holed', bumps([peak(62)], holed), holed);
+
+    const result = validateAdjustment(before, after, { frequency_hz: 62, category: 'peak' });
+
+    expect(result.improvement_type).toBe('not_validated');
+    expect(result.summary).toContain('gap');
+  });
+
+  it('does not read a sweep taken at another level as a change in the peak or null', () => {
+    const louder = (levels: number[], db: number): number[] => levels.map(level => level + db);
+    const peakBefore = store('gain-peak', bumps([peak(62)], F), F);
+    const nullBefore = store('gain-null', TYPICAL_REFLECTION, F);
+
+    for (const db of [-2.5, 2.5]) {
+      const peakResult = validateAdjustment(
+        peakBefore, store(`gain-peak-${db}`, louder(bumps([peak(62)], F), db), F), { frequency_hz: 62, category: 'peak' });
+      expect(peakResult.improvement_type).toBe('unchanged');
+      expect(peakResult.post_value_db).toBeCloseTo(peakResult.pre_value_db, 1);
+      expect(peakResult.summary).toContain(`2.5 dB ${db > 0 ? 'louder' : 'quieter'} overall`);
+
+      const nullResult = validateAdjustment(
+        nullBefore, store(`gain-null-${db}`, louder(TYPICAL_REFLECTION, db), F), { frequency_hz: 125, category: 'null' });
+      expect(nullResult.improvement_type).toBe('unchanged');
+      expect(nullResult.post_value_db).toBeCloseTo(nullResult.pre_value_db, 1);
+    }
+  });
+
+  it('measures a real change the same whether or not the sweep level also changed', () => {
+    const before = measurement([peak(62, 12)]);
+    const sameLevel = validateAdjustment(before, measurement([peak(62, 5)]), { frequency_hz: 62, category: 'peak' });
+    const quieter = validateAdjustment(
+      before, store('quieter', bumps([peak(62, 5)], F).map(level => level - 2.5), F), { frequency_hz: 62, category: 'peak' });
+
+    expect(sameLevel.improvement_type).toBe('success');
+    expect(quieter.improvement_type).toBe('success');
+    expect(quieter.post_value_db).toBeCloseTo(sameLevel.post_value_db, 1);
+  });
+
   it('does not read a rise in the level around an untouched peak as the peak improving', () => {
     const before = measurement([peak(100)]);
     const band = (hz: number): boolean => hz >= 79 && hz <= 126;
