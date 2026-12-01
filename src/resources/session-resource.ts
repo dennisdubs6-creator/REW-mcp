@@ -38,7 +38,7 @@ export function readSessionResource(sessionId: string): SessionResourceData {
     session = getSession(sessionId);
   } catch {
     const error = new Error(`Session not found: ${sessionId}`);
-    (error as any).code = -32002;
+    (error as Error & { code: number }).code = -32002;
     throw error;
   }
 

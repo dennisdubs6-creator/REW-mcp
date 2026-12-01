@@ -100,7 +100,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketResult {
     mountedRef.current = true;
     connect();
 
-    return () => {
+    return (): void => {
       mountedRef.current = false;
       if (timerRef.current) clearTimeout(timerRef.current);
       if (wsRef.current) {
