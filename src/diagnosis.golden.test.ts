@@ -349,8 +349,9 @@ describe('golden: validation', () => {
 
     expect(result.improvement_type).toBe('unchanged');
     expect(result.moved_to_hz).toBeCloseTo(70, 0);
-    expect(result.summary).toContain('No peak remains at 62 Hz; the strongest in the band is now at 70 Hz');
-    expect(result.summary).toContain('which was not there before - possibly the same peak, moved');
+    expect(result.summary).toMatch(/No peak remains at 62 Hz; a peak of \d+\.\d dB, which was not there before, now sits at 70 Hz - possibly the same peak, moved/);
+    expect(result.pre_frequency_hz).toBeCloseTo(62, 0);
+    expect(result.post_frequency_hz).toBeCloseTo(70, 0);
     expect(result.post_value_db).toBeCloseTo(result.pre_value_db, 0);
   });
 
@@ -403,11 +404,12 @@ describe('golden: validation', () => {
       { frequency_hz: 62, category: 'peak' }
     );
 
-    // The band's worst peak went from the one at 62 Hz to the smaller one at 72 Hz
-    expect(result.post_value_db).toBeGreaterThan(3);
-    expect(result.post_value_db).toBeLessThan(result.pre_value_db);
+    // The requested peak is gone; the neighbour is unchanged, so it is neither "moved to" nor new
+    expect(result.improvement_type).toBe('success');
+    expect(result.post_value_db).toBe(0);
+    expect(result.post_frequency_hz).toBeUndefined();
     expect(result.moved_to_hz).toBeUndefined();
-    expect(result.summary).toMatch(/No peak remains at 62 Hz; the strongest in the band is the peak at 72 Hz \(\d\.\d dB\), which was \d\.\d dB before/);
+    expect(result.summary).toMatch(/The strongest peak in the band is at 72 Hz \(\d+\.\d dB\), which was \d+\.\d dB before/);
     expect(result.new_issues).toBeUndefined();
   });
 
@@ -419,10 +421,65 @@ describe('golden: validation', () => {
       { frequency_hz: 62, category: 'peak' }
     );
 
-    expect(result.summary).toMatch(/The peak at 62 Hz is now \d\.\d dB; the strongest in the band is now at 72 Hz/);
+    expect(result.metric_name).toBe('Peak at 62 Hz');
+    expect(result.improvement_type).toBe('success');
+    expect(Math.abs(result.post_frequency_hz! - 62)).toBeLessThan(1.5);
+    expect(result.summary).toMatch(/The strongest peak in the band is at 72 Hz \(\d+\.\d dB\), which was \d+\.\d dB before/);
     expect(result.summary).not.toContain('No peak remains');
     expect(result.moved_to_hz).toBeUndefined();
     expect(result.new_issues).toBeUndefined();
+  });
+
+  it('judges the requested peak, not a stronger neighbour that happens to be in the band', () => {
+    // 62 Hz is asked about and gets worse; the stronger peak at 77 Hz is removed
+    const result = validateAdjustment(
+      measurement([peak(62, 12), peak(77, 20)]),
+      measurement([peak(62, 18)]),
+      { frequency_hz: 62, category: 'peak' }
+    );
+
+    expect(result.metric_name).toBe('Peak at 62 Hz');
+    expect(result.improvement_type).toBe('worsened');
+    expect(result.post_value_db).toBeGreaterThan(result.pre_value_db);
+    expect(result.moved_to_hz).toBeUndefined();
+  });
+
+  it('does not read an untouched neighbour as stronger once the peak beside it is gone', () => {
+    // Two equal peaks; one is removed, the other is exactly as it was
+    const result = validateAdjustment(
+      measurement([peak(62, 9), peak(74, 9)]),
+      measurement([peak(74, 9)]),
+      { frequency_hz: 62, category: 'peak' }
+    );
+
+    expect(result.improvement_type).toBe('success');
+    expect(result.new_issues).toBeUndefined();
+    expect(result.moved_to_hz).toBeUndefined();
+  });
+
+  it('counts a neighbour that crosses 3 dB as new', () => {
+    const result = validateAdjustment(
+      measurement([peak(62, 12), peak(74, 1.5)]),
+      measurement([peak(62, 4), peak(74, 4)]),
+      { frequency_hz: 62, category: 'peak' }
+    );
+
+    expect(result.new_issues).toHaveLength(1);
+    expect(result.new_issues![0].frequency_hz).toBeCloseTo(74, 0);
+    expect(result.improvement_type).toBe('partial');
+  });
+
+  it('reports where a null was measured before and after, whatever the verdict on its depth', () => {
+    // Third null of a wall reflection: 1.00 m -> 257 Hz, 0.96 m -> 268 Hz. Same depth, shifted as predicted.
+    const before = store('wall-100', reflection(1.0, 0.7, F), F);
+    const after = store('wall-096', reflection(0.96, 0.7, F), F);
+
+    const result = validateAdjustment(before, after, { frequency_hz: 257, category: 'sbir_candidate' });
+
+    expect(result.improvement_type).toBe('unchanged');
+    expect(Math.abs(result.pre_frequency_hz! - 257.25)).toBeLessThan(2);
+    expect(Math.abs(result.post_frequency_hz! - 268)).toBeLessThan(2);
+    expect(result.summary).toMatch(/It was measured at 25\d Hz before and at 26\d Hz after/);
   });
 
   it('reports a new peak inside the band next to a target that only shrank', () => {
@@ -512,12 +569,24 @@ describe('golden: validation', () => {
     expect(result.summary).toContain('do not both cover 40-100 Hz');
   });
 
-  it('does not score a sweep with a hole across the sub band as a fixed sub', () => {
-    // Points below 40 Hz and above 100 Hz, none in between
-    const holed = F.filter(hz => hz < 40 || hz > 100);
-    const after = store('holed', bumps([], holed), holed);
+  it('does not score a sweep with a hole in the sub band as a fixed sub', () => {
+    // A hole across the whole band, and one inside it (50-85 Hz)
+    for (const hole of [[40, 100], [50, 85]]) {
+      const holed = F.filter(hz => hz < hole[0] || hz > hole[1]);
+      const after = store(`holed-${hole[0]}`, bumps([peak(62)], holed), holed);
 
-    const result = validateAdjustment(measurement([peak(62)]), after, { frequency_hz: 0, category: 'sub_integration' });
+      const result = validateAdjustment(measurement([peak(62)]), after, { frequency_hz: 0, category: 'sub_integration' });
+
+      expect(result.improvement_type).toBe('not_validated');
+      expect(result.summary).toContain('without gaps');
+    }
+  });
+
+  it('does not validate a peak across a hole in the data', () => {
+    const holed = F.filter(hz => hz < 70 || hz > 95);
+    const after = store('holed-peak', bumps([], holed), holed);
+
+    const result = validateAdjustment(measurement([peak(62)]), after, { frequency_hz: 62, category: 'peak' });
 
     expect(result.improvement_type).toBe('not_validated');
   });

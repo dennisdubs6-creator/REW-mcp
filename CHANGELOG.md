@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The frequency-response analysis tools (`rew_analyze_room`, `rew_optimize_room`, `rew_compare_measurements`, `rew_compare_to_target`, `rew_average_measurements`, `rew_analyze_room_modes`, `rew_interpret_with_glm_context`) accept a REW measurement UUID wherever they accept a store ID. The measurement is fetched from REW on first use with the least smoothing REW offers (1/48 octave at 96 points per octave), whatever smoothing is selected in REW.
 
 - `speaker_boundary_distances` on `rew_analyze_room` and `rew_optimize_room`: measured distances from the speaker to the wall behind it, the side wall, floor and ceiling. A null whose quarter wavelength matches one is confirmed as boundary interference (SBIR), naming the boundary.
-- `validate_adjustment` can answer `not_validated`, and reports `band_hz`, `moved_to_hz` and `new_issues` for peaks and nulls.
+- `validate_adjustment` can answer `not_validated`, and reports `band_hz`, `pre_frequency_hz`, `post_frequency_hz`, `moved_to_hz` and `new_issues` for peaks and nulls.
 
 ### Changed
 

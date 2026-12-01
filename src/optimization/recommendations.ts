@@ -231,8 +231,8 @@ export function generateRoomModeRecommendation(
   if (axes.length > 1) {
     return {
       ...base,
-      action: `Test one axis at a time, re-measuring after each: move the listening position ${axes.map(axis => AXIS_MOVES[axis].along).join('; then ')}. The move that changes the peak shows which mode it sits on`,
-      reason: `Peak at ${frequency ?? '?'} Hz fits a ${names.join(' mode and a ')} mode of the room, which fall at nearly the same frequency. One measurement cannot tell which of them it is`,
+      action: `Test one axis at a time, re-measuring after each: move the listening position ${axes.map(axis => AXIS_MOVES[axis].along).join('; then ')}. Start each test from the same position. A move that changes the peak shows that the mode along that axis contributes; both may`,
+      reason: `Peak at ${frequency ?? '?'} Hz fits a ${names.join(' mode and a ')} mode of the room, which fall at nearly the same frequency. One measurement cannot tell how much each contributes`,
       confidence: 'low'
     };
   }
