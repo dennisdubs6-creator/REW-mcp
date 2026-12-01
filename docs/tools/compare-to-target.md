@@ -77,9 +77,9 @@ Returns deviation analysis:
 - `measurement_id`, `analysis_type: "target_comparison"`, `target_used`
 - `alignment_offset_db` - Level shift applied to align the measurement to the target
 - `deviation_statistics` - `average_deviation_db`, `max_positive_deviation_db`, `max_negative_deviation_db`, `rms_deviation_db`
-- `by_band` - Per-band `band_name`, `range_hz`, `average_deviation_db`, `assessment`
+- `by_band` - Per-band `band_name`, `range_hz`, `average_deviation_db`, `max_deviation_db` (largest absolute deviation), `assessment` (see Grades)
 - `worst_deviations` - `frequency_hz`, `deviation_db`, `type` (`peak`/`null`); up to 5 distinct features (one entry per contiguous run deviating at least 1 dB in the same direction, at its most extreme point), largest first
-- `overall_grade` - excellent/good/acceptable/needs_work/poor
+- `overall_grade` - excellent/good/acceptable/needs_work/poor (see Grades)
 - `recommendations` - Suggested improvements
 - `chart` - Only with `chart: true`: `{ uri, mime_type, title, size_bytes, retention }` (see Chart below)
 - `human_judgment_required` - Always `true` (docs/guardrails.md)
@@ -103,6 +103,28 @@ If no measurement point falls inside `evaluation_range_hz` (a range outside
 the measurement, or min above max), there is nothing to grade: the tool returns
 an error with `error_type: "insufficient_data"` and a "Cannot evaluate against
 the target" message naming the range, never a grade.
+
+## Grades
+
+A band's `assessment` grades its `max_deviation_db`, and `overall_grade` the
+largest deviation in the whole evaluation range, in the level-aligned response:
+
+| Largest deviation | Grade |
+|-------------------|-------|
+| ≤ 2 dB | `excellent` |
+| ≤ 4 dB | `good` |
+| ≤ 6 dB | `acceptable` |
+| ≤ 10 dB | `needs_work` |
+| > 10 dB | `poor` |
+
+A mean would let swings either side of the target cancel, and an RMS over the
+points would change with their spacing (linear or log); neither is graded.
+`average_deviation_db` and `rms_deviation_db` are reported per point and do
+change with the spacing. One narrow null therefore sets the grade of its band;
+`worst_deviations` names it.
+
+Recommendations never advise a level adjustment (the response is already
+level-aligned) or an EQ boost.
 
 ## Chart
 

@@ -4,6 +4,7 @@
  * Core interfaces for measurements, analysis results, and tool responses.
  */
 
+import type { NotMeasurable } from './availability.js';
 import type { CauseAssessment } from './causes.js';
 import type { SignalToNoise } from './signal-to-noise.js';
 
@@ -523,8 +524,10 @@ export interface EarlyReflection {
 }
 
 export interface ClarityMetrics {
+  status: 'measured';
   c50_db: number;
-  c80_db: number;
+  /** Not measurable when the decay is too close to the noise at 80 ms; never below `c50_db`. */
+  c80_db: number | NotMeasurable;
   d50_percent: number;
   assessment: string;
 }

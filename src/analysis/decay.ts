@@ -22,7 +22,7 @@
  * follows the usable range (see DECAY_RANGE_REQUIRED_DB, decayConfidence).
  */
 
-import type { ImpulseResponseData, DecayCharacter, Severity, ConfidenceLevel } from '../types/index.js';
+import type { ImpulseResponseData, DecayCharacter, Severity, ConfidenceLevel, ClarityMetrics } from '../types/index.js';
 import type { NotMeasurable } from '../types/availability.js';
 
 /**
@@ -1290,74 +1290,69 @@ export function classifyDecaySeverity(
 export const calculateSchroederIntegral = generateETC;
 
 /**
- * Calculate clarity metrics from impulse response
+ * The decay must fall this much between a clarity window's end and the point
+ * where it meets the noise floor (or the end of the response), dB, so that at
+ * most a tenth of the late energy is extrapolated beyond that point.
  */
-export function calculateClarityMetrics(ir: ImpulseResponseData): {
-  c50_db: number;
-  c80_db: number;
-  d50_percent: number;
-  assessment: string;
-} {
-  const { samples, sample_rate_hz, peak_index } = ir;
-  
-  // Calculate energy in different time windows
-  const samples50ms = Math.floor(0.05 * sample_rate_hz); // 50ms
-  const samples80ms = Math.floor(0.08 * sample_rate_hz); // 80ms
-  
-  // Early energy (0-50ms from peak)
-  let earlyEnergy50 = 0;
-  for (let i = peak_index; i < Math.min(peak_index + samples50ms, samples.length); i++) {
-    earlyEnergy50 += samples[i] * samples[i];
+const CLARITY_LATE_RANGE_DB = 10;
+
+/**
+ * Early-to-late energy (C50, C80, D50) from the peak of an impulse response.
+ *
+ * Read off the decay curve of {@link analyzeDecayCurve}, which subtracts the
+ * noise and stops where the decay meets it: the noise tail of a long response
+ * would otherwise count as late energy. A window that ends too close to that
+ * point ({@link CLARITY_LATE_RANGE_DB}) has no measurable late energy.
+ */
+export function calculateClarityMetrics(ir: ImpulseResponseData): ClarityMetrics | NotMeasurable {
+  const { schroeder, usable_decay_db, noise_floor } = analyzeDecayCurve(ir);
+  const { energy_db } = schroeder;
+  if (usable_decay_db === null) {
+    return {
+      status: 'not_measurable',
+      reason: noise_floor.status === 'not_measurable' ? noise_floor.reason : 'The impulse response shows no decay above its noise floor'
+    };
   }
-  
-  // Late energy (50ms onward)
-  let lateEnergy50 = 0;
-  for (let i = peak_index + samples50ms; i < samples.length; i++) {
-    lateEnergy50 += samples[i] * samples[i];
-  }
-  
-  // Early energy (0-80ms from peak)
-  let earlyEnergy80 = 0;
-  for (let i = peak_index; i < Math.min(peak_index + samples80ms, samples.length); i++) {
-    earlyEnergy80 += samples[i] * samples[i];
-  }
-  
-  // Late energy (80ms onward)
-  let lateEnergy80 = 0;
-  for (let i = peak_index + samples80ms; i < samples.length; i++) {
-    lateEnergy80 += samples[i] * samples[i];
-  }
-  
-  // C50: Clarity for speech
-  const c50_db = 10 * Math.log10((earlyEnergy50 / (lateEnergy50 + 1e-10)));
-  
-  // C80: Clarity for music
-  const c80_db = 10 * Math.log10((earlyEnergy80 / (lateEnergy80 + 1e-10)));
-  
-  // D50: Definition (percentage of early energy)
-  const totalEnergy = earlyEnergy50 + lateEnergy50;
-  const d50_percent = totalEnergy > 0 ? (earlyEnergy50 / totalEnergy) * 100 : 0;
-  
-  const finalC50 = isFinite(c50_db) ? c50_db : 0;
-  const finalC80 = isFinite(c80_db) ? c80_db : 0;
-  const finalD50 = isFinite(d50_percent) ? d50_percent : 0;
-  
-  // Assess clarity quality
+  const end = energy_db.length - 1;
+  const endsAt = `${((end / ir.sample_rate_hz) * 1000).toFixed(0)} ms`;
+
+  const earlyFraction = (windowMs: number): number | NotMeasurable => {
+    const boundary = Math.floor((windowMs / 1000) * ir.sample_rate_hz);
+    const measuredLateDb = boundary <= end ? energy_db[boundary] - energy_db[end] : 0;
+    if (measuredLateDb < CLARITY_LATE_RANGE_DB) {
+      return {
+        status: 'not_measurable',
+        reason: `The energy after ${windowMs} ms is not measurable: the decay ` +
+          `${noise_floor.status === 'measured' ? 'meets the noise floor' : 'is cut off by the end of the impulse response'} at ${endsAt}` +
+          (measuredLateDb > 0 ? `, ${measuredLateDb.toFixed(1)} dB further down (${CLARITY_LATE_RANGE_DB} dB needed)` : '')
+      };
+    }
+    const fraction = 1 - Math.pow(10, energy_db[boundary] / 10);
+    return fraction > 0
+      ? fraction
+      : { status: 'not_measurable', reason: `No energy stands above the noise floor in the first ${windowMs} ms` };
+  };
+  const clarityDb = (fraction: number): number => 10 * Math.log10(fraction / (1 - fraction));
+
+  const early50 = earlyFraction(50);
+  if (typeof early50 !== 'number') return early50;
+  const early80 = earlyFraction(80);
+  const c50_db = clarityDb(early50);
+  const c80_db = typeof early80 === 'number' ? clarityDb(early80) : early80;
+  const d50_percent = early50 * 100;
+
+  // C80 is never below C50, so C50 stands in for a C80 that is not measurable
+  const c80AtLeast = typeof c80_db === 'number' ? c80_db : c50_db;
   let assessment: string;
-  if (finalC80 >= 3 && finalD50 >= 60) {
+  if (c80AtLeast >= 3 && d50_percent >= 60) {
     assessment = 'Excellent clarity - well suited for critical listening';
-  } else if (finalC80 >= 0 && finalD50 >= 50) {
+  } else if (c80AtLeast >= 0 && d50_percent >= 50) {
     assessment = 'Good clarity - acceptable for most applications';
-  } else if (finalC80 >= -3 && finalD50 >= 40) {
+  } else if (c80AtLeast >= -3 && d50_percent >= 40) {
     assessment = 'Moderate clarity - may benefit from acoustic treatment';
   } else {
     assessment = 'Low clarity - excessive reverberation or reflections';
   }
-  
-  return {
-    c50_db: finalC50,
-    c80_db: finalC80,
-    d50_percent: finalD50,
-    assessment
-  };
+
+  return { status: 'measured', c50_db, c80_db, d50_percent, assessment };
 }

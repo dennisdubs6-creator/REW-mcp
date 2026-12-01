@@ -309,53 +309,21 @@ function classifyReflectionSeverity(
 }
 
 /**
- * Estimate reflecting surface
+ * The source of a reflection that could not be matched to a surface: its extra
+ * path length alone cannot tell a desk from a wall, so no surface is named.
  */
-export function estimateReflectingSurface(
-  pathDifferenceM: number,
-  _speakerToListenerDistanceM: number = 2.5
-): {
+export function unidentifiedReflectionSource(pathDifferenceM: number): {
   surface: string;
   confidence: ConfidenceLevel;
   reasoning: string;
 } {
-  // Path difference tells us how much farther the reflection traveled
-  // For a side wall reflection: pathDiff ≈ 2 * distance_to_wall
-  
-  const estimatedWallDistance = pathDifferenceM / 2;
-  
-  // Categorize based on typical distances
-  if (estimatedWallDistance < 0.5) {
-    return {
-      surface: 'Desktop or nearby object',
-      confidence: 'medium',
-      reasoning: `Very short path (${pathDifferenceM.toFixed(2)}m) suggests reflection from nearby surface`
-    };
-  } else if (estimatedWallDistance < 1.5) {
-    return {
-      surface: 'Side wall or desk boundary',
-      confidence: 'medium',
-      reasoning: `Path length (${pathDifferenceM.toFixed(2)}m) consistent with close wall/boundary`
-    };
-  } else if (estimatedWallDistance < 3) {
-    return {
-      surface: 'Side or rear wall',
-      confidence: 'medium',
-      reasoning: `Path length (${pathDifferenceM.toFixed(2)}m) suggests wall reflection`
-    };
-  } else if (estimatedWallDistance < 5) {
-    return {
-      surface: 'Rear wall or ceiling',
-      confidence: 'low',
-      reasoning: `Long path (${pathDifferenceM.toFixed(2)}m) suggests distant surface`
-    };
-  } else {
-    return {
-      surface: 'Unknown distant surface',
-      confidence: 'low',
-      reasoning: `Very long path (${pathDifferenceM.toFixed(2)}m) - multiple reflections or error`
-    };
-  }
+  return {
+    surface: 'Not identified',
+    confidence: 'uncertain',
+    reasoning:
+      `The reflection travelled ${pathDifferenceM.toFixed(2)} m further than the direct sound. Any surface placed to add that much ` +
+      '(a desk, a wall, the floor, the ceiling) fits; the path length alone does not tell them apart.'
+  };
 }
 
 /**
@@ -428,97 +396,9 @@ export function calculateITDGap(
 }
 
 // ============================================================================
-// Clarity metrics and comb-filter frequencies
+// Comb-filter frequencies
 // Reference: https://www.roomeqwizard.com/help/help_en-GB/html/graph_impulse.html
 // ============================================================================
-
-/**
- * Calculate C50 (speech clarity)
- * 
- * C50 = 10 * log10(E_0_50ms / E_50ms_inf)
- * Per industry standard (ISO 3382)
- */
-export function calculateC50(ir: ImpulseResponseData): number {
-  const { samples, sample_rate_hz, peak_index } = ir;
-  
-  const samples50ms = Math.floor(0.05 * sample_rate_hz);
-  
-  // Early energy (0-50ms from peak)
-  let earlyEnergy = 0;
-  for (let i = peak_index; i < Math.min(peak_index + samples50ms, samples.length); i++) {
-    earlyEnergy += samples[i] * samples[i];
-  }
-  
-  // Late energy (50ms onward)
-  let lateEnergy = 0;
-  for (let i = peak_index + samples50ms; i < samples.length; i++) {
-    lateEnergy += samples[i] * samples[i];
-  }
-  
-  // Avoid division by zero
-  if (lateEnergy < 1e-10) lateEnergy = 1e-10;
-  
-  const c50 = 10 * Math.log10(earlyEnergy / lateEnergy);
-  return isFinite(c50) ? c50 : 0;
-}
-
-/**
- * Calculate C80 (music clarity)
- * 
- * C80 = 10 * log10(E_0_80ms / E_80ms_inf)
- */
-export function calculateC80(ir: ImpulseResponseData): number {
-  const { samples, sample_rate_hz, peak_index } = ir;
-  
-  const samples80ms = Math.floor(0.08 * sample_rate_hz);
-  
-  // Early energy (0-80ms from peak)
-  let earlyEnergy = 0;
-  for (let i = peak_index; i < Math.min(peak_index + samples80ms, samples.length); i++) {
-    earlyEnergy += samples[i] * samples[i];
-  }
-  
-  // Late energy (80ms onward)
-  let lateEnergy = 0;
-  for (let i = peak_index + samples80ms; i < samples.length; i++) {
-    lateEnergy += samples[i] * samples[i];
-  }
-  
-  // Avoid division by zero
-  if (lateEnergy < 1e-10) lateEnergy = 1e-10;
-  
-  const c80 = 10 * Math.log10(earlyEnergy / lateEnergy);
-  return isFinite(c80) ? c80 : 0;
-}
-
-/**
- * Calculate D50 (Definition)
- * 
- * D50 = E_0_50ms / E_total
- * Returns ratio between 0 and 1
- */
-export function calculateD50(ir: ImpulseResponseData): number {
-  const { samples, sample_rate_hz, peak_index } = ir;
-  
-  const samples50ms = Math.floor(0.05 * sample_rate_hz);
-  
-  // Early energy (0-50ms from peak)
-  let earlyEnergy = 0;
-  for (let i = peak_index; i < Math.min(peak_index + samples50ms, samples.length); i++) {
-    earlyEnergy += samples[i] * samples[i];
-  }
-  
-  // Total energy
-  let totalEnergy = 0;
-  for (let i = peak_index; i < samples.length; i++) {
-    totalEnergy += samples[i] * samples[i];
-  }
-  
-  if (totalEnergy < 1e-10) return 0;
-  
-  const d50 = earlyEnergy / totalEnergy;
-  return Math.min(1, Math.max(0, d50));
-}
 
 /**
  * Calculate comb filter frequencies

@@ -159,7 +159,7 @@ describe('3d-02: reflections matched to the room surfaces', () => {
   });
 });
 
-describe('3d-02: without a placement, the path-length estimate is unchanged', () => {
+describe('3d-02: without a placement, no surface is named', () => {
   it('without positions: no surface_candidates, and reflection_source_unconfirmed', async () => {
     const out = await analyse(LEFT_WALL_MS);
     const reflection = reflectionNear(out, LEFT_WALL_MS);
@@ -174,7 +174,7 @@ describe('3d-02: without a placement, the path-length estimate is unchanged', ()
   it.each([
     ['Combined', /Combined/],
     ['R', /no position was given for speaker R/]
-  ] as const)('a %s measurement falls back to the path-length estimate, and says why', async (speakerId, reason) => {
+  ] as const)('a %s measurement names no surface, and says why', async (speakerId, reason) => {
     const out = await analyse(LEFT_WALL_MS, LAYOUT_M, speakerId);
     const reflection = reflectionNear(out, LEFT_WALL_MS);
     const limitations = out.confidence_limitations as ToolJson[];
