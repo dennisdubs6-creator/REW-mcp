@@ -295,9 +295,9 @@ async function getRecommendation(
     } : undefined;
 
     recommendation = generateSubRecommendation(topIssue, phaseInfo);
-  } else if ('mode_axis' in topIssue && topIssue.mode_axis) {
+  } else if ('mode_axes' in topIssue && topIssue.mode_axes) {
     // A peak on a room mode: advice along that mode's axis
-    recommendation = generateRoomModeRecommendation(topIssue, topIssue.mode_axis, roomDimensions, context.unit);
+    recommendation = generateRoomModeRecommendation(topIssue, topIssue.mode_axes, roomDimensions, context.unit);
   } else if (topIssue.category === 'room_modes' || topIssue.issue.toLowerCase().includes('position')) {
     // Generate listening position recommendation
     recommendation = generateListeningPositionRecommendation(topIssue, roomDimensions, context.unit);
@@ -327,7 +327,7 @@ function nextSteps(issue: IssueInput | ResponseIssue): string {
   const finding = 'finding' in issue ? issue.finding : undefined;
 
   if (finding?.category === 'sbir_candidate' && finding.sbir.matched_boundary) {
-    return 'This move is a test, not a fix. Make it, re-measure, and call validate_adjustment: a result with moved_to_hz means the null follows that boundary (boundary interference); an unchanged null at the same frequency means a room mode dip.';
+    return 'This move is a test, not a fix. Note how far and in which direction the speaker was moved, re-measure, and call validate_adjustment. Compare what it reports with what that boundary predicts (closer: the null moves up in frequency; further away: down; by about the same proportion as the distance changed). A shift like that makes boundary interference the likely cause, a null that stays put makes a room mode dip likely, and any other result is inconclusive.';
   }
 
   if (finding?.category === 'sbir_candidate') {

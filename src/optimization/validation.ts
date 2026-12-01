@@ -26,9 +26,9 @@ export interface ValidationResult {
   explanation: string;
   /** Peaks and nulls: the band the before and after were compared in */
   band_hz?: [number, number];
-  /** Peaks and nulls: where the issue sits after the change, if it shifted within the band */
+  /** Peaks and nulls: set when nothing is left at the target and the band's strongest issue is new - possibly the same issue, moved */
   moved_to_hz?: number;
-  /** Peaks and nulls: issues of the same kind near the band that are new, at least 3 dB stronger, or beyond what the before measurement covers */
+  /** Peaks and nulls: issues of the same kind within an octave of the target that are new or at least 3 dB stronger than before */
   new_issues?: Array<{ frequency_hz: number; magnitude_db: number }>;
 }
 
@@ -51,6 +51,18 @@ const MIN_ISSUE_DB = 3;
 
 // Two issues closer than this (relative) are the same issue
 const SAME_FREQUENCY_TOLERANCE = 0.05;
+
+// Fewer points than this in a band cannot show a peak, a null or a spread
+const MIN_POINTS_IN_BAND = 3;
+
+// The two sweeps have to cover the same range this far either side of the
+// target. Issues are located within one octave of it, and each is measured
+// against up to an octave of its own surroundings; a sweep that stops short
+// reads the same response differently.
+const LIKE_FOR_LIKE_OCTAVES = 2;
+
+// Sweep edges closer than this (relative) are the same edge
+const SAME_EDGE_TOLERANCE = 0.02;
 
 const PEAK_CATEGORIES = ['peak', 'room_modes'];
 const NULL_CATEGORIES = ['null', 'sbir', 'sbir_candidate'];
@@ -116,10 +128,12 @@ function validateBandVariance(
   postMeasurement: StoredMeasurement,
   band: [number, number]
 ): ValidationResult {
-  const shared = sharedRange(preMeasurement.frequency_response, postMeasurement.frequency_response);
+  // A sweep with nothing in the band has no spread, which would read as a fix;
+  // one that covers part of it has less spread for that reason alone
+  const comparable = [preMeasurement, postMeasurement].every(measurement =>
+    spansBand(measurement.frequency_response, band));
 
-  // A sweep with nothing in the band has no spread, which would read as a fix
-  if (!covers(shared, band)) {
+  if (!comparable) {
     return notValidated(
       metricName,
       `${metricName} cannot be validated: the before and after measurements do not both cover ${band[0]}-${band[1]} Hz.`,
@@ -142,10 +156,14 @@ function validateBandVariance(
  * Compare a peak or a null before and after, in a fixed band around the
  * target frequency.
  *
- * What is compared is the strongest issue of that kind in the band, wherever
- * in the band it sits: before, that is the target; after, it is whatever is
- * worst there now. Matching by exact frequency instead scored an issue that
- * had merely moved a few Hz as gone.
+ * The score is the strongest issue of that kind in the band: before, that is
+ * the target; after, whatever is worst there now, wherever in the band it
+ * sits. Matching by exact frequency instead scored an issue that had merely
+ * moved a few Hz as gone.
+ *
+ * Beside the score, any issue within an octave that is new, or at least 3 dB
+ * stronger than it was, is reported, and keeps the result from being a clean
+ * success.
  */
 function validatePeakOrNull(
   preMeasurement: StoredMeasurement,
@@ -155,18 +173,17 @@ function validatePeakOrNull(
 ): ValidationResult {
   const label = kind === 'peak' ? 'Peak' : 'Null';
   const metricName = `${label} at ${targetHz.toFixed(0)} Hz`;
-  const span = Math.pow(2, COMPARISON_BAND_OCTAVES);
-  const band: [number, number] = [targetHz / span, targetHz * span];
+  const octaves = (n: number): [number, number] => [targetHz / Math.pow(2, n), targetHz * Math.pow(2, n)];
+  const band = octaves(COMPARISON_BAND_OCTAVES);
   const bandText = `${band[0].toFixed(0)}-${band[1].toFixed(0)} Hz`;
   const inBand = (issue: LocatedIssue): boolean => issue.frequency_hz >= band[0] && issue.frequency_hz <= band[1];
   const at = (issue: LocatedIssue): string => `${issue.frequency_hz.toFixed(0)} Hz`;
+  const db = (issue: LocatedIssue): string => `${issue.magnitude_db.toFixed(1)} dB`;
 
-  // Both sweeps are cut to the range they share. An issue is measured against
-  // its surroundings, so a sweep that stops short would read differently for
-  // identical data.
-  const shared = sharedRange(preMeasurement.frequency_response, postMeasurement.frequency_response);
+  const pre = preMeasurement.frequency_response;
+  const post = postMeasurement.frequency_response;
 
-  if (!shared || !covers(shared, band)) {
+  if (!spansBand(pre, band) || !spansBand(post, band)) {
     return notValidated(
       metricName,
       `${metricName} cannot be validated: the before and after measurements do not both cover ${bandText}.`,
@@ -174,12 +191,29 @@ function validatePeakOrNull(
     );
   }
 
+  // Like for like: both sweeps have to reach equally far around the target
+  const surroundings = octaves(LIKE_FOR_LIKE_OCTAVES);
+  const preReach = reach(pre, surroundings);
+  const postReach = reach(post, surroundings);
+
+  if (!sameEdge(preReach[0], postReach[0]) || !sameEdge(preReach[1], postReach[1])) {
+    const range = (r: [number, number]): string => `${r[0].toFixed(0)}-${r[1].toFixed(0)} Hz`;
+    return notValidated(
+      metricName,
+      `${metricName} cannot be validated: around the target the before measurement covers ${range(preReach)} and the after measurement ${range(postReach)}. A ${kind} is measured against its surroundings, so the two would not be compared like for like.`,
+      'Re-measure with the same sweep range as the before measurement, then validate again.'
+    );
+  }
+
   // Everything of this kind within an octave of the target, before and after
-  const nearby: [number, number] = [targetHz / 2, targetHz * 2];
-  const before = locate(crop(preMeasurement.frequency_response, shared), kind, nearby, 1);
-  const after = locate(crop(postMeasurement.frequency_response, shared), kind, nearby, 1);
+  const before = locate(pre, kind, octaves(1), 1);
+  const after = locate(post, kind, octaves(1), 1);
   const was = (issue: LocatedIssue): number =>
     strongest(before.filter(known => sameFrequency(known, issue)))?.magnitude_db ?? 0;
+  const newOrGrown = (issue: LocatedIssue): boolean =>
+    issue.magnitude_db >= MIN_ISSUE_DB && issue.magnitude_db - was(issue) >= MIN_ISSUE_DB;
+  const origin = (issue: LocatedIssue): string =>
+    was(issue) > 0 ? `which was ${was(issue).toFixed(1)} dB before` : 'which was not there before';
 
   const target = strongest(before.filter(inBand));
 
@@ -187,7 +221,7 @@ function validatePeakOrNull(
     return notValidated(
       metricName,
       `${metricName} cannot be validated: the before measurement has no ${kind} of ${MIN_ISSUE_DB} dB or more in ${bandText}` +
-        (target ? ` (largest is ${target.magnitude_db.toFixed(1)} dB at ${at(target)}).` : '.'),
+        (target ? ` (largest is ${db(target)} at ${at(target)}).` : '.'),
       'Check target_frequency_hz and target_category against the recommendation, and that pre_measurement_id is the measurement it was made from.'
     );
   }
@@ -196,40 +230,37 @@ function validatePeakOrNull(
   const result = classify(metricName, target.magnitude_db, worstAfter?.magnitude_db ?? 0);
   result.band_hz = band;
 
-  // Where the worst of the band now sits, when that is not where the target was
-  if (worstAfter && worstAfter.magnitude_db >= MIN_ISSUE_DB && !sameFrequency(worstAfter, target)) {
-    if (worstAfter.magnitude_db - was(worstAfter) >= MIN_ISSUE_DB) {
+  // When the worst of the band is no longer where the target was, say what is
+  // known: whether anything is left at the target, and where the worst came from
+  if (worstAfter && !sameFrequency(worstAfter, target)) {
+    const remains = strongest(after.filter(issue => sameFrequency(issue, target)));
+
+    if (remains) {
+      result.summary += ` The ${kind} at ${at(target)} is now ${db(remains)}; the strongest in the band is now at ${at(worstAfter)} (${db(worstAfter)}), ${origin(worstAfter)}.`;
+    } else if (newOrGrown(worstAfter)) {
       result.moved_to_hz = worstAfter.frequency_hz;
-      result.summary += ` The ${kind} moved from ${at(target)} to ${at(worstAfter)}.`;
+      result.summary += ` No ${kind} remains at ${at(target)}; the strongest in the band is now at ${at(worstAfter)} (${db(worstAfter)}), ${origin(worstAfter)} - possibly the same ${kind}, moved.`;
     } else {
-      result.summary += ` The ${kind} at ${at(target)} is gone; what remains in the band is the ${kind} at ${at(worstAfter)}, which was there before (${was(worstAfter).toFixed(1)} dB).`;
+      result.summary += ` No ${kind} remains at ${at(target)}; the strongest in the band is the ${kind} at ${at(worstAfter)} (${db(worstAfter)}), ${origin(worstAfter)}.`;
     }
   }
 
-  // An improvement in the band is not a clean success if the response got
-  // worse next to it. Two ways to know: an issue outside the band that is new
-  // or at least 3 dB stronger than it was, and an issue the before sweep does
-  // not reach, which therefore cannot be shown to be old.
-  const outsideBand = (issue: LocatedIssue): boolean => !inBand(issue);
-  const grown = after
-    .filter(outsideBand)
-    .filter(issue => issue.magnitude_db >= MIN_ISSUE_DB && issue.magnitude_db - was(issue) >= MIN_ISSUE_DB);
-  const unverifiable = locate(postMeasurement.frequency_response, kind, nearby, MIN_ISSUE_DB)
-    .filter(issue => issue.frequency_hz < shared[0] || issue.frequency_hz > shared[1]);
-  const newIssues = [...grown, ...unverifiable];
+  // Neighbours, in the band or out of it, that are new or clearly stronger
+  const newIssues = after.filter(issue => !sameFrequency(issue, target) && newOrGrown(issue));
 
   if (newIssues.length > 0) {
     result.new_issues = newIssues;
-    const worst = strongest(newIssues)!;
-    const note = unverifiable.includes(worst)
-      ? `A ${kind} of ${worst.magnitude_db.toFixed(1)} dB sits at ${at(worst)} after the change, outside the range the before measurement covers, so it cannot be shown to be old.`
-      : `A ${kind} of ${worst.magnitude_db.toFixed(1)} dB now sits at ${at(worst)}, which is new or at least ${MIN_ISSUE_DB} dB stronger than before.`;
-    result.summary += ` ${note}`;
+
+    const elsewhere = strongest(newIssues.filter(issue => issue !== worstAfter));
+    if (elsewhere) {
+      result.summary += ` A ${kind} of ${db(elsewhere)} now sits at ${at(elsewhere)}, ${origin(elsewhere)}.`;
+    }
 
     if (result.improvement_type === 'success') {
+      const worst = strongest(newIssues)!;
       result.improvement_type = 'partial';
-      result.next_action = `${note} The problem may have moved rather than gone: check whether that ${kind} is acceptable before moving on.`;
-      result.explanation = `The ${kind} in ${bandText} is reduced, but the response nearby may have got worse, so this is not counted as a clean success.`;
+      result.next_action = `The ${kind} in ${bandText} is reduced, but a ${kind} of ${db(worst)} now sits at ${at(worst)}, ${origin(worst)}. The problem may have moved rather than gone: check whether that is acceptable before moving on.`;
+      result.explanation = `The response near the target changed for the worse somewhere else, so this is not counted as a clean success.`;
     }
   }
 
@@ -265,33 +296,34 @@ function sameFrequency(a: LocatedIssue, b: LocatedIssue): boolean {
   return Math.abs(a.frequency_hz - b.frequency_hz) / b.frequency_hz <= SAME_FREQUENCY_TOLERANCE;
 }
 
-/**
- * The frequency range two responses both cover.
- */
-function sharedRange(a: FrequencyResponseData, b: FrequencyResponseData): [number, number] | undefined {
-  if (a.frequencies_hz.length === 0 || b.frequencies_hz.length === 0) return undefined;
-
-  const low = Math.max(a.frequencies_hz[0], b.frequencies_hz[0]);
-  const high = Math.min(a.frequencies_hz[a.frequencies_hz.length - 1], b.frequencies_hz[b.frequencies_hz.length - 1]);
-  return low < high ? [low, high] : undefined;
+function sameEdge(a: number, b: number): boolean {
+  return Math.abs(a - b) / b <= SAME_EDGE_TOLERANCE;
 }
 
 /**
- * The magnitude response within a range. Phase is left out: nothing that
- * locates peaks and nulls reads it.
+ * Whether a response has data from one end of a band to the other, with
+ * enough points inside it to show anything.
  */
-function covers(range: [number, number] | undefined, band: [number, number]): boolean {
-  return range !== undefined && range[0] <= band[0] && range[1] >= band[1];
+function spansBand(fr: FrequencyResponseData, band: [number, number]): boolean {
+  const { frequencies_hz } = fr;
+  if (frequencies_hz.length === 0) return false;
+
+  const inside = frequencies_hz.filter(hz => hz >= band[0] && hz <= band[1]).length;
+  return inside >= MIN_POINTS_IN_BAND
+    && frequencies_hz[0] <= band[0]
+    && frequencies_hz[frequencies_hz.length - 1] >= band[1];
 }
 
-function crop(fr: FrequencyResponseData, range: [number, number]): FrequencyResponseData {
-  const keep = fr.frequencies_hz.map(hz => hz >= range[0] && hz <= range[1]);
-
-  return {
-    frequencies_hz: fr.frequencies_hz.filter((_, i) => keep[i]),
-    spl_db: fr.spl_db.filter((_, i) => keep[i]),
-    phase_degrees: []
-  };
+/**
+ * How much of a range a response covers. Only called for a response that
+ * spans the comparison band, which lies inside the range.
+ */
+function reach(fr: FrequencyResponseData, range: [number, number]): [number, number] {
+  const { frequencies_hz } = fr;
+  return [
+    Math.max(frequencies_hz[0], range[0]),
+    Math.min(frequencies_hz[frequencies_hz.length - 1], range[1])
+  ];
 }
 
 // ============================================================================

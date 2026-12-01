@@ -224,7 +224,7 @@ export function describeNull(null_: DetectedNull, context: DiagnosisContext = {}
     return {
       category: 'sbir_candidate',
       confidence: 'low',
-      action: `Change the distance between the speaker and the ${BOUNDARY_LABELS[sbir.matched_boundary]} and re-measure. If the ${frequency} null moves with it, it is boundary interference (SBIR); if it stays put, treat it as a room mode dip and try moving the listening position instead`,
+      action: `As a test, change the distance between the speaker and the ${BOUNDARY_LABELS[sbir.matched_boundary]} by a known amount and re-measure. A boundary null shifts with that distance: closer moves it up in frequency, further away moves it down, by about the same proportion. A null that stays put points to a room mode dip; anything else leaves the question open`,
       reason: sbir.explanation,
       expected_improvement: 'Identifies the cause first: a boundary null responds to speaker distance, a room mode dip to listening or speaker position',
       sbir

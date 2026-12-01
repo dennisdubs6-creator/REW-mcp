@@ -191,37 +191,58 @@ export function generateSubRecommendation(
   return subRec;
 }
 
+type RoomAxis = 'Length' | 'Width' | 'Height';
+
+// Moving along a mode's own axis is the only move that changes how it is heard
+const AXIS_MOVES: Record<RoomAxis, { along: string; not: string }> = {
+  Length: { along: 'forward or back', not: 'Moving sideways' },
+  Width: { along: 'sideways, across the width of the room', not: 'Moving front to back' },
+  Height: { along: 'up or down', not: 'Moving across the floor' }
+};
+
 /**
  * Recommendation for a peak on an axial room mode.
  *
- * Only a move along the mode's own axis changes how strongly it is heard, so
- * the advice names that axis. The 38% starting point applies to the room's
- * length alone.
+ * The advice names the axis of the mode. The 38% starting point applies to the
+ * room's length alone. When modes of more than one axis fit the peak, which it
+ * is cannot be told from one measurement, so the advice is to test one axis at
+ * a time.
  */
 export function generateRoomModeRecommendation(
   issue: PrioritizedIssue,
-  axis: 'Length' | 'Width' | 'Height',
+  axes: RoomAxis[],
   roomDimensions?: RoomDimensions,
   unit?: LengthUnit
 ): PlacementRecommendation {
-  if (axis === 'Length') {
+  if (axes.length === 1 && axes[0] === 'Length') {
     return generateListeningPositionRecommendation(issue, roomDimensions, unit);
   }
 
   const frequency = extractFrequency(issue.issue);
-  const move = axis === 'Width'
-    ? { along: 'sideways, across the width of the room', not: 'Moving front to back' }
-    : { along: 'up or down', not: 'Moving across the floor' };
-
-  return {
-    element: 'listening_position',
-    action: `Move the listening position ${move.along}, or the speakers along the same axis. ${move.not} does not change this peak`,
-    reason: `Peak at ${frequency ?? '?'} Hz sits on a ${axis.toLowerCase()} mode of the room - a standing wave between two opposite surfaces, heard more or less strongly depending on where along that axis the ears and the speakers are`,
-    confidence: 'medium',
+  const names = axes.map(axis => axis.toLowerCase());
+  const base = {
+    element: 'listening_position' as const,
     expected_improvement: 'May reduce the modal peak by 3-6 dB',
     issue_frequency_hz: frequency || 0,
     issue_severity: issue.severity,
     issue_category: 'room_modes'
+  };
+
+  if (axes.length > 1) {
+    return {
+      ...base,
+      action: `Test one axis at a time, re-measuring after each: move the listening position ${axes.map(axis => AXIS_MOVES[axis].along).join('; then ')}. The move that changes the peak shows which mode it sits on`,
+      reason: `Peak at ${frequency ?? '?'} Hz fits a ${names.join(' mode and a ')} mode of the room, which fall at nearly the same frequency. One measurement cannot tell which of them it is`,
+      confidence: 'low'
+    };
+  }
+
+  const move = AXIS_MOVES[axes[0]];
+  return {
+    ...base,
+    action: `Move the listening position ${move.along}, or the speakers along the same axis. ${move.not} does not change this peak`,
+    reason: `Peak at ${frequency ?? '?'} Hz sits on a ${names[0]} mode of the room - a standing wave between two opposite surfaces, heard more or less strongly depending on where along that axis the ears and the speakers are`,
+    confidence: 'medium'
   };
 }
 
