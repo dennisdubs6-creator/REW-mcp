@@ -8,9 +8,6 @@ import {
   detectReflections,
   analyzeCombFiltering,
   calculateITDGap,
-  calculateC50,
-  calculateC80,
-  calculateD50,
   calculateCombFrequencies
 } from './reflections.js';
 import type { ImpulseResponseData, EarlyReflection } from '../types/index.js';
@@ -147,71 +144,6 @@ describe('Reflection Analysis', () => {
       
       const result = calculateITDGap(reflections);
       expect(result.assessment).toBe('poor');
-    });
-  });
-
-  describe('calculateC50', () => {
-    it('should calculate speech clarity metric', () => {
-      const ir = createTestIRWithReflections();
-      const c50 = calculateC50(ir);
-      
-      expect(typeof c50).toBe('number');
-      expect(isFinite(c50)).toBe(true);
-    });
-
-    it('should be higher when most energy is early', () => {
-      // IR with strong direct sound and weak tail
-      const earlyIR = createTestIRWithReflections([], []);
-      earlyIR.samples[0] = 1.0;
-      for (let i = 1; i < earlyIR.samples.length; i++) {
-        earlyIR.samples[i] = 0.001 * Math.exp(-0.1 * i);
-      }
-      
-      const c50 = calculateC50(earlyIR);
-      expect(c50).toBeGreaterThan(0);
-    });
-  });
-
-  describe('calculateC80', () => {
-    it('should calculate music clarity metric', () => {
-      const ir = createTestIRWithReflections();
-      const c80 = calculateC80(ir);
-      
-      expect(typeof c80).toBe('number');
-      expect(isFinite(c80)).toBe(true);
-    });
-
-    it('should be greater than or equal to C50', () => {
-      const ir = createTestIRWithReflections();
-      const c50 = calculateC50(ir);
-      const c80 = calculateC80(ir);
-      
-      // C80 includes more early energy, so should be >= C50
-      expect(c80).toBeGreaterThanOrEqual(c50 - 0.1); // Allow small tolerance
-    });
-  });
-
-  describe('calculateD50', () => {
-    it('should return value between 0 and 1', () => {
-      const ir = createTestIRWithReflections();
-      const d50 = calculateD50(ir);
-      
-      expect(d50).toBeGreaterThanOrEqual(0);
-      expect(d50).toBeLessThanOrEqual(1);
-    });
-
-    it('should be close to 1 for impulsive signal', () => {
-      // IR with only direct sound
-      const impulsiveIR: ImpulseResponseData = {
-        samples: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-        sample_rate_hz: 1000,
-        peak_index: 0,
-        start_time_s: 0,
-        duration_s: 0.01
-      };
-      
-      const d50 = calculateD50(impulsiveIR);
-      expect(d50).toBeCloseTo(1, 1);
     });
   });
 

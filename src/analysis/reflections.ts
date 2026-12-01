@@ -428,97 +428,9 @@ export function calculateITDGap(
 }
 
 // ============================================================================
-// Clarity metrics and comb-filter frequencies
+// Comb-filter frequencies
 // Reference: https://www.roomeqwizard.com/help/help_en-GB/html/graph_impulse.html
 // ============================================================================
-
-/**
- * Calculate C50 (speech clarity)
- * 
- * C50 = 10 * log10(E_0_50ms / E_50ms_inf)
- * Per industry standard (ISO 3382)
- */
-export function calculateC50(ir: ImpulseResponseData): number {
-  const { samples, sample_rate_hz, peak_index } = ir;
-  
-  const samples50ms = Math.floor(0.05 * sample_rate_hz);
-  
-  // Early energy (0-50ms from peak)
-  let earlyEnergy = 0;
-  for (let i = peak_index; i < Math.min(peak_index + samples50ms, samples.length); i++) {
-    earlyEnergy += samples[i] * samples[i];
-  }
-  
-  // Late energy (50ms onward)
-  let lateEnergy = 0;
-  for (let i = peak_index + samples50ms; i < samples.length; i++) {
-    lateEnergy += samples[i] * samples[i];
-  }
-  
-  // Avoid division by zero
-  if (lateEnergy < 1e-10) lateEnergy = 1e-10;
-  
-  const c50 = 10 * Math.log10(earlyEnergy / lateEnergy);
-  return isFinite(c50) ? c50 : 0;
-}
-
-/**
- * Calculate C80 (music clarity)
- * 
- * C80 = 10 * log10(E_0_80ms / E_80ms_inf)
- */
-export function calculateC80(ir: ImpulseResponseData): number {
-  const { samples, sample_rate_hz, peak_index } = ir;
-  
-  const samples80ms = Math.floor(0.08 * sample_rate_hz);
-  
-  // Early energy (0-80ms from peak)
-  let earlyEnergy = 0;
-  for (let i = peak_index; i < Math.min(peak_index + samples80ms, samples.length); i++) {
-    earlyEnergy += samples[i] * samples[i];
-  }
-  
-  // Late energy (80ms onward)
-  let lateEnergy = 0;
-  for (let i = peak_index + samples80ms; i < samples.length; i++) {
-    lateEnergy += samples[i] * samples[i];
-  }
-  
-  // Avoid division by zero
-  if (lateEnergy < 1e-10) lateEnergy = 1e-10;
-  
-  const c80 = 10 * Math.log10(earlyEnergy / lateEnergy);
-  return isFinite(c80) ? c80 : 0;
-}
-
-/**
- * Calculate D50 (Definition)
- * 
- * D50 = E_0_50ms / E_total
- * Returns ratio between 0 and 1
- */
-export function calculateD50(ir: ImpulseResponseData): number {
-  const { samples, sample_rate_hz, peak_index } = ir;
-  
-  const samples50ms = Math.floor(0.05 * sample_rate_hz);
-  
-  // Early energy (0-50ms from peak)
-  let earlyEnergy = 0;
-  for (let i = peak_index; i < Math.min(peak_index + samples50ms, samples.length); i++) {
-    earlyEnergy += samples[i] * samples[i];
-  }
-  
-  // Total energy
-  let totalEnergy = 0;
-  for (let i = peak_index; i < samples.length; i++) {
-    totalEnergy += samples[i] * samples[i];
-  }
-  
-  if (totalEnergy < 1e-10) return 0;
-  
-  const d50 = earlyEnergy / totalEnergy;
-  return Math.min(1, Math.max(0, d50));
-}
 
 /**
  * Calculate comb filter frequencies
