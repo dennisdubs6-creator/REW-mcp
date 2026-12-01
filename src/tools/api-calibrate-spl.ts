@@ -116,7 +116,7 @@ export async function executeApiCalibrateSPL(input: ApiCalibrateSPLInput): Promi
           level_dbfs: levelDbfs,
           cap_dbfs: levelCapDbfs(),
           output: await describeOutput(client),
-          duration: 'until stopped with rew_api_calibrate_spl action stop'
+          duration: 'until stopped with rew_api_calibrate_spl action stop, or until this server closes'
         };
 
         // Steps 2-6: start the generator, stabilize, configure and start the SPL meter.

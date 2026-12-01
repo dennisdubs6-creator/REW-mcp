@@ -120,7 +120,7 @@ export async function executeApiGenerator(input: ApiGeneratorInput): Promise<Too
           level_dbfs: levelDbfs,
           cap_dbfs: levelCapDbfs(),
           output: await describeOutput(client),
-          duration: 'until stopped with rew_api_generator action stop'
+          duration: 'until stopped with rew_api_generator action stop, or until this server closes'
         };
 
         // REW API uses "Play" command for generator
@@ -132,7 +132,7 @@ export async function executeApiGenerator(input: ApiGeneratorInput): Promise<Too
             action: 'start',
             success,
             message: success
-              ? `Generator playing${signal ? ` ${signal}` : ''} at ${levelDbfs} dBFS on ${playback.output}, until stopped with action stop.`
+              ? `Generator playing${signal ? ` ${signal}` : ''} at ${levelDbfs} dBFS on ${playback.output}, until stopped with action stop or until this server closes.`
               : 'Failed to start generator',
             playback
           }

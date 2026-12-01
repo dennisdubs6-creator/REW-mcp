@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   be assessed; a sub that ends one grid point short of 100 Hz is no longer refused.
 - A server told to stop stops the sound of its running call in REW. When the client
   closes, running calls are finished first (30 s at most).
+- Generator noise and calibration noise left playing is stopped when the server closes.
 - A failed reconnect to the REW that was connected ends that connection.
 - A sweep REW did not answer for in time says it may still be playing.
 - `rew_api_calibrate_spl` gives the step to advise as `advised_step_db`;
