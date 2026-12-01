@@ -224,6 +224,8 @@ Interprets analysis results through the lens of Genelec GLM behavior and capabil
 
 ## Output Specification
 
+A measurement without a frequency response (an impulse-only import) is refused with `insufficient_data`, whether it is the measurement to interpret or the pre-GLM one: it holds no levels to interpret.
+
 ```json
 {
   "interpretation_type": "pre_post_glm_comparison",
