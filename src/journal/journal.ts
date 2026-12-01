@@ -109,7 +109,10 @@ function load(): JournalEntry[] {
   try {
     file = JSON.parse(readFileSync(path, 'utf8')) as JournalFile;
   } catch (error) {
-    throw new Error(`Journal file ${path} could not be read (${error instanceof Error ? error.message : 'unknown error'}). Fix or move it; nothing was written.`);
+    throw new Error(
+      `Journal file ${path} could not be read (${error instanceof Error ? error.message : 'unknown error'}). Fix or move it; nothing was written.`,
+      { cause: error }
+    );
   }
   if (!Array.isArray(file.entries)) {
     throw new Error(`Journal file ${path} has no entries list. Fix or move it; nothing was written.`);
