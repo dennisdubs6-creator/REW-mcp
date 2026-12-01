@@ -6,10 +6,11 @@
  */
 
 import type { FrequencyResponseData, StoredMeasurement } from '../types/index.js';
-import { bandStats, channelDeviation } from '../analysis/band-stats.js';
+import { bandStats, channelDeviation, sharedBand } from '../analysis/band-stats.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
 import { missingPhaseReason, predictCombinedResponse } from '../analysis/sub-integration.js';
 import {
+  BAND_EDGE_TOLERANCE_OCTAVES,
   CROSSOVER_RANGE_DB,
   FREQUENCY_RANGES,
   LR_DEVIATION_DB,
@@ -145,10 +146,11 @@ function bandLabel([minHz, maxHz]: FrequencyRange): string {
   return `${minHz}-${maxHz} Hz`;
 }
 
-/** Whether `fr` has data from the band's lower edge to its upper edge. */
+/** Whether `fr` has data from the band's lower edge to its upper edge, give or take a grid point. */
 function spansBand(fr: FrequencyResponseData, [minHz, maxHz]: FrequencyRange): boolean {
   const f = fr.frequencies_hz;
-  return f.length > 0 && f[0] <= minHz && f[f.length - 1] >= maxHz;
+  const tolerance = 2 ** BAND_EDGE_TOLERANCE_OCTAVES;
+  return f.length > 0 && f[0] <= minHz * tolerance && f[f.length - 1] >= maxHz / tolerance;
 }
 
 /** The range `fr` has data in, for a message. */
@@ -208,14 +210,13 @@ function evaluateLRBalance(
   }
 
   const band = FREQUENCY_RANGES.lr_balance;
-  const deviation = channelDeviation(
-    leftMeasurement.frequency_response,
-    rightMeasurement.frequency_response,
-    band
-  );
-  if (deviation.points_compared === 0) {
-    return notMeasured(`The left and right measurements share no points in ${bandLabel(band)}`);
+  const left = leftMeasurement.frequency_response;
+  const right = rightMeasurement.frequency_response;
+  const shared = sharedBand(left, right, band);
+  if (!shared) {
+    return notMeasured(`The left and right measurements share too little of ${bandLabel(band)}`);
   }
+  const deviation = channelDeviation(left, right, shared);
   const max_deviation_db = deviation.max_deviation_db;
   const target_db = LR_DEVIATION_DB.excellent;
 

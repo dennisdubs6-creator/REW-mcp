@@ -99,8 +99,8 @@ export interface TargetIssue {
  * frequency (up to an octave away) with about the same depth has moved.
  * 'improved' means resolved: gone, under the detection threshold or a
  * severity step lower; a smaller feature in the same severity band is
- * 'slightly_improved'. Only 'improved' says the user is ready for the next issue,
- * and never for `lr_symmetry`, which one measurement cannot confirm.
+ * 'slightly_improved'. Only 'improved' says the user is ready for the next issue.
+ * `lr_symmetry` is never measurable here: it needs both channels.
  */
 export function validateAdjustment(
   preMeasurement: StoredMeasurement,
@@ -120,7 +120,8 @@ export function validateAdjustment(
       repeatability
     );
   }
-  const band = bandFor(targetIssue.category);
+  if (targetIssue.category === 'lr_symmetry') return lrSymmetryNotMeasurable(metricName);
+  const band = FREQUENCY_RANGES.crossover;
   const shared = sharedBand(preMeasurement.frequency_response, postMeasurement.frequency_response, band);
   if (!shared || missesTarget(targetIssue.frequency_hz, band, shared)) {
     return bandNotMeasurable(metricName, band, shared, targetIssue.frequency_hz);
@@ -130,7 +131,6 @@ export function validateAdjustment(
     bandRangeDb(postMeasurement.frequency_response, shared),
     metricName,
     worstStdDevIn(repeatability, shared),
-    targetIssue.category,
     shared
   );
 }
@@ -274,19 +274,6 @@ function depthWord(kind: FeatureKind): string {
 // Band-range validation
 // ============================================================================
 
-function bandFor(category: ValidationCategory): FrequencyRange {
-  switch (category) {
-    case 'sub_integration':
-      return FREQUENCY_RANGES.crossover;
-    case 'lr_symmetry':
-      // For L/R symmetry we would need separate measurements; the bass band range is a proxy
-      return FREQUENCY_RANGES.bass;
-    default:
-      // Feature categories are compared feature to feature, never as a band
-      return FREQUENCY_RANGES.smoothness;
-  }
-}
-
 /** "40-100 Hz" */
 function rangeLabel([minHz, maxHz]: FrequencyRange): string {
   return `${minHz.toFixed(0)}-${maxHz.toFixed(0)} Hz`;
@@ -322,7 +309,6 @@ function validateBandRange(
   postValue: number,
   metricName: string,
   stdDevDb: number | null,
-  category: ValidationCategory,
   comparedRange: FrequencyRange
 ): ValidationResult {
   const improvementDb = preValue - postValue;
@@ -357,7 +343,7 @@ function validateBandRange(
     repeatability: stdDevDb === null ? 'assumed' : 'measured',
     repeatability_std_dev_db: stdDevDb,
     summary: summaries[outcome],
-    next_action: category === 'lr_symmetry' ? lrSymmetryNextAction(outcome) : nextAction(outcome),
+    next_action: nextAction(outcome),
     explanation: explanations[outcome]
   };
 }
@@ -389,16 +375,17 @@ function nextAction(outcome: ImprovementType, after?: FeatureReading): string {
   }
 }
 
-/**
- * Next step for `lr_symmetry`: one measurement's band range says nothing about
- * the other channel, and a level trim does not change it.
- */
-function lrSymmetryNextAction(outcome: ImprovementType): string {
-  const found = outcome === 'unchanged'
-    ? "This measurement's band range did not change, and a level trim would not change it."
-    : `This measurement's band range ${outcome === 'improved' ? 'is smaller' : 'is larger'}; that does not show whether the channels match.`;
-  return `${found} Measure both channels from the same microphone position and compare them: rew_analyze_room with ` +
-    'left_measurement_id and right_measurement_id.';
+/** Left against right needs both channels, before and after; a validation is given one measurement of each. */
+function lrSymmetryNotMeasurable(metricName: string): ValidationNotMeasurable {
+  const reason = 'One measurement before and one after do not show whether the left and right channels match.';
+  return {
+    improvement_type: 'not_measurable',
+    metric_name: metricName,
+    reason,
+    summary: `${metricName}: not measurable. ${reason}`,
+    next_action: 'Measure both channels from the same microphone position and compare them: rew_analyze_room with ' +
+      'left_measurement_id and right_measurement_id.'
+  };
 }
 
 // ============================================================================

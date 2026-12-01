@@ -235,6 +235,7 @@ export interface CalibrationSPLReadingPayload {
   current_spl?: number;
   target_spl: number;
   adjustment_db?: number;
+  advised_step_db?: number;
   within_tolerance: boolean;
   tolerance_db: number;
   weighting: string;

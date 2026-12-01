@@ -985,6 +985,18 @@ describe('executeApiMeasureWorkflow', () => {
       expect(result.data?.measurements?.[0].uuid).toBeUndefined();
     });
 
+    it('says a single sweep that timed out may still be playing, and what it played', async () => {
+      mockClient.listMeasurements.mockResolvedValue([]);
+      mockClient.setBlockingMode.mockResolvedValue(true);
+      mockClient.executeMeasureCommand.mockResolvedValue({ success: false, status: 408, message: 'Request timeout' });
+
+      const result = await executeApiMeasureWorkflow({ action: 'measure' });
+
+      expect(result.data?.success).toBe(false);
+      expect(result.data?.warnings?.join(' ')).toMatch(/may still be playing.*check REW before measuring again/);
+      expect(result.data?.playback).toBeDefined();
+    });
+
     it('starts no further sweep after one timed out, because it may still be playing', async () => {
       mockClient.listMeasurements.mockResolvedValue([]);
       mockClient.setBlockingMode.mockResolvedValue(true);

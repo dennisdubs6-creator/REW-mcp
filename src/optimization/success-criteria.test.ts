@@ -281,6 +281,34 @@ describe('evaluateSuccessCriteria - sub integration zone thresholds', () => {
   });
 });
 
+describe('evaluateSuccessCriteria - band edges', () => {
+  /** `m` on a 1/48-octave grid from `lowHz`, flat at `levelDb`, with phase. */
+  function grid(lowHz: number, highHz: number, levelDb = 80): StoredMeasurement {
+    const f: number[] = [];
+    for (let hz = lowHz; hz <= highHz; hz *= 2 ** (1 / 48)) f.push(hz);
+    return {
+      ...createMockMeasurement(0),
+      frequency_response: { frequencies_hz: f, spl_db: f.map(() => levelDb), phase_degrees: f.map(hz => -0.1 * hz) }
+    };
+  }
+
+  it('judges a sub that ends one grid point short of the band edge', () => {
+    const sub = grid(20, 99.9);
+    expect(Math.max(...sub.frequency_response.frequencies_hz)).toBeLessThan(100);
+    expect(evaluateSuccessCriteria(grid(20, 20000), { subMeasurement: sub }).sub_integration.zone).toBe('good');
+  });
+
+  it('still refuses one that ends clearly short of it', () => {
+    expect(evaluateSuccessCriteria(grid(20, 20000), { subMeasurement: grid(20, 95) }).sub_integration.zone).toBe('not_measured');
+  });
+
+  it('does not compare left and right on a sliver of the band', () => {
+    const result = evaluateSuccessCriteria(grid(20, 20000), { leftMeasurement: grid(20, 20000), rightMeasurement: grid(195, 20000) });
+    expect(result.lr_balance.zone).toBe('not_measured');
+    if (result.lr_balance.zone === 'not_measured') expect(result.lr_balance.reason).toContain('40-200 Hz');
+  });
+});
+
 // ============================================================================
 // Overall Zone Calculation Tests
 // ============================================================================

@@ -54,7 +54,10 @@ export interface ApiCalibrateSPLResult {
   calibration_status?: {
     current_spl?: number;
     target_spl: number;
+    /** Distance to the target; not the step to take, see `advised_step_db`. */
     adjustment_db?: number;
+    /** The volume change to make before the next check: 0 within tolerance, raised by at most MAX_RAISE_PER_STEP_DB. */
+    advised_step_db?: number;
     within_tolerance: boolean;
     tolerance_db: number;
     weighting: string;
@@ -251,6 +254,7 @@ export async function executeApiCalibrateSPL(input: ApiCalibrateSPLInput): Promi
           current_spl: currentSPL,
           target_spl: validated.target_spl,
           adjustment_db: adjustment,
+          advised_step_db: withinTolerance ? 0 : Math.min(adjustment, MAX_RAISE_PER_STEP_DB),
           within_tolerance: withinTolerance,
           tolerance_db: validated.tolerance_db,
           weighting: levels.weighting,

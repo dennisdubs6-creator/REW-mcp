@@ -5,6 +5,7 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -117,5 +118,103 @@ describe('the server process', () => {
     expect(await server.exited).toBe(0);
     expect(Date.now() - closedAt).toBeLessThan(10_000);
     tui.terminate();
+  }, TIMEOUT_MS);
+});
+
+/** A REW that takes `checkMs` over "Check levels" and notes the generator commands it was sent. */
+async function fakeRew(checkMs: number): Promise<{ port: number; checking: Promise<void>; generator: string[]; server: HttpServer }> {
+  const generator: string[] = [];
+  let began!: () => void;
+  const checking = new Promise<void>(resolve => { began = resolve; });
+  const server = createHttpServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk: Buffer) => { body += chunk.toString(); });
+    req.on('end', () => {
+      const answer = (data: unknown): void => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(data));
+      };
+      const path = (req.url ?? '').split('?')[0];
+      if (path === '/generator/command') generator.push((JSON.parse(body) as { command: string }).command);
+      if (path === '/measure/command') {
+        began();
+        setTimeout(() => answer({ message: 'OK' }), checkMs);
+      } else if (path === '/doc.json') answer({ info: { version: '0.9.9' } });
+      else if (path === '/version') answer({ message: '5.40 API 0.9.9' });
+      else if (path?.endsWith('/level')) answer({ value: -20, unit: 'dBFS' });
+      else if (path === '/application/blocking') answer(true);
+      else answer({});
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  return { port: (server.address() as AddressInfo).port, checking, generator, server };
+}
+
+describe('the server process while sound plays', () => {
+  const call = (id: number, name: string, args: object): string =>
+    `${JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } })}\n`;
+
+  /** A server in the middle of a level check on `rew`. */
+  async function checkingLevels(rew: Awaited<ReturnType<typeof fakeRew>>): Promise<Started> {
+    const server = await start();
+    const { stdin } = server.child;
+    stdin.write(`${INITIALIZE}\n${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+    stdin.write(call(2, 'rew_api_connect', { port: rew.port }));
+    const deadline = Date.now() + TIMEOUT_MS / 2;
+    while (!server.stdout().includes('"id":2')) {
+      if (Date.now() > deadline) throw new Error(`No connection: ${server.stdout()} ${server.stderr()}`);
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    stdin.write(call(3, 'rew_api_measure_workflow', { action: 'check_levels', measurement: { level_dbfs: -20 } }));
+    await Promise.race([rew.checking, server.exited.then(() => { throw new Error('exited early'); })]);
+    return server;
+  }
+
+  it('finishes the level check, stops the generator and answers when the client closes stdin', async () => {
+    const rew = await fakeRew(4000);
+    try {
+      const server = await checkingLevels(rew);
+
+      server.child.stdin.end();
+
+      expect(await server.exited).toBe(0);
+      expect(rew.generator).toContain('Stop');
+      expect(server.stdout()).toContain('"id":3');
+    } finally {
+      rew.server.closeAllConnections();
+      rew.server.close();
+    }
+  }, TIMEOUT_MS);
+
+  it.each(['SIGTERM', 'SIGINT'] as const)('stops the generator at once on %s', async signal => {
+    const rew = await fakeRew(15_000);
+    try {
+      const server = await checkingLevels(rew);
+
+      const signalledAt = Date.now();
+      server.child.kill(signal);
+
+      expect(await server.exited).toBe(0);
+      expect(rew.generator).toContain('Stop');
+      expect(Date.now() - signalledAt).toBeLessThan(4000);
+    } finally {
+      rew.server.closeAllConnections();
+      rew.server.close();
+    }
+  }, TIMEOUT_MS);
+
+  it('leaves the generator alone when nothing of its own is playing', async () => {
+    const rew = await fakeRew(0);
+    try {
+      const server = await start();
+      server.child.stdin.write(`${INITIALIZE}\n${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+      server.child.stdin.end(call(2, 'rew_api_connect', { port: rew.port }));
+
+      expect(await server.exited).toBe(0);
+      expect(rew.generator).toEqual([]);
+    } finally {
+      rew.server.closeAllConnections();
+      rew.server.close();
+    }
   }, TIMEOUT_MS);
 });

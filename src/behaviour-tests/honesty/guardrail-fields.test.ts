@@ -519,7 +519,7 @@ describe('ticket 15: guardrail fields on every advice output', () => {
         pre_measurement_id: pre,
         measurement_id: post,
         target_frequency_hz: 60,
-        target_category: 'lr_symmetry'
+        target_category: 'sub_integration'
       });
 
       expect(codes(out)).toContain('proxy_metric');

@@ -151,6 +151,9 @@ export interface Playback {
   duration: string;
 }
 
+/** What to say of a sweep REW did not answer for in time (HTTP 408). */
+export const SWEEP_MAY_BE_PLAYING = 'REW did not answer in time and may still be playing its sweep: check REW before measuring again.';
+
 /** The client reads {@link describeOutput} uses; every one is optional. */
 export interface OutputReaders {
   getAudioDriver?(): Promise<string>;

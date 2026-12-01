@@ -10,8 +10,7 @@ import type {
   CrossoverAnalysis,
   PolarityRecommendation,
   TimingRecommendation,
-  AmbiguousTiming,
-  SummationPrediction
+  AmbiguousTiming
 } from '../analysis/sub-integration.js';
 import type { ConfidenceLevel, Severity } from '../types/index.js';
 import type { CannotAssess } from '../types/availability.js';
@@ -31,7 +30,7 @@ export interface InterpretedResult<T> {
   data: T;
   summary: string;
   recommendations: Recommendation[];
-  /** 'cannot_assess' when the measurements carry no phase data. */
+  /** 'cannot_assess' without phase data, or when nothing was found but the crossover dip could not be assessed. */
   severity: Severity | 'cannot_assess';
   confidence: ConfidenceLevel;
 }
@@ -207,11 +206,12 @@ function generateRecommendations(
   }
 
   // Priority 4: Significant dip warning (informational)
-  if (analysis.summation_prediction.current_dip_at_crossover_db > 6) {
+  const summation = analysis.summation_prediction;
+  if (summation.status === 'assessed' && summation.current_dip_at_crossover_db > 6) {
     recommendations.push({
-      finding: `Crossover dip of ${analysis.summation_prediction.current_dip_at_crossover_db.toFixed(1)} dB at ${crossoverHz} Hz`,
-      action: `Apply the timing and polarity adjustments before considering placement changes - significant crossover dip (${analysis.summation_prediction.current_dip_at_crossover_db.toFixed(1)} dB)`,
-      expected_impact: `Predicted improvement: ${(analysis.summation_prediction.improvement_db ?? 0).toFixed(1)} dB reduction in dip`,
+      finding: `Crossover dip of ${summation.current_dip_at_crossover_db.toFixed(1)} dB at ${crossoverHz} Hz`,
+      action: `Apply the timing and polarity adjustments before considering placement changes - significant crossover dip (${summation.current_dip_at_crossover_db.toFixed(1)} dB)`,
+      expected_impact: `Predicted improvement: ${(summation.improvement_db ?? 0).toFixed(1)} dB reduction in dip`,
       severity: 'significant',
       priority: 4,
       fixability: 'settings',
@@ -235,14 +235,15 @@ function timingSeverity(alignment: CrossoverAnalysis['phase_alignment_quality'],
 function determineSeverity(
   analysis: AssessedSubIntegration,
   phaseInversion: PhaseInversionDetection
-): Severity {
+): Severity | 'cannot_assess' {
   // Phase inversion is always significant
   if (phaseInversion.is_inverted) {
     return 'significant';
   }
 
   // Large crossover dip is significant
-  if (analysis.summation_prediction.current_dip_at_crossover_db > 6) {
+  const dip = analysis.summation_prediction;
+  if (dip.status === 'assessed' && dip.current_dip_at_crossover_db > 6) {
     return 'significant';
   }
 
@@ -259,7 +260,8 @@ function determineSeverity(
     return 'minor';
   }
 
-  return 'negligible';
+  // Nothing found, but a dip that was not assessed may be there
+  return dip.status === 'assessed' ? 'negligible' : 'cannot_assess';
 }
 
 /**
@@ -287,7 +289,7 @@ export function interpretSubIntegration(
   if (assessed === null || phaseInversion.status === 'cannot_assess') {
     const reason = phaseInversion.status === 'cannot_assess'
       ? phaseInversion.reason
-      : analysis.summation_prediction.status === 'cannot_assess' ? analysis.summation_prediction.reason : 'Phase data is unavailable';
+      : analysis.timing_recommendations.status === 'cannot_assess' ? analysis.timing_recommendations.reason : 'Phase data is unavailable';
     return {
       data: { analysis, phase_inversion: phaseInversion },
       summary: `${summarizeCrossover(analysis.crossover_analysis)} Cannot assess phase alignment, polarity or delay: ${reason}`,
@@ -307,8 +309,11 @@ export function interpretSubIntegration(
     summary += ` ${phaseInversion.explanation}`;
   }
 
-  const improvementDb = assessed.summation_prediction.improvement_db;
-  if (improvementDb !== null && improvementDb > 1) {
+  const summation = assessed.summation_prediction;
+  if (summation.status === 'cannot_assess') {
+    summary += ` ${dipNotAssessed(summation)}`;
+  } else if (summation.improvement_db !== null && summation.improvement_db > 1) {
+    const improvementDb = summation.improvement_db;
     summary += ` Optimizing timing and polarity can improve summation by ${improvementDb.toFixed(1)} dB.`;
   }
 
@@ -341,14 +346,13 @@ function interpretAmbiguousTiming(
 ): InterpretedResult<SubIntegrationData> {
   const crossover = analysis.crossover_analysis;
   const crossoverHz = crossover.detected_crossover_hz.toFixed(0);
-  const summary = `${summarizeCrossover(crossover)} ${summarizeAmbiguousTiming(timing)}`;
+  const summation = analysis.summation_prediction;
+  const summary = `${summarizeCrossover(crossover)} ${summarizeAmbiguousTiming(timing)}` +
+    (summation.status === 'cannot_assess' ? ` ${dipNotAssessed(summation)}` : '');
   const options = timing.alternatives.slice(0, 2).map(describeAlternative).join(' or ');
 
-  const currentDip = analysis.summation_prediction.status === 'assessed'
-    ? analysis.summation_prediction.current_dip_at_crossover_db
-    : 0;
-  let severity: Severity = 'negligible';
-  if (currentDip > 6) severity = 'significant';
+  let severity: Severity | 'cannot_assess' = summation.status === 'assessed' ? 'negligible' : 'cannot_assess';
+  if (summation.status === 'assessed' && summation.current_dip_at_crossover_db > 6) severity = 'significant';
   else if (crossover.phase_alignment_quality === 'poor') severity = 'moderate';
   else if (crossover.phase_alignment_quality === 'fair') severity = 'minor';
 
@@ -356,7 +360,7 @@ function interpretAmbiguousTiming(
     finding: `Sub delay ambiguous by whole cycles at the ${crossoverHz} Hz crossover`,
     action: `Sub delay is ambiguous by whole cycles at ${crossoverHz} Hz: try ${options}, re-measure mains and sub together after each, and keep the setting with the smoothest response through the crossover`,
     expected_impact: `Each alternative aligns phase at ${crossoverHz} Hz; only a combined measurement shows which one also aligns the rest of the crossover region`,
-    severity,
+    severity: severity === 'cannot_assess' ? 'minor' : severity,
     priority: 1,
     fixability: 'settings',
     category: 'sub_integration'
@@ -371,16 +375,20 @@ function interpretAmbiguousTiming(
   };
 }
 
-/** A sub-integration analysis whose phase statements were all assessed. */
+/** The sentence for a crossover dip that could not be assessed. */
+function dipNotAssessed(summation: CannotAssess): string {
+  return `The dip at the crossover was not assessed: ${summation.reason}`;
+}
+
+/** A sub-integration analysis whose delay and polarity were assessed; the dip may not be. */
 interface AssessedSubIntegration extends SubIntegrationAnalysis {
   timing_recommendations: TimingRecommendation;
   polarity_recommendation: PolarityRecommendation;
-  summation_prediction: SummationPrediction;
 }
 
-/** The analysis narrowed to its assessed form, or null when any phase statement could not be assessed. */
+/** The analysis narrowed to its assessed form, or null when the delay or polarity could not be assessed. */
 function asAssessed(analysis: SubIntegrationAnalysis): AssessedSubIntegration | null {
-  const { timing_recommendations: t, polarity_recommendation: p, summation_prediction: s } = analysis;
-  if (t.status !== 'assessed' || p.status !== 'assessed' || s.status !== 'assessed') return null;
-  return { ...analysis, timing_recommendations: t, polarity_recommendation: p, summation_prediction: s };
+  const { timing_recommendations: t, polarity_recommendation: p } = analysis;
+  if (t.status !== 'assessed' || p.status !== 'assessed') return null;
+  return { ...analysis, timing_recommendations: t, polarity_recommendation: p };
 }

@@ -62,7 +62,8 @@ export function getActiveApiClient(): REWApiClient | null {
  *
  * The new client stays local until it has connected, so a failed attempt
  * leaves a working connection alone, and it does not replace the client of a
- * newer attempt.
+ * newer attempt. A failed attempt at the connected REW itself ends that
+ * connection: it no longer answers.
  */
 export async function executeApiConnect(input: ApiConnectInput): Promise<ToolResponse<ApiConnectResult>> {
   try {
@@ -85,6 +86,12 @@ export async function executeApiConnect(input: ApiConnectInput): Promise<ToolRes
     const connectionStatus = await candidate.connect();
 
     if (!connectionStatus.connected) {
+      // The REW that was connected is the one that did not answer, unless a newer attempt reached it since
+      if (activeUrl === testedUrl && attempt > activeAttempt) {
+        activeClient?.disconnect();
+        activeClient = null;
+        activeUrl = undefined;
+      }
       const failure = connectionStatus.error_message || 'Failed to connect to REW API';
       return {
         status: 'error',

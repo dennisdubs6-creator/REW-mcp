@@ -407,6 +407,46 @@ describe('Subwoofer Integration Analysis', () => {
       expect(analysis.summation_prediction).toMatchObject({ status: 'cannot_assess', reason: expect.stringContaining('80 Hz') });
     });
 
+    it('keeps the delay and polarity advice when only the dip could not be assessed', () => {
+      const phase = (f: number): number => -0.5 * f;
+      const analysis = analyzeSubIntegration(
+        trace(20, 300, 80, phase), trace(20, 300, 80, f => phase(f) - 360 * f * 0.003), { crossover_hz: 100 }
+      );
+      expect(analysis.timing_recommendations.status).toBe('assessed');
+      expect(analysis.polarity_recommendation.status).toBe('assessed');
+      const noDip = { ...analysis, summation_prediction: { status: 'cannot_assess' as const, reason: 'No points either side.' } };
+
+      const interpreted = interpretSubIntegration(noDip);
+
+      expect(interpreted.summary).not.toMatch(/Cannot assess phase alignment, polarity or delay/);
+      expect(interpreted.summary).toMatch(/dip.*not assessed.*No points either side/i);
+      expect(interpreted.recommendations.map(x => x.action).join(' ')).toMatch(/subwoofer delay/);
+    });
+
+    it('does not call an unassessed dip negligible', () => {
+      const phase = (f: number): number => -0.5 * f;
+      const aligned = analyzeSubIntegration(trace(20, 300, 80, phase), trace(20, 300, 80, phase), { crossover_hz: 80 });
+      expect(interpretSubIntegration(aligned).severity).toBe('negligible');
+
+      const noDip = { ...aligned, summation_prediction: { status: 'cannot_assess' as const, reason: 'No points either side.' } };
+      expect(interpretSubIntegration(noDip).severity).toBe('cannot_assess');
+    });
+
+    it('does not call an ambiguous delay with an unassessed dip negligible', () => {
+      const phase = (f: number): number => -0.5 * f;
+      const aligned = analyzeSubIntegration(trace(20, 300, 80, phase), trace(20, 300, 80, phase), { crossover_hz: 80 });
+      const interpreted = interpretSubIntegration({
+        ...aligned,
+        timing_recommendations: { status: 'ambiguous', reason: 'Two delays fit.', alternatives: [
+          { optimal_delay_ms: 0, adjustment_needed_ms: 0, invert_polarity: false, residual_phase_error_deg: 1 }
+        ] } as never,
+        summation_prediction: { status: 'cannot_assess', reason: 'No points either side.' }
+      });
+      expect(interpreted.severity).toBe('cannot_assess');
+      expect(interpreted.summary).toMatch(/dip.*not assessed/i);
+      expect(interpreted.recommendations).toHaveLength(1);
+    });
+
     it('cannot assess an empty measurement', () => {
       const analysis = analyzeSubIntegration(mains, createTestFR([], []));
       expect(analysis.timing_recommendations.status).toBe('cannot_assess');

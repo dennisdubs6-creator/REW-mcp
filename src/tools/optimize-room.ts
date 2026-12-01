@@ -12,7 +12,7 @@ import { detectIssues } from '../analysis/peaks-nulls.js';
 import { signalToNoiseOf } from '../analysis/signal-to-noise.js';
 import type { SignalToNoise } from '../types/signal-to-noise.js';
 import { compareFeatures, findFeature, readFeatureAt, readingOf } from '../analysis/feature-matching.js';
-import { broadbandLevelOffset, channelDeviation, deviationAfterOffset } from '../analysis/band-stats.js';
+import { broadbandLevelOffset, channelDeviation, deviationAfterOffset, sharedBand } from '../analysis/band-stats.js';
 import { FREQUENCY_RANGES, LR_DEVIATION_DB, LR_LEVEL_TRIM_MIN_DB, EXPERIMENT, METRES_PER_FOOT, TREATMENT_VALIDATION } from '../analysis/rules.js';
 import { assessCauses, boundaryExplainsDepth, causePlacement } from '../analysis/causes.js';
 import { analyzeSubIntegration, timingComparability, type SubIntegrationAnalysis } from '../analysis/sub-integration.js';
@@ -370,12 +370,12 @@ async function getRecommendation(
     // Calculate L/R deviation (shared implementation and bands)
     const left = leftMeasurement.frequency_response;
     const right = rightMeasurement.frequency_response;
-    const lrDeviation = channelDeviation(left, right, FREQUENCY_RANGES.lr_balance);
-    if (lrDeviation.points_compared > 0) {
-      lrDeviationDb = lrDeviation.max_deviation_db;
+    const lrBand = sharedBand(left, right, FREQUENCY_RANGES.lr_balance);
+    if (lrBand) {
+      lrDeviationDb = channelDeviation(left, right, lrBand).max_deviation_db;
     } else {
       const [minHz, maxHz] = FREQUENCY_RANGES.lr_balance;
-      lrNotCompared = `Left against right was not compared: the measurements share no points in ${minHz}-${maxHz} Hz`;
+      lrNotCompared = `Left against right was not compared: the measurements share too little of ${minHz}-${maxHz} Hz`;
       gaps.push(limitation('not_analysed', `${lrNotCompared}.`));
     }
 
@@ -392,7 +392,7 @@ async function getRecommendation(
         lr_level_offset: { offset_db: offsetDb, louder }
       });
     }
-    const remaining = deviationAfterOffset(left, right, FREQUENCY_RANGES.lr_balance, trim ? offsetDb : 0);
+    const remaining = lrBand ? deviationAfterOffset(left, right, lrBand, trim ? offsetDb : 0) : 0;
     if (remaining > LR_DEVIATION_DB.good) {
       allIssues.push({
         issue: `L/R imbalance varying with frequency (${remaining.toFixed(1)} dB deviation${trim ? ' after the level offset' : ''})`,
@@ -422,6 +422,7 @@ async function getRecommendation(
     const summation = subAnalysisResult.summation_prediction;
     const phaseDifferenceDeg = subAnalysisResult.crossover_analysis.phase_difference_deg;
     if (polarity.status === 'cannot_assess') subNotAssessed = polarity;
+    else if (summation.status === 'cannot_assess') subNotAssessed = summation;
 
     // Check phase/polarity issues (only with phase data)
     const crossoverHz = subAnalysisResult.crossover_analysis.detected_crossover_hz;
@@ -465,17 +466,20 @@ async function getRecommendation(
 
   // If no issues detected
   if (allIssues.length === 0) {
+    const complete = !lrNotCompared && !subNotAssessed;
     return {
       status: 'success',
       data: {
         recommendation: {
           element: 'listening_position',
-          action: 'No significant issues detected - room response is well optimized',
+          action: complete
+            ? 'No significant issues detected - room response is well optimized'
+            : 'No significant issues detected in what could be assessed; measure the rest before calling the room done',
           reason: 'All measurements show good frequency response within target thresholds' +
             (lrNotCompared ? `. ${lrNotCompared}` : '') +
-            (subNotAssessed ? '. Sub integration was not assessed: ' + subNotAssessed.reason : ''),
-          confidence: 'high',
-          expected_improvement: 'Response is already optimal',
+            (subNotAssessed ? '. Sub integration was not fully assessed: ' + subNotAssessed.reason : ''),
+          confidence: complete ? 'high' : 'low',
+          expected_improvement: complete ? 'Response is already optimal' : 'Not known for what could not be assessed',
           issue_severity: 'negligible',
           issue_category: 'none'
         },
@@ -548,9 +552,9 @@ function nextStepsFor(issue: PrioritizedIssue): string {
   return issue.lr_level_offset
     ? `${measureBoth}call rew_analyze_room with left_measurement_id and right_measurement_id: the trim worked when ` +
         `analysis_sections.lr_symmetry.data.level_offset is under ${LR_LEVEL_TRIM_MIN_DB} dB. validate_adjustment cannot confirm it: ` +
-        "it compares one measurement's band range, which a level trim does not change."
+        "it is given one channel's measurements, not both."
     : `${measureBoth}call check_progress with left_measurement_id and right_measurement_id: lr_balance is the largest left/right ` +
-        "deviation. validate_adjustment cannot confirm it: it compares one measurement's band range, not the two channels.";
+        "deviation. validate_adjustment cannot confirm it: it is given one channel's measurements, not both.";
 }
 
 /** Severity of a left/right deviation from the shared balance bands. */
@@ -1236,12 +1240,6 @@ function proxyMetricLimitation(category: ValidationCategory | undefined): Confid
         'proxy_metric',
         `Validated as the band range of each measurement in the part of ${FREQUENCY_RANGES.crossover[0]}-${FREQUENCY_RANGES.crossover[1]} Hz both cover, ` +
           'not a mains-plus-sub phase analysis; check sub integration with check_progress and a sub measurement.'
-      );
-    case 'lr_symmetry':
-      return limitation(
-        'proxy_metric',
-        `Validated as the band range of each measurement in the part of ${FREQUENCY_RANGES.bass[0]}-${FREQUENCY_RANGES.bass[1]} Hz both cover, ` +
-          'not a left/right comparison; check balance with check_progress and both channel measurements.'
       );
     default:
       return undefined;

@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: validating `lr_symmetry` is always `not_measurable`.** It was given one
+  channel, so it could log a left/right change as improved without comparing them.
+- `rew_optimize_room` calls a room well optimized only when left/right and sub
+  integration, if given, could be assessed. Left/right needs half the 40-200 Hz band
+  in both measurements.
+- Sub delay and polarity advice is kept when only the dip at the crossover could not
+  be assessed; a sub that ends one grid point short of 100 Hz is no longer refused.
+- A server told to stop stops the sound of its running call in REW. When the client
+  closes, running calls are finished first (30 s at most).
+- A failed reconnect to the REW that was connected ends that connection.
+- A sweep REW did not answer for in time says it may still be playing.
+- `rew_api_calibrate_spl` gives the step to advise as `advised_step_db`;
+  `adjustment_db` is the whole distance to the target.
+- A `REW_TUI_PORT` that is not a port falls back to the default.
 - **Breaking: `rew_compare_measurements` no longer gives `improvement_score`.**
   It was a count of bands scaled to 0-1; the verdict and the band counts say the
   same without reading as a measured quality.

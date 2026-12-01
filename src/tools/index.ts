@@ -51,6 +51,7 @@ import { executeApiEQ, ApiEQInputSchema } from './api-eq.js';
 import { executeApiGroups, ApiGroupsInputSchema } from './api-groups.js';
 import { executeApiRTA, ApiRTAInputSchema } from './api-rta.js';
 import { CHART_MIME_TYPE, type ChartReference } from '../charts/chart-store.js';
+import { trackCall } from './in-flight.js';
 import { DEFAULT_MAX_LEVEL_DBFS, MAX_LEVEL_ENV } from './level-cap.js';
 import { OUTPUT_SCHEMAS } from './output-schemas.generated.js';
 import type { ToolResponse } from '../types/index.js';
@@ -201,7 +202,7 @@ export async function callTool(name: string, args: unknown): Promise<ToolRespons
   const execute = TOOL_HANDLERS[name];
   let result: ToolResponse<unknown>;
   try {
-    result = await execute(args ?? {});
+    result = await trackCall(execute(args ?? {}));
   } catch (error) {
     result = {
       status: 'error',

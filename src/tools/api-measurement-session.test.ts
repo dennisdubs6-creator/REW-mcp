@@ -489,6 +489,22 @@ describe('executeApiMeasurementSession', () => {
     });
   });
 
+  describe('a sweep that timed out', () => {
+    it('is reported as one that may still be playing', async () => {
+      mockClient.setMeasureNotes.mockResolvedValue(true);
+      mockClient.setBlockingMode.mockResolvedValue(true);
+      mockClient.listMeasurements.mockResolvedValue([]);
+      mockClient.executeMeasureCommand.mockResolvedValue({ success: false, status: 408, message: 'Request timeout' });
+      const session = await executeApiMeasurementSession({ action: 'start_session' });
+
+      const result = await executeApiMeasurementSession({ action: 'measure', session_id: session.data?.session_id || '', channel: 'left' });
+
+      expect(result.status).toBe('error');
+      expect(result.message).toMatch(/may still be playing/);
+      expect(result.suggestion).toMatch(/before measuring again/);
+    });
+  });
+
   describe('get_status action', () => {
     it('should return session details when session_id provided', async () => {
       const session = await executeApiMeasurementSession({ action: 'start_session' });

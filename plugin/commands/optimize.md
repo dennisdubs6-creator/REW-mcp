@@ -48,7 +48,7 @@ Call `rew_optimize_room` with action `validate_adjustment`. Provide:
 - `target_frequency_hz`: the frequency of the issue that was addressed
 - `target_category`: the recommendation's `issue_category` (one of peak, null, sbir, room_modes, sub_integration, lr_symmetry; anything else is a validation error)
 
-For `lr_symmetry`, follow the result's `next_action` instead of the list below: it compares one measurement's bass range, which a level trim does not change, so a left/right change is confirmed by running `rew_analyze_room` with both channels again.
+For `lr_symmetry`, the result is `not_measurable`, because it is given one channel: confirm a left/right change by running `rew_analyze_room` with both channels again, and do not use `record_verdict` for it.
 
 Present the validation result (`improvement_type`), which compares the same feature before and after:
 - **Improved**: the feature is at least 1 dB smaller and resolved (under the 3 dB detection threshold, or at least one severity step lower). Tell the user how much (`pre_value_db` → `post_value_db`) and move to the next issue.
@@ -56,7 +56,7 @@ Present the validation result (`improvement_type`), which compares the same feat
 - **Unchanged**: less than the unchanged bound (`unchanged_bound_db`): 1 dB assumed, or twice the measured repeatability when the pre-measurement is an average of repeats (`rew_average_measurements` with `measurement_type: "repeats"`). `repeatability_not_measured` in the limitations means the 1 dB was assumed. The adjustment may not have been large enough, or this issue may not be addressable with this approach. Suggest an alternative.
 - **Worsened**: the feature is at least 1 dB larger. Tell the user to revert to the previous position and try a different direction.
 - **Moved**: the feature is still there at about the same depth, at a different frequency up to an octave away (`after_feature.frequency_hz`). It has shifted, not gone. Re-measure to confirm, then go back to step 1 with the new measurement to reassess.
-- **not_measurable**: the measurements have no data at the issue frequency; give the `reason` and re-measure.
+- **not_measurable**: the measurements cannot show it (usually no data at the issue frequency); give the `reason` and re-measure.
 
 When a null could be a boundary's reflection or a room mode, and the user can give the room's size and the speaker and listener positions, offer an experiment: action `propose_experiment`. Tell the user every prediction before they move anything. After the move and a new measurement of the same speaker, call `evaluate_experiment` with `moved_to` as measured. `neither` and `both` are results: report them as undecided, do not pick a cause.
 

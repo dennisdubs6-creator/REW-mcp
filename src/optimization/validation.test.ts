@@ -100,7 +100,6 @@ describe('validateAdjustment - band-range categories', () => {
     );
 
     expect(result.metric_name).toContain('L/R symmetry');
-    expect(result.improvement_type).toBe('improved');
   });
 });
 
@@ -123,8 +122,7 @@ describe('validateAdjustment - bands without data', () => {
   }
 
   it.each([
-    ['sub_integration', '40-100 Hz'],
-    ['lr_symmetry', '20-200 Hz']
+    ['sub_integration', '40-100 Hz']
   ] as const)('%s: an after-measurement with no data in the band is not measurable, naming the band', (category, band) => {
     const target: TargetIssue = { frequency_hz: 80, category };
     for (const [pre, post] of [
@@ -166,13 +164,14 @@ describe('validateAdjustment - bands without data', () => {
 // ============================================================================
 
 describe('validateAdjustment - lr_symmetry sends the user to a check of both channels', () => {
-  it.each([[4, 4, 'unchanged'], [4, 2, 'improved'], [2, 4, 'worsened']])('%d dB to %d dB (%s)', (before, after, outcome) => {
+  it.each([[4, 4], [4, 2], [2, 4]])('%d dB to %d dB is not measurable', (before, after) => {
     const result = validateAdjustment(
       createMockMeasurement(before, 100),
       createMockMeasurement(after, 100),
       { frequency_hz: 100, category: 'lr_symmetry' }
     );
-    expect(result.improvement_type).toBe(outcome);
+    expect(result.improvement_type).toBe('not_measurable');
+    expect(JSON.stringify(result)).not.toMatch(/improved|worsened|Reverse the direction/);
     expect(result.next_action).toMatch(/both channels/);
     expect(result.next_action).toContain('rew_analyze_room');
     expect(result.next_action).not.toMatch(/ready to address|different adjustment|opposite direction/i);

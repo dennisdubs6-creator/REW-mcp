@@ -20,6 +20,7 @@ import {
   levelCapDbfs,
   levelCapErrorResponse,
   verifyRewLevel,
+  SWEEP_MAY_BE_PLAYING,
   type Playback
 } from './level-cap.js';
 import {
@@ -253,6 +254,14 @@ export async function executeApiMeasurementSession(
         }
 
         // Handle other errors
+        if (measureResult.status === 408) {
+          return {
+            status: 'error',
+            error_type: 'api_error',
+            message: `${SWEEP_MAY_BE_PLAYING} Asked for ${playback.level_dbfs} dBFS on ${playback.output}, ${playback.duration}.`,
+            suggestion: 'Look at REW: wait for its sweep to end, or cancel it, before measuring again'
+          };
+        }
         if (!measureResult.success) {
           return {
             status: 'error',

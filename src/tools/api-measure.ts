@@ -20,6 +20,7 @@ import {
   levelCapDbfs,
   levelCapErrorResponse,
   verifyRewLevel,
+  SWEEP_MAY_BE_PLAYING,
   type Playback
 } from './level-cap.js';
 
@@ -229,8 +230,9 @@ export async function executeApiMeasure(input: ApiMeasureInput): Promise<ToolRes
               success: false,
               message: result.pro_license_required
                 ? `Automated sweep measurements need a REW Pro upgrade licence; REW refused with HTTP ${result.status}.${said}`
-                : `Measurement command failed: HTTP ${result.status}.${said}`,
-              pro_license_required: result.pro_license_required
+                : `Measurement command failed: HTTP ${result.status}.${said}${result.status === 408 ? ` ${SWEEP_MAY_BE_PLAYING}` : ''}`,
+              pro_license_required: result.pro_license_required,
+              ...(result.status === 408 && { playback })
             }
           };
         }

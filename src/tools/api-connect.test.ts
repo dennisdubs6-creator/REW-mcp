@@ -71,6 +71,35 @@ describe('a failed attempt', () => {
     expect((await stopGenerator()).status).toBe('success');
   });
 
+  it('to the same REW clears the connection, which is no longer there', async () => {
+    rewOn(5001, 'A');
+    await connect(5001);
+    const gone = connectModule.getActiveApiClient();
+    noRewOn(5001);
+
+    const failed = await connect(5001);
+
+    expect(failed).toMatchObject({ status: 'error', error_type: 'connection_error' });
+    expect(failed.message).not.toContain('left as it was');
+    expect(connectModule.getActiveApiClient()).toBeNull();
+    expect(gone?.isConnected()).toBe(false);
+  });
+
+  it('to the same REW leaves the connection a newer attempt made', async () => {
+    const held = gate();
+    noRewOn(5001, held.wait);
+    const older = connect(5001);
+    rewOn(5001, 'A');
+    await connect(5001);
+    const newer = connectModule.getActiveApiClient();
+    noRewOn(5001);
+    held.open();
+
+    expect((await older).status).toBe('error');
+    expect(connectModule.getActiveApiClient()).toBe(newer);
+    expect(newer?.isConnected()).toBe(true);
+  });
+
   it('keeps it while the attempt is still running', async () => {
     const held = gate();
     rewOn(5001, 'A');

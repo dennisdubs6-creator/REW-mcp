@@ -389,6 +389,7 @@ describe('executeApiCalibrateSPL', () => {
       const result = await executeApiCalibrateSPL({ action: 'check', target_spl: 85 });
 
       expect(result.data?.calibration_status?.adjustment_db).toBe(30);
+      expect(result.data?.calibration_status?.advised_step_db).toBe(10);
       expect(result.data?.message).toContain('30.0 dB below the target');
       expect(result.data?.message).toContain('Increase monitor volume by 10 dB at most');
     });

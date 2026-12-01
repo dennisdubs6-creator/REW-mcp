@@ -172,6 +172,9 @@ export type FrequencyRange = readonly [number, number];
  */
 export const BAND_COVERAGE = { min_octave_fraction: 0.5, min_points: 2 } as const;
 
+/** How far inside a band's edge data may end and still span the band: one point of a 1/48-octave grid. */
+export const BAND_EDGE_TOLERANCE_OCTAVES = 1 / 48;
+
 // ============================================================================
 // Before/after comparison
 // ============================================================================

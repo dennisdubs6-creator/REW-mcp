@@ -83,8 +83,9 @@ rew_api_calibrate_spl({
 
 Read the `calibration_status` fields:
 - `within_tolerance: true` -- target achieved, proceed to stop
-- `adjustment_db > 0` -- too quiet, tell user to increase volume by that amount, 10 dB at most before the next check
-- `adjustment_db < 0` -- too loud, tell user to decrease volume by that amount
+- `advised_step_db > 0` -- too quiet, tell user to increase volume by that amount (10 dB at most before the next check)
+- `advised_step_db < 0` -- too loud, tell user to decrease volume by that amount
+- `adjustment_db` -- the whole distance to the target; never advise it as a step
 
 After user adjusts, call `check` again. Repeat until `within_tolerance` is true. Typical convergence: 2-4 iterations.
 
@@ -353,7 +354,7 @@ rew_optimize_room({
 })
 ```
 
-The `target_frequency_hz` and `target_category` must match the issue from the recommendation (pass its `issue_category`). `target_category` is one of `peak`, `null`, `sbir`, `room_modes`, `sub_integration`, `lr_symmetry`; any other value is a `validation_error`. For `lr_symmetry`, follow the result's `next_action`: it compares one measurement's bass range, which a level trim does not change, so a left/right change is confirmed by running `rew_analyze_room` with both channels again.
+The `target_frequency_hz` and `target_category` must match the issue from the recommendation (pass its `issue_category`). `target_category` is one of `peak`, `null`, `sbir`, `room_modes`, `sub_integration`, `lr_symmetry`; any other value is a `validation_error`. For `lr_symmetry`, the result is `not_measurable`, because it is given one channel: confirm a left/right change by running `rew_analyze_room` with both channels again, and do not use `record_verdict` for it.
 
 Result classification (`improvement_type`) compares the same feature before and after (matched within 1/3 octave; when none is detected nearby, the after-level is read from the new measurement at the original frequency, never assumed to be 0 dB):
 - `improved` -- the feature is at least 1 dB smaller and resolved (under the detection threshold or a severity step lower). Proceed to next recommendation.

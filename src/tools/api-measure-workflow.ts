@@ -24,8 +24,10 @@ import {
   levelCapDbfs,
   levelCapErrorResponse,
   verifyRewLevel,
+  SWEEP_MAY_BE_PLAYING,
   type Playback
 } from './level-cap.js';
+import { whilePlaying } from './in-flight.js';
 
 /** The pink-noise level calibrate_level starts at, in dBFS. */
 const CALIBRATION_START_DBFS = -20;
@@ -408,14 +410,16 @@ async function checkLevels(
     duration: "as long as REW's Check levels runs (a few seconds); the generator is stopped afterwards"
   };
 
-  let result: Awaited<ReturnType<REWClientLike['executeMeasureCommand']>>;
-  try {
-    // Run "Check levels" command
-    result = await client.executeMeasureCommand('Check levels');
-  } finally {
-    // Stop generator, whatever happened
-    await client.executeGeneratorCommand('Stop');
-  }
+  const stopGenerator = (): Promise<unknown> => client.executeGeneratorCommand('Stop');
+  const result = await whilePlaying(stopGenerator, async () => {
+    try {
+      // Run "Check levels" command
+      return await client.executeMeasureCommand('Check levels');
+    } finally {
+      // Stop generator, whatever happened
+      await stopGenerator();
+    }
+  });
 
   const clipping = level > -3;
   const tooLow = level < -30;
@@ -469,48 +473,53 @@ async function calibrateLevel(
   const startLevel = await verifyRewLevel('generator', () => client.getGeneratorLevel());
   const output = await describeOutput(client);
 
-  let recommendation: string;
-  let estimatedSpl: number;
-  let targetReached: boolean;
+  let recommendation = '';
+  let estimatedSpl = 0;
+  let targetReached = false;
   const playStarted = Date.now();
 
-  try {
-    // REW API generator command is 'Play' (matching rew-client.ts, api-generator.ts, api-calibrate-spl.ts)
-    await client.executeGeneratorCommand('Play');
+  const stopGenerator = (): Promise<unknown> => client.executeGeneratorCommand('Stop');
+  const unread = await whilePlaying(stopGenerator, async () => {
+    try {
+      // REW API generator command is 'Play' (matching rew-client.ts, api-generator.ts, api-calibrate-spl.ts)
+      await client.executeGeneratorCommand('Play');
 
-    // Wait a moment for levels to stabilize
-    await new Promise(resolve => setTimeout(resolve, 1000));
+      // Wait a moment for levels to stabilize
+      await new Promise(resolve => setTimeout(resolve, 1000));
 
-    // A stopped meter answers too, so a level is sent only from a real reading
-    const splLevels = await client.getSPLMeterLevels(1) as Partial<SPLMeterLevels> | null | undefined;
-    const unread = splReadingError(
-      splLevels,
-      1,
-      'Start the meter with rew_api_spl_meter action: start, then run calibrate_level again'
-    );
-    if (unread) return unread;
+      // A stopped meter answers too, so a level is sent only from a real reading
+      const splLevels = await client.getSPLMeterLevels(1) as Partial<SPLMeterLevels> | null | undefined;
+      const readingError = splReadingError(
+        splLevels,
+        1,
+        'Start the meter with rew_api_spl_meter action: start, then run calibrate_level again'
+      );
+      if (readingError) return readingError;
 
-    const currentSPL = splLevels!.spl!;
-    // Never above the cap: a target the cap does not reach is reported, not chased
-    const wanted = currentLevel + (targetSPL - currentSPL);
-    const newLevel = Math.max(-60, Math.min(cap, wanted));
-    targetReached = newLevel === wanted;
-    estimatedSpl = currentSPL + (newLevel - currentLevel);
+      const currentSPL = splLevels!.spl!;
+      // Never above the cap: a target the cap does not reach is reported, not chased
+      const wanted = currentLevel + (targetSPL - currentSPL);
+      const newLevel = Math.max(-60, Math.min(cap, wanted));
+      targetReached = newLevel === wanted;
+      estimatedSpl = currentSPL + (newLevel - currentLevel);
 
-    await client.setGeneratorLevel(newLevel, 'dBFS');
+      await client.setGeneratorLevel(newLevel, 'dBFS');
 
-    recommendation = `Adjusted from ${currentLevel} to ${newLevel} dBFS. ` +
-      `Current SPL: ${currentSPL.toFixed(1)} dB, Target: ${targetSPL} dB` +
-      (wanted > cap
-        ? `. The target needs about ${wanted.toFixed(1)} dBFS, above this server's cap of ${cap} dBFS ` +
-          `(${MAX_LEVEL_ENV} raises it); raise the monitor gain instead.`
-        : '');
+      recommendation = `Adjusted from ${currentLevel} to ${newLevel} dBFS. ` +
+        `Current SPL: ${currentSPL.toFixed(1)} dB, Target: ${targetSPL} dB` +
+        (wanted > cap
+          ? `. The target needs about ${wanted.toFixed(1)} dBFS, above this server's cap of ${cap} dBFS ` +
+            `(${MAX_LEVEL_ENV} raises it); raise the monitor gain instead.`
+          : '');
 
-    currentLevel = newLevel;
-  } finally {
-    // Always stop generator even if an error occurred
-    await client.executeGeneratorCommand('Stop');
-  }
+      currentLevel = newLevel;
+    } finally {
+      // Always stop generator even if an error occurred
+      await stopGenerator();
+    }
+    return undefined;
+  });
+  if (unread) return unread;
 
   return {
     status: 'success',
@@ -613,7 +622,9 @@ async function executeMeasurement(
         measurements: [{
           success: false,
           error: `HTTP ${result.status}`
-        }]
+        }],
+        // REW did not answer in time; the sweep it was asked for may well have played
+        ...(result.status === 408 && { warnings: [SWEEP_MAY_BE_PLAYING], playback })
       }
     };
   }
