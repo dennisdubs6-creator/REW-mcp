@@ -179,10 +179,9 @@ export function generatePlacementRecommendation(issue: PrioritizedIssue, unit?: 
  */
 export function generateSubRecommendation(
   issue: PrioritizedIssue,
-  phaseInfo?: PhaseInfo,
-  unit?: LengthUnit
+  phaseInfo?: PhaseInfo
 ): SubRecommendationDetail {
-  const baseRec = generatePlacementRecommendation(issue, unit);
+  const baseRec = generatePlacementRecommendation(issue);
   const frequency = extractFrequency(issue.issue);
 
   const subRec: SubRecommendationDetail = {

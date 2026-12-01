@@ -24,7 +24,7 @@ If no argument is provided:
 2. Call `rew_api_list_measurements` to enumerate available measurements.
 3. Present the measurement list to the user with names, dates, and indices.
 4. Ask the user to select which measurement(s) to analyze. Accept one primary measurement and optionally L/R/Sub designations.
-5. For each selected measurement, call `rew_api_get_measurement` with the measurement UUID. Set `metadata.speaker_id` and `metadata.condition`, inferring them from the measurement name in REW. The call stores the measurement (`store_measurement` defaults to true).
+5. For each selected measurement, call `rew_api_get_measurement` with the measurement UUID. Set `metadata.speaker_id` from the measurement name in REW, and `metadata.condition` to a short label of letters, digits and underscores only (or omit it). The call stores the measurement (`store_measurement` defaults to true).
 6. Note the `measurement_id` each call returns. The analysis tools take this ID, not the REW UUID. Do not call `rew_ingest_measurement` here: it parses REW text exports, not API data.
 7. Proceed to the Analysis section below.
 

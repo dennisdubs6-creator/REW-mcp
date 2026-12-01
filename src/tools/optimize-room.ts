@@ -286,7 +286,7 @@ async function getRecommendation(
       phase_difference_deg: topIssue.issue.match(/(\d+)°/)?.[1] ? parseFloat(topIssue.issue.match(/(\d+)°/)![1]) : 0
     } : undefined;
 
-    recommendation = generateSubRecommendation(topIssue, phaseInfo, unit);
+    recommendation = generateSubRecommendation(topIssue, phaseInfo);
   } else if (topIssue.category === 'room_modes' || topIssue.issue.toLowerCase().includes('position')) {
     // Generate listening position recommendation
     recommendation = generateListeningPositionRecommendation(
