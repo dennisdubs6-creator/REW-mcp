@@ -272,7 +272,7 @@ export async function executeOptimizeRoom(
         return {
           status: 'error',
           error_type: 'validation_error',
-          message: `Unknown action: ${(validated as any).action}`
+          message: `Unknown action: ${String(validated.action satisfies never)}`
         };
     }
 
