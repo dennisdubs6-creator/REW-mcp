@@ -33,11 +33,13 @@ Tell the user to make this single physical change now. Wait for them to confirm 
 
 After the user confirms the change, guide a re-measurement:
 
-1. Call `rew_api_check_levels` to verify the mic is still getting good signal. If levels have changed (e.g., mic was bumped), address before proceeding.
-2. Call `rew_api_measure_workflow` with action `measure` for the channel affected by the change, with a `measurement.name` that says which channel and which change it is. (A measurement session takes each channel only once, so it cannot be used to re-measure.)
-   - If the sweep runs, the result's `measurements[0].uuid` is the new measurement.
-   - Without a REW Pro licence the result instead explains how to measure by hand and returns `baseline_measurement_ids`. Relay those instructions, wait for the user to confirm they ran exactly one sweep, then call `rew_api_measure_workflow` with action `read_manual_measurement` and the same `baseline_measurement_ids`. Its `measurements[0].uuid` is the new measurement.
-3. Keep both UUIDs: the previous measurement of that channel is the "before", the new one is the "after" and becomes the current measurement for that channel.
+1. Say which channel is being re-measured (the one affected by the change). REW sweeps through whichever output is selected in REW, so ask the user to route or solo that speaker exactly as for its baseline measurement, and wait for them to confirm. A sweep of the wrong speaker would be compared against the wrong baseline.
+2. Call `rew_api_check_levels` to verify the mic is still getting good signal. If levels have changed (e.g., mic was bumped), address before proceeding.
+3. Call `rew_api_measure_workflow` with action `measure` and no `measurement` object. Leaving it out keeps the level and sweep range REW used for the baseline; passing it would apply the tool's defaults (-12 dBFS, 20 Hz to 20 kHz) and make before and after incomparable. (A measurement session takes each channel only once, so it cannot be used to re-measure.)
+   - If the sweep runs, the result has `success: true` and `measurements[0].uuid` is the new measurement.
+   - Without a REW Pro licence the result instead explains how to measure by hand and returns `baseline_measurement_ids`. Relay those instructions, telling the user to keep REW's level and sweep range as they were for the baseline. Wait for them to confirm they ran exactly one sweep, then call `rew_api_measure_workflow` with action `read_manual_measurement` and the same `baseline_measurement_ids`. Its `measurements[0].uuid` is the new measurement.
+   - Go on only when the result has `success: true` and a `uuid`. If it does not (no new measurement, or more than one), call `rew_api_list_measurements` and ask the user which measurement is the new one.
+4. Keep both UUIDs: the previous measurement of that channel is the "before", the new one is the "after" and becomes the current measurement for that channel.
 
 ### 3. Validate Adjustment
 

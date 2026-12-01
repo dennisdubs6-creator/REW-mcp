@@ -111,7 +111,7 @@ export interface DataQuality {
 
 export interface StoredMeasurement {
   id: string;
-  /** UUID of the measurement in REW, when it was fetched over the API. */
+  /** UUID of the measurement in REW, when an analysis tool fetched it by UUID. */
   rew_uuid?: string;
   metadata: MeasurementMetadata;
   timestamp: string;

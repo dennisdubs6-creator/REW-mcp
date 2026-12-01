@@ -368,10 +368,10 @@ When `should_stop` is true, the room has reached "good" smoothness. Further opti
 [User makes adjustment]
   |
   v
-[api_measurement_session: measure] -> capture new data
-  |
+[api_measure_workflow: measure] -> capture new data (same output, level and sweep range as the baseline)
+  |   without REW Pro: user sweeps by hand, then [api_measure_workflow: read_manual_measurement]
   v
-[optimize_room: validate_adjustment] -> assess result
+[optimize_room: validate_adjustment] -> assess result (new REW UUID vs the previous one for that channel)
   |
   +-- success/partial -> [optimize_room: check_progress]
   |                         |
