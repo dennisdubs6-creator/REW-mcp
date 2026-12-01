@@ -197,8 +197,8 @@ function toCallToolResult(name: string, result: ToolResponse<unknown>): CallTool
  * (`src/web/`) both call this, so a result is the same wherever it is read.
  */
 export async function callTool(name: string, args: unknown): Promise<ToolResponse<unknown> | undefined> {
+  if (!Object.hasOwn(TOOL_HANDLERS, name)) return undefined;
   const execute = TOOL_HANDLERS[name];
-  if (!execute) return undefined;
   let result: ToolResponse<unknown>;
   try {
     result = await execute(args ?? {});
