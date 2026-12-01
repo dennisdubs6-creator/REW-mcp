@@ -338,7 +338,7 @@ Result classification:
 - `worsened` -- the adjustment made things worse. Revert the change.
 - `not_validated` -- the comparison cannot measure this issue (nothing at the target before, range not covered, or `lr_symmetry`, which needs both speakers). Follow `next_action`.
 
-`moved_to_hz` means the issue is still there at another frequency. `new_issues` lists peaks or nulls nearby that the before measurement did not have.
+`moved_to_hz` means the issue is still there at another frequency. `new_issues` lists peaks or nulls nearby that are new, at least 3 dB stronger than before, or outside what the before measurement covers.
 
 ### Check Progress
 

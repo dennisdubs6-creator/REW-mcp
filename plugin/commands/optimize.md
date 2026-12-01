@@ -60,7 +60,7 @@ Present the validation result:
 - **Worsened**: The change made things worse. Tell the user to revert to the previous position and try a different direction.
 - **Not validated**: This comparison cannot measure the issue (nothing of that kind at the target in the before measurement, the sweep does not cover the range, or L/R symmetry, which needs both speakers). Report the stated reason and follow `next_action`; do not present it as a result.
 
-If the result has `moved_to_hz`, the peak or null is still there at another frequency: say so, it is not fixed. If it has `new_issues`, a peak or null appeared nearby that the before measurement did not have: the problem may have moved rather than gone.
+If the result has `moved_to_hz`, the peak or null is still there at another frequency: say so, it is not fixed. If it has `new_issues`, a peak or null nearby is new, clearly stronger than before, or outside what the before measurement covers: the problem may have moved rather than gone.
 
 ### 4. Check Progress
 

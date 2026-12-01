@@ -198,6 +198,21 @@ describe('SBIR Classification', () => {
     expect(third.explanation).toContain('could be the third null of the reflection from the wall behind the speaker (1.00 m away, first null near 86 Hz)');
   });
 
+  it('lets a measured distance speak before the typical-distance filter', () => {
+    // 0.90 m wall: third null near 286 Hz, whose own quarter wavelength (0.30 m) is below the typical range
+    const third = classifySBIR(createNull(286, 12, 10), { boundaryDistances: { wall_behind_speaker: 0.9 } });
+    expect(third.status).toBe('candidate');
+    expect(third.matched_boundary).toBe('wall_behind_speaker');
+
+    // 1.40 m wall: first null at 61 Hz, beyond the typical 1.22 m, and measured
+    const far = classifySBIR(createNull(61, 4, 10), { boundaryDistances: { wall_behind_speaker: 1.4 } });
+    expect(far.status).toBe('confirmed');
+
+    // Unmeasured, the same nulls are outside the range where SBIR is assumed
+    expect(classifySBIR(createNull(286, 12, 10)).status).toBe('not_applicable');
+    expect(classifySBIR(createNull(61, 4, 10)).status).toBe('not_applicable');
+  });
+
   it('should reject frequency below 60 Hz (room mode range)', () => {
     const null_ = createNull(50, 10, 12);
     const result = classifySBIR(null_);

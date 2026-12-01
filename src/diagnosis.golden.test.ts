@@ -267,14 +267,38 @@ describe('golden: diagnosis', () => {
     expect((await recommend()).recommendation.issue_category).toBe('peak');
   });
 
-  it('does not send the listener front to back for a width mode', async () => {
+  it('sends the listener sideways, not front to back, for a width mode', async () => {
     // 4 m wide room: first width mode at 343 / (2 x 4) = 42.9 Hz
     store('m', bumps([{ hz: 42.9, gainDb: 12, q: 12 }], F), F);
 
     const { recommendation } = await recommend({ room_dimensions: { length: 5, width: 4, height: 2.5, unit: 'm' } });
 
-    expect(recommendation.issue_category).toBe('peak');
-    expect(recommendation.action).not.toContain('room length');
+    expect(recommendation.issue_category).toBe('room_modes');
+    expect(recommendation.element).toBe('listening_position');
+    expect(recommendation.action).toContain('Move the listening position sideways, across the width of the room');
+    expect(recommendation.action).toContain('Moving front to back does not change this peak');
+    expect(recommendation.reason).toContain('width mode');
+  });
+
+  it('agrees with itself about what to move for a plain peak', async () => {
+    store('m', bumps([{ hz: 125, gainDb: 12, q: 12 }], F), F);
+
+    const { recommendation } = await recommend();
+
+    expect(recommendation.action).toContain('speaker distance');
+    expect(recommendation.element).toBe('monitors');
+  });
+
+  it('treats a later null of a measured boundary as a test move, not as something already settled', async () => {
+    // Wall 1.0 m behind: its third null falls at 257 Hz
+    store('m', bumps([{ hz: 257, gainDb: -14, q: 10 }], F), F);
+
+    const result = await recommend({ speaker_boundary_distances: { wall_behind_speaker: 1.0, unit: 'm' } });
+
+    expect(result.recommendation.issue_category).toBe('sbir_candidate');
+    expect(result.recommendation.action).toContain('Change the distance between the speaker and the wall behind the speaker and re-measure');
+    expect(result.next_steps).toContain('This move is a test');
+    expect(result.next_steps).not.toContain('speaker_boundary_distances');
   });
 
   it('words a deep null the same way in the GLM section as in the peaks and nulls section', async () => {
@@ -363,10 +387,24 @@ describe('golden: validation', () => {
       { frequency_hz: 62, category: 'peak' }
     );
 
-    expect(result.improvement_type).toBe('success');
-    expect(result.post_value_db).toBe(0);
+    // The band's worst peak went from the one at 62 Hz to the smaller one at 72 Hz
+    expect(result.post_value_db).toBeGreaterThan(3);
+    expect(result.post_value_db).toBeLessThan(result.pre_value_db);
     expect(result.moved_to_hz).toBeUndefined();
+    expect(result.summary).toContain('The peak at 62 Hz is gone; what remains in the band is the peak at 72 Hz, which was there before');
     expect(result.new_issues).toBeUndefined();
+  });
+
+  it('does not report an improvement when a neighbour in the band grew past the peak that went', () => {
+    // 62 Hz (about 4.9 dB) disappears while 72 Hz grows from about 4.1 to about 6.8 dB
+    const result = validateAdjustment(
+      measurement([peak(62, 8.5), peak(72, 7)]),
+      measurement([peak(72, 11.7)]),
+      { frequency_hz: 62, category: 'peak' }
+    );
+
+    expect(result.post_value_db).toBeGreaterThan(result.pre_value_db);
+    expect(result.improvement_type).toBe('worsened');
   });
 
   it('follows the peak to a new, smaller one inside the band', () => {
@@ -399,6 +437,29 @@ describe('golden: validation', () => {
     const result = validateAdjustment(before, after, { frequency_hz: 125, category: 'null' });
 
     expect(['unchanged', 'not_validated']).toContain(result.improvement_type);
+  });
+
+  it('withholds a clean success when the after sweep shows a peak the before sweep does not reach', () => {
+    // Before stops at 84 Hz; after covers 100 Hz and has a peak there
+    const short = frequencies(96, 20, 84);
+    const before = store('short', bumps([peak(62)], short), short);
+
+    const result = validateAdjustment(before, measurement([peak(100)]), { frequency_hz: 62, category: 'peak' });
+
+    expect(result.improvement_type).toBe('partial');
+    expect(result.new_issues).toHaveLength(1);
+    expect(result.new_issues![0].frequency_hz).toBeCloseTo(100, 0);
+    expect(result.summary).toContain('outside the range the before measurement covers');
+  });
+
+  it('does not score a sweep with no data in the sub band as a fixed sub', () => {
+    const high = frequencies(96, 105, 400);
+    const after = store('high', bumps([], high), high);
+
+    const result = validateAdjustment(measurement([peak(62)]), after, { frequency_hz: 0, category: 'sub_integration' });
+
+    expect(result.improvement_type).toBe('not_validated');
+    expect(result.summary).toContain('do not both cover 40-100 Hz');
   });
 
   it('ignores a peak elsewhere that was already there before', () => {

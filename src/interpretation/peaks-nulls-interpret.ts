@@ -117,16 +117,6 @@ export function classifySBIR(null_: DetectedNull, context: DiagnosisContext = {}
   const quarterWavelength = SPEED_OF_SOUND_M_S / (4 * null_.frequency_hz);
   const distance = formatDistance(quarterWavelength, unit);
 
-  if (quarterWavelength < SBIR_MIN_DISTANCE_M || quarterWavelength > SBIR_MAX_DISTANCE_M) {
-    return {
-      status: 'not_applicable',
-      confidence: 'medium',
-      estimated_boundary_distance_m: quarterWavelength,
-      alternatives: [],
-      explanation: `Calculated distance (${distance}) is outside typical SBIR range (${formatDistance(SBIR_MIN_DISTANCE_M, unit)} to ${formatDistance(SBIR_MAX_DISTANCE_M, unit)})`
-    };
-  }
-
   const measured = (name: BoundaryName): number | undefined => boundaryDistances?.[name];
   const supplied = BOUNDARY_NAMES.filter(name => measured(name) !== undefined);
   const mismatch = (name: BoundaryName): number =>
@@ -162,6 +152,18 @@ export function classifySBIR(null_: DetectedNull, context: DiagnosisContext = {}
         explanation: `Null at ${frequency} could be the ${ORDINALS[order]} null of the reflection from the ${BOUNDARY_LABELS[boundary]} (${formatDistance(measured(boundary)!, unit)} away, first null near ${(null_.frequency_hz / order).toFixed(0)} Hz), and fits a room mode dip equally well`
       };
     }
+  }
+
+  // Nothing measured fits. Without a measurement to go on, only a null whose
+  // first-null distance is a typical speaker-to-boundary distance is a candidate.
+  if (quarterWavelength < SBIR_MIN_DISTANCE_M || quarterWavelength > SBIR_MAX_DISTANCE_M) {
+    return {
+      status: 'not_applicable',
+      confidence: 'medium',
+      estimated_boundary_distance_m: quarterWavelength,
+      alternatives: [],
+      explanation: `Calculated distance (${distance}) is outside typical SBIR range (${formatDistance(SBIR_MIN_DISTANCE_M, unit)} to ${formatDistance(SBIR_MAX_DISTANCE_M, unit)})`
+    };
   }
 
   const checked = supplied

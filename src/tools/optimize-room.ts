@@ -16,7 +16,8 @@ import { calculateTheoreticalModes } from '../analysis/room-modes.js';
 import {
   generatePlacementRecommendation,
   generateSubRecommendation,
-  generateListeningPositionRecommendation
+  generateListeningPositionRecommendation,
+  generateRoomModeRecommendation
 } from '../optimization/recommendations.js';
 import {
   validateAdjustment,
@@ -294,6 +295,9 @@ async function getRecommendation(
     } : undefined;
 
     recommendation = generateSubRecommendation(topIssue, phaseInfo);
+  } else if ('mode_axis' in topIssue && topIssue.mode_axis) {
+    // A peak on a room mode: advice along that mode's axis
+    recommendation = generateRoomModeRecommendation(topIssue, topIssue.mode_axis, roomDimensions, context.unit);
   } else if (topIssue.category === 'room_modes' || topIssue.issue.toLowerCase().includes('position')) {
     // Generate listening position recommendation
     recommendation = generateListeningPositionRecommendation(topIssue, roomDimensions, context.unit);
@@ -310,11 +314,27 @@ async function getRecommendation(
       recommendation,
       priority_rank: 1,
       total_issues: allIssues.length,
-      next_steps: recommendation.issue_category === 'sbir_candidate'
-        ? 'Nothing to move yet. Do the check described in the action, then call get_recommendation again with the measured speaker_boundary_distances; it will then either name the boundary to act on or treat this as a room mode dip.'
-        : 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.'
+      next_steps: nextSteps(topIssue)
     }
   };
+}
+
+/**
+ * What to do with a recommendation. An SBIR candidate is a question still to
+ * be settled, not an adjustment to validate.
+ */
+function nextSteps(issue: IssueInput | ResponseIssue): string {
+  const finding = 'finding' in issue ? issue.finding : undefined;
+
+  if (finding?.category === 'sbir_candidate' && finding.sbir.matched_boundary) {
+    return 'This move is a test, not a fix. Make it, re-measure, and call validate_adjustment: a result with moved_to_hz means the null follows that boundary (boundary interference); an unchanged null at the same frequency means a room mode dip.';
+  }
+
+  if (finding?.category === 'sbir_candidate') {
+    return 'Nothing to move yet. Do the check described in the action, then call get_recommendation again with the measured speaker_boundary_distances; it will then either name the boundary to act on or treat this as a room mode dip.';
+  }
+
+  return 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.';
 }
 
 // ============================================================================

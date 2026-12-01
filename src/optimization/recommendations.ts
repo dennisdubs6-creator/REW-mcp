@@ -38,6 +38,11 @@ export function determineElement(issue: PrioritizedIssue): OptimizationElement {
     return 'subwoofer';
   }
 
+  // A plain peak: the advice is about speaker distance from boundaries
+  if (category === 'peak') {
+    return 'monitors';
+  }
+
   // L/R symmetry: always monitors
   if (category === 'lr_symmetry') {
     return 'monitors';
@@ -184,6 +189,40 @@ export function generateSubRecommendation(
   }
 
   return subRec;
+}
+
+/**
+ * Recommendation for a peak on an axial room mode.
+ *
+ * Only a move along the mode's own axis changes how strongly it is heard, so
+ * the advice names that axis. The 38% starting point applies to the room's
+ * length alone.
+ */
+export function generateRoomModeRecommendation(
+  issue: PrioritizedIssue,
+  axis: 'Length' | 'Width' | 'Height',
+  roomDimensions?: RoomDimensions,
+  unit?: LengthUnit
+): PlacementRecommendation {
+  if (axis === 'Length') {
+    return generateListeningPositionRecommendation(issue, roomDimensions, unit);
+  }
+
+  const frequency = extractFrequency(issue.issue);
+  const move = axis === 'Width'
+    ? { along: 'sideways, across the width of the room', not: 'Moving front to back' }
+    : { along: 'up or down', not: 'Moving across the floor' };
+
+  return {
+    element: 'listening_position',
+    action: `Move the listening position ${move.along}, or the speakers along the same axis. ${move.not} does not change this peak`,
+    reason: `Peak at ${frequency ?? '?'} Hz sits on a ${axis.toLowerCase()} mode of the room - a standing wave between two opposite surfaces, heard more or less strongly depending on where along that axis the ears and the speakers are`,
+    confidence: 'medium',
+    expected_improvement: 'May reduce the modal peak by 3-6 dB',
+    issue_frequency_hz: frequency || 0,
+    issue_severity: issue.severity,
+    issue_category: 'room_modes'
+  };
 }
 
 /**
