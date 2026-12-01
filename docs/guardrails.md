@@ -157,7 +157,7 @@ Every analysis result must include a confidence indicator. Every advice-producin
 | `decay_not_measurable`, `decay_low_confidence`, `decay_band_scatter`, `noise_floor_not_found` | Decay times missing, resting on T20 (less than 35 dB usable decay), in a band too narrow for one IR to read within 10 % (ISO 3382-2 Annex A), or no noise floor found |
 | `no_frequency_response` | Decay could not be checked against response peaks |
 | `glm_post_only` | GLM interpreted from the post-GLM measurement alone |
-| `band_limited_reflection_search`, `reflection_source_unconfirmed` | Early arrivals of a band-limited IR cannot be separated; reflecting surfaces are guessed from path length (no speaker and listener positions, or none for the measured speaker) |
+| `band_limited_reflection_search`, `reflection_source_unconfirmed` | Early arrivals of a band-limited IR cannot be separated; no reflecting surface is named, since path length alone cannot tell them apart (no speaker and listener positions, or none for the measured speaker) |
 | `proxy_metric` | A band-range validation stands in for an analysis it does not run |
 | `partial_comparison`, `partial_range`, `alignment_fallback` | Only part of what was asked was compared or covered; the target alignment band held no data |
 | `feature_within_repeatability` | A before/after change is under the larger of 1 dB and twice the measured repeatability at its frequency, so it is counted as unchanged (`rew_optimize_room` `validate_adjustment` and `check_progress`) |

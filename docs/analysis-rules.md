@@ -634,30 +634,9 @@ def detect_reflections(etc_time_ms: list, etc_level_db: list,
     return reflections
 ```
 
-### Surface Estimation
+### Reflecting Surface
 
-```python
-def estimate_surface(delay_ms: float) -> str:
-    """
-    Estimate likely reflecting surface based on delay time.
-    Assumes typical room dimensions and speaker/listener positions.
-    """
-    distance_m = delay_ms * 0.343 / 2  # Half of round trip
-    
-    # These are rough estimates - should be adjusted based on actual room
-    if distance_m < 0.5:
-        return "console/desk"
-    elif distance_m < 1.0:
-        return "floor_or_ceiling"
-    elif distance_m < 1.5:
-        return "side_wall"
-    elif distance_m < 2.5:
-        return "front_or_rear_wall"
-    else:
-        return "far_boundary"
-```
-
-This path-length estimate is used only without speaker and listener positions (`reflection_source_unconfirmed`). With them, `rew_analyze_impulse` matches each reflection's delay to the first-order delays the positions predict from the six boundaries, or from a scan's surfaces (section 0, "Speaker and listener positions"), within `GEOMETRY_DELAY_TOLERANCE_MS` (0.2 m / c, about 0.58 ms), lists every matching surface with its reflection point, and reports a reflection no surface predicts as unmatched.
+Without speaker and listener positions no surface is named (`reflection_source_unconfirmed`): extra path length alone does not tell a desk from a wall. With them, `rew_analyze_impulse` matches each reflection's delay to the first-order delays the positions predict from the six boundaries, or from a scan's surfaces (section 0, "Speaker and listener positions"), within `GEOMETRY_DELAY_TOLERANCE_MS` (0.2 m / c, about 0.58 ms), lists every matching surface with its reflection point, and reports a reflection no surface predicts as unmatched.
 
 ---
 

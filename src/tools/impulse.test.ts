@@ -39,3 +39,30 @@ describe('rew_analyze_impulse: clarity', () => {
     expect(limitations.find(l => l.code === 'not_measurable' && /clarity/i.test(l.detail))).toBeDefined();
   });
 });
+
+describe('rew_analyze_impulse: a reflection without usable positions', () => {
+  it.each([
+    ['0.7 m of extra path', 2],
+    ['2 m of extra path', 6]
+  ])('names no surface and asks to find it first, at %s', async (_label, delayMs) => {
+    const out = await analyse({
+      t60Seconds: 0.3,
+      tailLevelDb: -60,
+      noiseFloorDb: -90,
+      durationSeconds: 0.5,
+      reflections: [{ delayMs, levelDb: -4 }]
+    });
+
+    const reflection = (out.early_reflections as ToolJson[]).find(r => Math.abs(r.delay_ms - delayMs) < 0.1)!;
+    expect(reflection.severity).toBe('severe');
+    expect(reflection.suggested_treatment.action).toBe(
+      'Find the surface with a mirror at the listening position (or a blanket over the desk, then measure again) before treating anything'
+    );
+    expect(reflection.likely_source.confidence).toBe('uncertain');
+    expect(reflection.suggested_treatment.confidence).toBe('uncertain');
+    expect(reflection.likely_source.surface).not.toMatch(/wall|desk|floor|ceiling/i);
+    expect(out.comb_filtering_risk.primary_concern.source).not.toMatch(/wall|desk|floor|ceiling/i);
+    expect(out.summary.recommended_priority[0].action).toMatch(/^Find the surface/);
+    expect(JSON.stringify(out)).not.toMatch(/Add absorption/);
+  });
+});

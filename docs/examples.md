@@ -481,9 +481,9 @@ Illustrative values for a response with two strong early reflections (the second
       "estimated_path_length_m": 0.72,
       "severity": "significant",
       "likely_source": {
-        "surface": "Desktop or nearby object",
-        "confidence": "medium",
-        "reasoning": "Very short path (0.72m) suggests reflection from nearby surface"
+        "surface": "Not identified",
+        "confidence": "uncertain",
+        "reasoning": "The reflection travelled 0.72 m further than the direct sound. Any surface placed to add that much (a desk, a wall, the floor, the ceiling) fits; the path length alone does not tell them apart."
       },
       "comb_filter_analysis": {
         "affected_frequencies_hz": [238, 713, 1188, 1663, 2139],
@@ -491,9 +491,9 @@ Illustrative values for a response with two strong early reflections (the second
         "pattern": "Nulls at 238 Hz and odd multiples; peaks at 475 Hz multiples"
       },
       "suggested_treatment": {
-        "action": "Add absorption/diffusion on Desktop or nearby object",
+        "action": "Find the surface with a mirror at the listening position (or a blanket over the desk, then measure again) before treating anything",
         "expected_reduction_db": "The reduction cannot be predicted from this measurement: it depends on the treatment's absorption at these frequencies; re-measure after treating",
-        "confidence": "medium"
+        "confidence": "uncertain"
       }
     },
     {
@@ -503,9 +503,9 @@ Illustrative values for a response with two strong early reflections (the second
       "estimated_path_length_m": 1.54,
       "severity": "significant",
       "likely_source": {
-        "surface": "Side wall or desk boundary",
-        "confidence": "medium",
-        "reasoning": "Path length (1.54m) consistent with close wall/boundary"
+        "surface": "Not identified",
+        "confidence": "uncertain",
+        "reasoning": "The reflection travelled 1.54 m further than the direct sound. Any surface placed to add that much (a desk, a wall, the floor, the ceiling) fits; the path length alone does not tell them apart."
       }
     }
   ],
@@ -540,7 +540,7 @@ Illustrative values for a response with two strong early reflections (the second
       {
         "priority": 1,
         "issue": "Early reflection at 2.1 ms (-6.7 dB)",
-        "action": "Add absorption/diffusion on Desktop or nearby object",
+        "action": "Find the surface with a mirror at the listening position (or a blanket over the desk, then measure again) before treating anything",
         "impact": "Reduce comb filtering and improve clarity"
       }
     ]
@@ -549,7 +549,7 @@ Illustrative values for a response with two strong early reflections (the second
   "confidence_limitations": [
     {
       "code": "reflection_source_unconfirmed",
-      "detail": "Each reflection's likely_source is estimated from its path length alone (speaker and listener positions were not given), so the surface is a guess to confirm, for example with a mirror at the reflection point, before treating it. Pass room_dimensions with positions to match reflections to the room surfaces."
+      "detail": "No surface is named for a reflection (speaker and listener positions were not given): its path length alone does not tell a desk from a wall. Find it, for example with a mirror, before treating anything, or pass room_dimensions with positions to match reflections to the room surfaces."
     }
   ]
 }

@@ -3,8 +3,8 @@
  *
  * Analyzes impulse response for early reflections. With speaker and listener
  * positions (`room_dimensions.positions`), each reflection is matched to the
- * room surfaces whose predicted first-order delay fits it; without them, the
- * surface is estimated from path length alone.
+ * room surfaces whose predicted first-order delay fits it; without them, no
+ * surface is named.
  */
 
 import { z } from 'zod';
@@ -12,7 +12,7 @@ import { measurementStore, measurementNotFound } from '../store/measurement.js';
 import {
   findDirectSound,
   detectReflections,
-  estimateReflectingSurface,
+  unidentifiedReflectionSource,
   analyzeCombFiltering,
   calculateITDGap,
   calculateClarityMetrics
@@ -50,6 +50,10 @@ import { guardrailFields, limitation } from '../interpretation/guardrails.js';
  */
 const REFLECTION_REDUCTION_UNPREDICTABLE =
   'The reduction cannot be predicted from this measurement: it depends on the treatment\'s absorption at these frequencies; re-measure after treating';
+
+/** The action for a reflection no surface is known for, as `rew_checkup` words it. */
+const FIND_SURFACE_FIRST =
+  'Find the surface with a mirror at the listening position (or a blanket over the desk, then measure again) before treating anything';
 
 const ARRIVAL_NOT_MEASURABLE: NotMeasurable = {
   status: 'not_measurable',
@@ -145,9 +149,9 @@ function impulseGaps(
         : 'no position was given for the measured speaker';
     gaps.push(limitation(
       'reflection_source_unconfirmed',
-      `Each reflection's likely_source is estimated from its path length alone (${why}), so the surface is a guess to ` +
-        'confirm, for example with a mirror at the reflection point, before treating it. Pass room_dimensions with ' +
-        'positions to match reflections to the room surfaces.'
+      `No surface is named for a reflection (${why}): its path length alone does not tell a desk from a wall. Find it, for ` +
+        'example with a mirror, before treating anything, or pass room_dimensions with positions to match reflections to the ' +
+        'room surfaces.'
     ));
   }
   return gaps;
@@ -261,10 +265,10 @@ export async function executeImpulse(input: ImpulseInput, speakerId?: SpeakerId)
         : undefined;
       const surface = candidates
         ? sourceFromCandidates(r.delay_ms, candidates, scannedM !== undefined)
-        : estimateReflectingSurface(r.estimated_path_length_m);
+        : unidentifiedReflectionSource(r.estimated_path_length_m);
       const combFilter = analyzeCombFiltering(r.delay_ms);
       const treat = candidates === undefined
-        ? `Add absorption/diffusion on ${surface.surface}`
+        ? FIND_SURFACE_FIRST
         : candidates.length > 0
           ? `Add absorption/diffusion at the reflection point on the ${candidates.map(c => surfaceName(c.surface)).join(' or the ')}, ` +
             'after confirming it with a mirror'

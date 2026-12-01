@@ -309,53 +309,21 @@ function classifyReflectionSeverity(
 }
 
 /**
- * Estimate reflecting surface
+ * The source of a reflection that could not be matched to a surface: its extra
+ * path length alone cannot tell a desk from a wall, so no surface is named.
  */
-export function estimateReflectingSurface(
-  pathDifferenceM: number,
-  _speakerToListenerDistanceM: number = 2.5
-): {
+export function unidentifiedReflectionSource(pathDifferenceM: number): {
   surface: string;
   confidence: ConfidenceLevel;
   reasoning: string;
 } {
-  // Path difference tells us how much farther the reflection traveled
-  // For a side wall reflection: pathDiff ≈ 2 * distance_to_wall
-  
-  const estimatedWallDistance = pathDifferenceM / 2;
-  
-  // Categorize based on typical distances
-  if (estimatedWallDistance < 0.5) {
-    return {
-      surface: 'Desktop or nearby object',
-      confidence: 'medium',
-      reasoning: `Very short path (${pathDifferenceM.toFixed(2)}m) suggests reflection from nearby surface`
-    };
-  } else if (estimatedWallDistance < 1.5) {
-    return {
-      surface: 'Side wall or desk boundary',
-      confidence: 'medium',
-      reasoning: `Path length (${pathDifferenceM.toFixed(2)}m) consistent with close wall/boundary`
-    };
-  } else if (estimatedWallDistance < 3) {
-    return {
-      surface: 'Side or rear wall',
-      confidence: 'medium',
-      reasoning: `Path length (${pathDifferenceM.toFixed(2)}m) suggests wall reflection`
-    };
-  } else if (estimatedWallDistance < 5) {
-    return {
-      surface: 'Rear wall or ceiling',
-      confidence: 'low',
-      reasoning: `Long path (${pathDifferenceM.toFixed(2)}m) suggests distant surface`
-    };
-  } else {
-    return {
-      surface: 'Unknown distant surface',
-      confidence: 'low',
-      reasoning: `Very long path (${pathDifferenceM.toFixed(2)}m) - multiple reflections or error`
-    };
-  }
+  return {
+    surface: 'Not identified',
+    confidence: 'uncertain',
+    reasoning:
+      `The reflection travelled ${pathDifferenceM.toFixed(2)} m further than the direct sound. Any surface placed to add that much ` +
+      '(a desk, a wall, the floor, the ceiling) fits; the path length alone does not tell them apart.'
+  };
 }
 
 /**

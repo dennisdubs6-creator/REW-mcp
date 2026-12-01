@@ -95,7 +95,7 @@ Analyzes the impulse response of a stored measurement to detect early reflection
               "type": "object",
               "properties": {
                 "surface": { "type": "string" },
-                "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+                "confidence": { "type": "string", "enum": ["high", "medium", "low", "uncertain"] },
                 "reasoning": { "type": "string" }
               }
             },
@@ -113,7 +113,7 @@ Analyzes the impulse response of a stored measurement to detect early reflection
               "properties": {
                 "action": { "type": "string" },
                 "expected_reduction_db": { "type": "string" },
-                "confidence": { "type": "string", "enum": ["high", "medium", "low"] }
+                "confidence": { "type": "string", "enum": ["high", "medium", "low", "uncertain"] }
               }
             }
           },
@@ -273,9 +273,9 @@ IR is normalised
       "level_absolute_db": -8.2,
       "estimated_path_length_m": 0.72,
       "likely_source": {
-        "surface": "Desktop or nearby object",
-        "confidence": "medium",
-        "reasoning": "Very short path (0.72m) suggests reflection from nearby surface"
+        "surface": "Not identified",
+        "confidence": "uncertain",
+        "reasoning": "The reflection travelled 0.72 m further than the direct sound. Any surface placed to add that much (a desk, a wall, the floor, the ceiling) fits; the path length alone does not tell them apart."
       },
       "severity": "significant",
       "comb_filter_analysis": {
@@ -284,9 +284,9 @@ IR is normalised
         "pattern": "Nulls at 238 Hz and odd multiples; peaks at 476 Hz multiples"
       },
       "suggested_treatment": {
-        "action": "Add absorption/diffusion on Desktop or nearby object",
+        "action": "Find the surface with a mirror at the listening position (or a blanket over the desk, then measure again) before treating anything",
         "expected_reduction_db": "The reduction cannot be predicted from this measurement: it depends on the treatment's absorption at these frequencies; re-measure after treating",
-        "confidence": "medium"
+        "confidence": "uncertain"
       }
     },
     {
@@ -295,9 +295,9 @@ IR is normalised
       "level_absolute_db": -12.5,
       "estimated_path_length_m": 1.65,
       "likely_source": {
-        "surface": "Side wall or desk boundary",
-        "confidence": "medium",
-        "reasoning": "Path length (1.65m) consistent with close wall/boundary"
+        "surface": "Not identified",
+        "confidence": "uncertain",
+        "reasoning": "The reflection travelled 1.65 m further than the direct sound. Any surface placed to add that much (a desk, a wall, the floor, the ceiling) fits; the path length alone does not tell them apart."
       },
       "severity": "minor",
       "comb_filter_analysis": {
@@ -308,7 +308,7 @@ IR is normalised
       "suggested_treatment": {
         "action": "Monitor - may not require treatment",
         "expected_reduction_db": "The reduction cannot be predicted from this measurement: it depends on the treatment's absorption at these frequencies; re-measure after treating",
-        "confidence": "medium"
+        "confidence": "uncertain"
       }
     }
   ],
@@ -357,7 +357,7 @@ IR is normalised
       {
         "priority": 1,
         "issue": "Early reflection at 2.1 ms (-8.2 dB)",
-        "action": "Add absorption/diffusion on Desktop or nearby object",
+        "action": "Find the surface with a mirror at the listening position (or a blanket over the desk, then measure again) before treating anything",
         "impact": "Reduce comb filtering and improve clarity"
       }
     ]
@@ -366,14 +366,14 @@ IR is normalised
   "confidence_limitations": [
     {
       "code": "reflection_source_unconfirmed",
-      "detail": "Each reflection's likely_source is estimated from its path length alone (speaker and listener positions were not given), so the surface is a guess to confirm, for example with a mirror at the reflection point, before treating it. Pass room_dimensions with positions to match reflections to the room surfaces."
+      "detail": "No surface is named for a reflection (speaker and listener positions were not given): its path length alone does not tell a desk from a wall. Find it, for example with a mirror, before treating anything, or pass room_dimensions with positions to match reflections to the room surfaces."
     }
   ]
 }
 ```
 
-`suggested_treatment.action` is `Add absorption/diffusion on <surface>` for a
-severe or significant reflection (with positions, see below), otherwise
+`suggested_treatment.action` for a severe or significant reflection is to find
+its surface first, as `rew_checkup` says (with positions, see below), otherwise
 `Monitor - may not require treatment`. `expected_reduction_db` states no dB
 figure: how much treatment lowers a reflection depends on the absorber and its
 coverage at the reflection's frequencies, which the impulse response does not
@@ -501,18 +501,12 @@ def estimate_path_length(delay_ms: float) -> float:
     return (delay_ms / 1000) * SPEED_OF_SOUND
 ```
 
-### Surface Estimation
+### Surfaces Without Positions
 
-The surface is a heuristic from half the extra path length (the distance to a
-single reflecting boundary):
-
-| Half path | `surface` | `confidence` |
-|-----------|-----------|--------------|
-| < 0.5 m | Desktop or nearby object | medium |
-| 0.5-1.5 m | Side wall or desk boundary | medium |
-| 1.5-3 m | Side or rear wall | medium |
-| 3-5 m | Rear wall or ceiling | low |
-| ≥ 5 m | Unknown distant surface | low |
+The extra path length alone cannot tell a desk from a wall: a 1 m longer path
+fits a desk, a side wall, the floor and the ceiling. Without usable positions
+`likely_source.surface` is therefore `Not identified` with `confidence:
+"uncertain"`, and the output carries `reflection_source_unconfirmed`.
 
 ### Comb Filter Analysis
 
@@ -622,9 +616,9 @@ predicted delay after the direct sound is within 0.58 ms of the measured delay
   `expected_reduction_db` is unchanged; nothing about level or treatment gain
   comes from the room model.
 
-A `Combined` measurement, or one whose speaker has no position, falls back to
-the path-length estimate with `reflection_source_unconfirmed` and a
-`not_analysed` limitation that says why.
+A `Combined` measurement, or one whose speaker has no position, gets no
+surface, with `reflection_source_unconfirmed` and a `not_analysed` limitation
+that says why.
 
 ```json
 {
