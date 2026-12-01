@@ -77,7 +77,8 @@ interface ChangeCheck {
 
 function fits(role: Role, m: WebMeasurement): boolean {
   const labels = ROLE_LABELS[role];
-  return m.has_frequency_response && (labels === 'any' || labels.includes(m.speaker_id));
+  // A main speaker is checked from its response, its impulse response or both; the sub by its response
+  return (role !== 'sub' || m.has_frequency_response) && (labels === 'any' || labels.includes(m.speaker_id));
 }
 
 function severityBadge(severity: Severity): HTMLElement {
@@ -130,10 +131,13 @@ export class CheckupPanel {
 
   // ---- What to check ----
 
-  /** The newest measurement that fits each role, unless the user chose one that is still there. */
+  /** The newest measurement that fits each role (one with a response before one without), unless the user chose one that is still there. */
   private pickDefaults(): void {
     const all = this.app.measurements();
-    const newest = (role: Role): string => [...all].reverse().find(m => fits(role, m) && (role === 'single' || m.speaker_id !== 'Combined'))?.id ?? '';
+    const newest = (role: Role): string => {
+      const fitting = [...all].reverse().filter(m => fits(role, m) && (role === 'single' || m.speaker_id !== 'Combined'));
+      return (fitting.find(m => m.has_frequency_response) ?? fitting[0])?.id ?? '';
+    };
     for (const role of ['left', 'right', 'single', 'sub'] as const) {
       const still = all.some(m => m.id === this.roles[role] && fits(role, m));
       if (this.chosen.has(role) && (still || this.roles[role] === '')) continue;
@@ -248,9 +252,12 @@ export class CheckupPanel {
       const synthetic = result.confidence_limitations.find(l => l.code === 'synthetic_demo');
       if (synthetic) parts.push(h('p', { class: 'note demo' }, `Demo: ${synthetic.detail}`));
       parts.push(h('div', { class: 'summary' }, severityBadge(result.overall_severity), h('p', {}, result.summary)));
+      // A measurement loaded from an impulse response export alone has no response to search
+      const noResponse = result.speakers.filter(s => this.app.measurements().find(m => m.id === s.measurement_id)?.has_frequency_response === false);
       parts.push(h('p', { class: 'hint' },
         `Checked ${result.speakers.map(s => `${s.speaker_id} (${s.measurement_id})`).join(', ')}. ` +
         `Peaks and nulls from ${formatHz(result.response_range_hz[0])} to ${formatHz(result.response_range_hz[1])} Hz. ` +
+        noResponse.map(s => `${s.measurement_id} has no frequency response: no peaks or nulls were looked for in it. `).join('') +
         (this.usedRoom ? `Room: ${this.usedRoom}.` : 'No room given.')));
       if (result.findings.length > 0) {
         parts.push(h('ol', { class: 'findings' }, ...result.findings.map(f => this.finding(f, result))));
@@ -342,6 +349,7 @@ export class CheckupPanel {
     if (f.speakers.length > 1) {
       fields.push(h('label', { class: 'field' }, 'Speaker',
         h('select', {
+          disabled: check.busy,
           onchange: (event: Event) => {
             check.speaker = (event.target as HTMLSelectElement).value as SpeakerId;
             check.after = '';
@@ -357,8 +365,12 @@ export class CheckupPanel {
     } else {
       fields.push(h('label', { class: 'field' }, `After the change (before: ${before ?? '—'})`,
         h('select', {
+          disabled: check.busy,
           onchange: (event: Event) => {
             check.after = (event.target as HTMLSelectElement).value;
+            // The verdict was about another measurement
+            check.outcome = undefined;
+            this.renderOutput();
           }
         }, ...choices.map(m => h('option', { value: m.id, selected: m.id === check.after }, measurementChoice(m))))));
       parts.push(
@@ -380,19 +392,20 @@ export class CheckupPanel {
 
   private async runCheck(f: FindingView, result: CheckupView, check: ChangeCheck): Promise<void> {
     const before = this.before(result, check.speaker);
-    if (before === undefined || check.after === '' || f.frequency_hz === undefined) return;
+    const after = check.after;
+    if (before === undefined || after === '' || f.frequency_hz === undefined) return;
     check.busy = true;
     this.renderOutput();
     check.outcome = await callTool<ValidationView>('rew_optimize_room', {
       action: 'validate_adjustment',
       pre_measurement_id: before,
-      measurement_id: check.after,
+      measurement_id: after,
       target_frequency_hz: f.frequency_hz,
       target_category: f.kind
     });
     check.busy = false;
     // The two curves compared and no others, with the frequency pointed out
-    this.app.showOnly([before, check.after]);
+    this.app.showOnly([before, after]);
     this.focused = f.rank;
     this.app.focus(f.frequency_hz);
     this.renderOutput();

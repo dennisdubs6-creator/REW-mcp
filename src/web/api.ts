@@ -39,7 +39,8 @@ import type {
 } from './client/wire.js';
 
 /**
- * The tools the page may call: the ones its controls use. None plays sound,
+ * The tools the page may call: the ones its controls use, and of
+ * `rew_optimize_room` only {@link WEB_OPTIMIZE_ACTION}. None plays sound,
  * changes REW or writes to disk. Every other tool stays with the assistant,
  * whose client asks before it runs one that does.
  */
@@ -52,6 +53,9 @@ export const WEB_TOOLS: readonly WebToolName[] = [
   'rew_checkup',
   'rew_optimize_room'
 ];
+
+/** The one `rew_optimize_room` action the page has a control for. Every other action stays with the assistant. */
+const WEB_OPTIMIZE_ACTION = 'validate_adjustment';
 
 /** Fails to compile when a tool's result no longer has what the page reads from it. */
 type Has<Result extends View, View> = Result;
@@ -158,6 +162,13 @@ export async function runWebTool(name: string, args: unknown): Promise<ToolOutco
       'tool_not_available',
       `${name} is not available from the web app`,
       `The web app runs ${WEB_TOOLS.join(', ')}. Every other tool is reached through the assistant.`
+    );
+  }
+  if (name === 'rew_optimize_room' && (args as { action?: unknown } | null)?.action !== WEB_OPTIMIZE_ACTION) {
+    return refused(
+      'tool_not_available',
+      `From the web app, rew_optimize_room runs ${WEB_OPTIMIZE_ACTION} only`,
+      'Every other action is reached through the assistant.'
     );
   }
   const result: ToolResponse<unknown> | undefined = await callTool(name, args);

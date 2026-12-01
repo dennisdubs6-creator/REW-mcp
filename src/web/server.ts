@@ -198,7 +198,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   }
 
   if (segments.length === 2 && segments[0] === 'tools') {
-    if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
+    if ((req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase() !== 'application/json') {
       sendError(res, 415, 'validation_error', 'A tool call is sent as application/json');
       return;
     }

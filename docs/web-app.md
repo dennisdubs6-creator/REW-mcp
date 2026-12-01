@@ -61,6 +61,6 @@ The server side is `src/web/` (`server.ts`, `api.ts`, `display-curve.ts`, `page.
 | `GET /api/state` | Server name and version, whether REW is connected, the measurements (without data) |
 | `GET /api/measurements/<id>/curve?smoothing=none\|1/12\|1/6\|1/3` | The curve to draw, 10 Hz to 24 kHz, at most 2400 points (thinned per column, keeping each column's lowest and highest point) |
 | `GET /api/layouts` | The layouts saved in the room notebook |
-| `POST /api/tools/<name>` | A tool call: `rew_demo_room`, `rew_ingest_measurement`, `rew_api_connect`, `rew_api_list_measurements`, `rew_api_get_measurement`, `rew_checkup`, `rew_optimize_room` |
+| `POST /api/tools/<name>` | A tool call: `rew_demo_room`, `rew_ingest_measurement`, `rew_api_connect`, `rew_api_list_measurements`, `rew_api_get_measurement`, `rew_checkup`, and `rew_optimize_room` with `action: "validate_adjustment"` |
 
 Every `/api/` answer is `{ "status": "success", "data": … }` or `{ "status": "error", "error_type", "message", "suggestion"? }`. A tool's own error is its answer (HTTP 200), in the same words the assistant gets.

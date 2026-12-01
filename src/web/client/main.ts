@@ -116,7 +116,7 @@ class Page implements App {
       if (!this.seen.has(m.id) && m.has_frequency_response && this.shown.size < AUTO_SHOW) this.shown.add(m.id);
       this.seen.add(m.id);
     }
-    for (const id of show) if (ids.has(id)) this.shown.add(id);
+    for (const m of outcome.data.measurements) if (show.includes(m.id) && m.has_frequency_response) this.shown.add(m.id);
 
     if (changed || show.length > 0) {
       this.renderStatus();
@@ -136,6 +136,8 @@ class Page implements App {
   }
 
   setShown(measurementId: string, shown: boolean): void {
+    // Nothing to draw for a measurement without a frequency response
+    if (shown && this.measurements().find(m => m.id === measurementId)?.has_frequency_response !== true) return;
     if (shown === this.shown.has(measurementId)) return;
     if (shown) this.shown.add(measurementId);
     else this.shown.delete(measurementId);
@@ -145,7 +147,7 @@ class Page implements App {
 
   showOnly(measurementIds: string[]): void {
     this.shown.clear();
-    for (const id of measurementIds) this.shown.add(id);
+    for (const m of this.measurements()) if (measurementIds.includes(m.id) && m.has_frequency_response) this.shown.add(m.id);
     this.renderList();
     void this.drawChart();
   }

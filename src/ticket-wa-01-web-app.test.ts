@@ -231,8 +231,13 @@ describe('no other site can drive it from the browser', () => {
 
   it('takes a tool call only as JSON, which a cross-site form cannot send', async () => {
     const token = { [TOKEN_HEADER]: app.token };
-    const form = await ask('/api/tools/rew_demo_room', { method: 'POST', headers: { ...token, 'content-type': 'text/plain' }, body: '{}' });
-    expect(form.status).toBe(415);
+    for (const type of ['text/plain', 'application/x-www-form-urlencoded', 'application/json-patch+json', '']) {
+      const form = await ask('/api/tools/rew_demo_room', { method: 'POST', headers: { ...token, 'content-type': type }, body: '{}' });
+      expect(form.status, type).toBe(415);
+    }
+    const withCharset = await ask('/api/tools/rew_demo_room', { method: 'POST', headers: { ...token, 'content-type': 'Application/JSON; charset=utf-8' }, body: '{}' });
+    expect(withCharset.status).toBe(200);
+    measurementStore.clear();
     const notJson = await ask('/api/tools/rew_demo_room', { method: 'POST', headers: { ...token, 'content-type': 'application/json' }, body: '{' });
     expect(notJson.status).toBe(400);
     const notObject = await ask('/api/tools/rew_demo_room', { method: 'POST', headers: { ...token, 'content-type': 'application/json' }, body: '[]' });
@@ -267,6 +272,11 @@ describe('what the page can ask', () => {
     for (const name of ['rew_api_generator', 'rew_notebook', 'rew_room_scan', 'no_such_tool']) {
       const outcome = await tool(name, { action: 'start' });
       expect(outcome, name).toMatchObject({ status: 'error', error_type: 'tool_not_available' });
+    }
+    // Of rew_optimize_room, only the action the page has a control for
+    for (const action of ['get_recommendation', 'propose_experiment', 'validate_treatment', 'check_progress', undefined]) {
+      const outcome = await tool('rew_optimize_room', { action, measurement_id: 'x', pre_measurement_id: 'y' });
+      expect(outcome, String(action)).toMatchObject({ status: 'error', error_type: 'tool_not_available', message: expect.stringMatching(/validate_adjustment only/) });
     }
     expect(rewMethods).toEqual([]);
   });
