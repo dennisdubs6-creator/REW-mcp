@@ -921,24 +921,29 @@ describe('executeApiMeasurementSession', () => {
     });
 
     it('does not let an API sweep and an overlapping adopt record the same measurement', async () => {
-      // REW holds nothing until the sweep has run, then left-1
-      let swept = false;
+      // measure(left) is held between its sweep and its readback while adopt(right, left-1) records
+      let releaseReadback: (list: Array<{ uuid: string; title?: string }>) => void = () => {};
+      const readback = new Promise<Array<{ uuid: string; title?: string }>>(resolve => { releaseReadback = resolve; });
       mockClient.listMeasurements.mockReset();
-      mockClient.listMeasurements.mockImplementation(() => Promise.resolve(swept ? [LEFT_1] : []));
-      mockClient.executeMeasureCommand.mockImplementation(() => {
-        swept = true;
-        return Promise.resolve({ success: true, status: 200 });
-      });
+      mockClient.listMeasurements
+        .mockResolvedValueOnce([])            // measure: what REW holds before the sweep
+        .mockReturnValueOnce(readback)        // measure: readback after the sweep, held
+        .mockResolvedValueOnce([LEFT_1]);     // adopt: what REW holds
 
-      // adopt(right, left-1) arrives while measure(left) is between its sweep and its readback
       const measuring = measure('left');
-      await vi.waitFor(() => expect(swept).toBe(true));
-      const [measured, adopted] = await Promise.all([measuring, adopt('right', 'left-1')]);
+      await vi.waitFor(() => expect(mockClient.listMeasurements).toHaveBeenCalledTimes(2));
 
-      expect([measured.status, adopted.status].sort()).toEqual(['error', 'success']);
+      const adopted = await adopt('right', 'left-1');
+      expect(adopted.status).toBe('success');
+
+      releaseReadback([LEFT_1]);
+      const measured = await measuring;
+
+      expect(measured.status).toBe('error');
+      expect(measured.error_type).toBe('measurement_already_assigned');
       const status = await executeApiMeasurementSession({ action: 'get_status', session_id: sessionId });
       expect(status.data?.measurements).toHaveLength(1);
-      expect(status.data?.sequence_step).not.toBe('complete');
+      expect(status.data?.sequence_step).toBe('measuring_right');
     });
 
     it('rejects a UUID REW does not hold, and an adopt with nothing waiting', async () => {
