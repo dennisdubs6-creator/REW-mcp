@@ -185,6 +185,25 @@ describe('optimization-workflow prompt', () => {
       expect(userMsg?.content.text).toContain('Right Speaker');
     });
 
+    it('lists the latest take of each channel, with its UUID, and says older takes are history', () => {
+      const session = createSession();
+      updateSession(session.session_id, {
+        measurements: [
+          { uuid: 'left-take-1', name: 'L first', channel: 'left', timestamp: 1 },
+          { uuid: 'right-take-1', name: 'R', channel: 'right', timestamp: 2 },
+          { uuid: 'left-take-2', name: 'L again', channel: 'left', timestamp: 3 },
+        ],
+      });
+
+      const messages = getOptimizationWorkflowMessages({ session_id: session.session_id });
+      const text = messages.find((m) => m.role === 'user')?.content.text as string;
+
+      expect(text).toContain('- left: L again (REW UUID left-take-2)');
+      expect(text).toContain('- right: R (REW UUID right-take-1)');
+      expect(text).not.toContain('- left: L first');
+      expect(text).toContain('1 earlier take(s)');
+    });
+
     it('mentions recommendation types', () => {
       const session = createSession();
       updateSession(session.session_id, {

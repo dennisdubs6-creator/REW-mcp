@@ -1,13 +1,13 @@
 /**
  * WorkflowPane component — left pane.
  *
- * Shows session info, step progress visualization, guidance text,
+ * Shows session info, which channels are measured, guidance text,
  * and calibration status (SPL + generator).
  */
 
 import React from 'react';
 import { Box, Text } from 'ink';
-import type { SequenceStep } from '../../session/index.js';
+import { SESSION_CHANNELS, type SessionChannel } from '../../session/index.js';
 import type {
   WorkflowSessionStartedPayload,
   WorkflowStepChangedPayload,
@@ -24,35 +24,17 @@ export interface WorkflowPaneProps {
   generatorState: CalibrationGeneratorStatePayload | null;
 }
 
-const STEPS: SequenceStep[] = ['idle', 'measuring_left', 'measuring_right', 'measuring_sub', 'complete'];
-const STEP_LABELS: Record<SequenceStep, string> = {
-  idle: 'Idle',
-  measuring_left: 'Left',
-  measuring_right: 'Right',
-  measuring_sub: 'Sub',
-  complete: 'Done',
+const CHANNEL_LABELS: Record<SessionChannel, string> = {
+  left: 'Left',
+  right: 'Right',
+  sub: 'Sub (optional)',
+  combined: 'Combined (optional)',
 };
 
-function StepIndicator({ step, activeStep }: { step: SequenceStep; activeStep: SequenceStep }): React.ReactElement {
-  const idx = STEPS.indexOf(step);
-  const activeIdx = STEPS.indexOf(activeStep);
-
-  let marker: string;
-  let color: string;
-  if (idx < activeIdx) {
-    marker = '\u2713'; // checkmark
-    color = 'green';
-  } else if (idx === activeIdx) {
-    marker = '\u25B6'; // right-pointing triangle
-    color = 'yellow';
-  } else {
-    marker = '\u25CB'; // open circle
-    color = 'gray';
-  }
-
+function Indicator({ label, done }: { label: string; done: boolean }): React.ReactElement {
   return (
-    <Text color={color}>
-      {marker} {STEP_LABELS[step]}
+    <Text color={done ? 'green' : 'gray'}>
+      {done ? '\u2713' : '\u25CB'} {label}
     </Text>
   );
 }
@@ -64,9 +46,12 @@ export function WorkflowPane({
   splReading,
   generatorState,
 }: WorkflowPaneProps): React.ReactElement {
-  const activeStep: SequenceStep = sessionCompleted
-    ? 'complete'
-    : currentStep?.current_step ?? 'idle';
+  // Channels are measured in any order, so each has its own mark
+  const measured = new Set<SessionChannel>(
+    sessionCompleted
+      ? sessionCompleted.measurements.map(m => m.channel)
+      : currentStep?.measured_channels ?? []
+  );
 
   const guidance = currentStep?.guidance ?? (sessionCompleted ? 'Session complete.' : 'Waiting for session...');
 
@@ -84,9 +69,10 @@ export function WorkflowPane({
 
       {/* Step progress */}
       <Box flexDirection="column" marginTop={1}>
-        {STEPS.map((step) => (
-          <StepIndicator key={step} step={step} activeStep={activeStep} />
+        {SESSION_CHANNELS.map((channel) => (
+          <Indicator key={channel} label={CHANNEL_LABELS[channel]} done={measured.has(channel)} />
         ))}
+        <Indicator label="Complete (left + right)" done={measured.has('left') && measured.has('right')} />
       </Box>
 
       {/* Guidance */}

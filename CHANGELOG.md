@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `speaker_boundary_distances` on `rew_analyze_room` and `rew_optimize_room`: measured distances from the speaker to the wall behind it, the side wall, floor and ceiling. A null whose quarter wavelength matches one is confirmed as boundary interference (SBIR), naming the boundary.
 - `validate_adjustment` can answer `not_validated`, and reports `band_hz`, `pre_frequency_hz`, `post_frequency_hz`, `moved_to_hz` and `new_issues` for peaks and nulls.
-- `rew_api_measurement_session` has an `adopt` action and a `combined` channel, and every result reports `current_measurements`, `missing_channels` and `awaiting_manual_sweep`.
+- `rew_api_measurement_session` has an `adopt` action and a `combined` channel, and `measure`, `adopt` and `get_status` report `current_measurements`, `missing_channels` and `awaiting_manual_sweep`.
 
 ### Changed
 

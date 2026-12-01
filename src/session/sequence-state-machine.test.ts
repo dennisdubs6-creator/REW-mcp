@@ -9,7 +9,6 @@ import {
   sequenceStep,
   getNextStep,
   getStepGuidance,
-  channelToStep,
 } from './sequence-state-machine.js';
 import type { SessionChannel, SessionMeasurement } from './session-state.js';
 
@@ -115,14 +114,6 @@ describe('session progress', () => {
 
       expect(guidance).toContain('Waiting for a manual sweep of: right.');
       expect(guidance).toContain('call adopt');
-    });
-  });
-
-  describe('channelToStep', () => {
-    it('maps each speaker to its step', () => {
-      expect(channelToStep('left')).toBe('measuring_left');
-      expect(channelToStep('right')).toBe('measuring_right');
-      expect(channelToStep('sub')).toBe('measuring_sub');
     });
   });
 });

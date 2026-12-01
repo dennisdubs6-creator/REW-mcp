@@ -61,7 +61,8 @@ export function sequenceStep(measurements: SessionMeasurement[]): SequenceStep {
 export function getNextStep(measurements: SessionMeasurement[]): SequenceStep | null {
   const missing = missingChannels(measurements);
   if (missing.length === 0) return null;
-  return missing.length === 1 ? 'complete' : channelToStep(missing[0]);
+  // Both missing: left is asked for first
+  return missing.length === 1 ? 'complete' : 'measuring_left';
 }
 
 /**
@@ -95,20 +96,4 @@ export function getStepGuidance(session: Pick<SessionState, 'measurements' | 'pe
   parts.push('Any channel can be measured again.');
 
   return parts.join(' ');
-}
-
-/**
- * The step a session is at once only this channel has been measured.
- */
-export function channelToStep(channel: SessionChannel): SequenceStep {
-  switch (channel) {
-    case 'left':
-      return 'measuring_left';
-    case 'right':
-      return 'measuring_right';
-    case 'sub':
-      return 'measuring_sub';
-    case 'combined':
-      return 'idle';
-  }
 }

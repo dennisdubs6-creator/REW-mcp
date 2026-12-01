@@ -24,5 +24,4 @@ export {
   sequenceStep,
   getNextStep,
   getStepGuidance,
-  channelToStep,
 } from './sequence-state-machine.js';

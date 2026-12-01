@@ -28,6 +28,7 @@ import {
   type SessionChannel,
 } from '../session/index.js';
 import {
+  SESSION_CHANNELS,
   currentMeasurements,
   missingChannels,
   sequenceStep,
@@ -92,13 +93,29 @@ function progress(session: SessionState): Pick<ApiMeasurementSessionResult,
 }
 
 /**
+ * Mark a channel as waiting for a sweep the user runs by hand.
+ *
+ * The first baseline for a channel is kept: asking again after the user has
+ * swept must not swallow that sweep into a new baseline.
+ */
+function awaitManualSweep(sessionId: string, channel: SessionChannel, baseline: string[]): SessionState {
+  const pending = getSession(sessionId).pending_manual ?? {};
+  return updateSession(sessionId, {
+    pending_manual: { ...pending, [channel]: pending[channel] ?? baseline }
+  });
+}
+
+/**
  * Record a measurement as the channel's current one and report the session.
  */
 function recordMeasurement(
-  session: SessionState,
+  sessionId: string,
   action: 'measure' | 'adopt',
   measurement: SessionMeasurement
 ): ToolResponse<ApiMeasurementSessionResult> {
+  // The latest state, not what the caller read before talking to REW: another
+  // call may have recorded a channel in between
+  const session = getSession(sessionId);
   const previousStep = session.sequence_step;
   const measurements = [...session.measurements, measurement];
   const pending = { ...session.pending_manual };
@@ -117,6 +134,7 @@ function recordMeasurement(
     current_step: updated.sequence_step,
     next_step: report.next_step as SequenceStep | null,
     guidance: report.guidance ?? '',
+    measured_channels: SESSION_CHANNELS.filter(channel => report.current_measurements?.[channel]),
     measurement_just_completed: measurement,
   });
 
@@ -251,9 +269,7 @@ export async function executeApiMeasurementSession(
         // Without a Pro licence REW rejects API-triggered measurements (HTTP 401).
         // Not a failure: the user sweeps by hand and adopt takes the result.
         if (measureResult.proLicenseRequired) {
-          const waiting = updateSession(session.session_id, {
-            pending_manual: { ...session.pending_manual, [validated.channel]: baseline }
-          });
+          const waiting = awaitManualSweep(session.session_id, validated.channel, baseline);
 
           return {
             status: 'success',
@@ -280,9 +296,7 @@ export async function executeApiMeasurementSession(
 
         if (created.length !== 1) {
           // Keep the baseline, so adopt can still pick the sweep up
-          updateSession(session.session_id, {
-            pending_manual: { ...session.pending_manual, [validated.channel]: baseline }
-          });
+          awaitManualSweep(session.session_id, validated.channel, baseline);
 
           return {
             status: 'error',
@@ -296,7 +310,7 @@ export async function executeApiMeasurementSession(
           };
         }
 
-        return recordMeasurement(session, 'measure', {
+        return recordMeasurement(session.session_id, 'measure', {
           uuid: created[0].uuid,
           name: measurementName,
           channel: validated.channel,
@@ -360,7 +374,8 @@ export async function executeApiMeasurementSession(
             };
           }
         } else {
-          const baseline = session.pending_manual?.[validated.channel];
+          const latest = getSession(session.session_id);
+          const baseline = latest.pending_manual?.[validated.channel];
           if (!baseline) {
             return {
               status: 'error',
@@ -371,7 +386,7 @@ export async function executeApiMeasurementSession(
           }
 
           // New since measure was called, and not already another channel's
-          const taken = session.measurements.map(m => m.uuid);
+          const taken = latest.measurements.map(m => m.uuid);
           const candidates = inRew.filter(m => !baseline.includes(m.uuid) && !taken.includes(m.uuid));
 
           if (candidates.length === 0) {
@@ -396,7 +411,33 @@ export async function executeApiMeasurementSession(
           adopted = candidates[0];
         }
 
-        return recordMeasurement(session, 'adopt', {
+        // One sweep is one channel. Checked on the latest state, after talking to REW.
+        const current = currentMeasurements(getSession(session.session_id).measurements);
+        const holder = SESSION_CHANNELS.find(channel => current[channel]?.uuid === adopted.uuid);
+
+        if (holder === validated.channel) {
+          const unchanged = getSession(session.session_id);
+          return {
+            status: 'success',
+            data: {
+              action: 'adopt',
+              session_id: unchanged.session_id,
+              message: `${adopted.uuid} is already the ${holder} measurement`,
+              ...progress(unchanged)
+            }
+          };
+        }
+
+        if (holder) {
+          return {
+            status: 'error',
+            error_type: 'measurement_already_assigned',
+            message: `Measurement ${adopted.uuid} is already the ${holder} measurement of this session`,
+            suggestion: `Adopt a different measurement for ${validated.channel}, or re-measure ${holder} first if it was assigned by mistake`
+          };
+        }
+
+        return recordMeasurement(session.session_id, 'adopt', {
           uuid: adopted.uuid,
           name: adopted.name ?? `${session.session_id.slice(0, 8)}_${validated.channel}`,
           channel: validated.channel,

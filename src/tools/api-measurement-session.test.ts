@@ -865,6 +865,61 @@ describe('executeApiMeasurementSession', () => {
       expect(result.data?.current_measurements?.right?.uuid).toBe('right-1');
     });
 
+    it('keeps the first baseline when measure is asked again after the user has swept', async () => {
+      noProLicence();
+      rewHolds([RIGHT_1]);
+      await measure('left');
+
+      // The sweep is already in REW when measure is called a second time
+      rewHolds([RIGHT_1, LEFT_1]);
+      const again = await measure('left');
+      expect(again.data?.awaiting_manual_sweep).toEqual(['left']);
+
+      rewHolds([RIGHT_1, LEFT_1]);
+      const result = await adopt('left');
+      expect(result.status).toBe('success');
+      expect(result.data?.current_measurements?.left?.uuid).toBe('left-1');
+    });
+
+    it('does not let one sweep be two channels', async () => {
+      rewHolds([LEFT_1]);
+      await adopt('left', 'left-1');
+
+      rewHolds([LEFT_1]);
+      const result = await adopt('right', 'left-1');
+
+      expect(result.status).toBe('error');
+      expect(result.error_type).toBe('measurement_already_assigned');
+
+      const status = await executeApiMeasurementSession({ action: 'get_status', session_id: sessionId });
+      expect(status.data?.sequence_step).toBe('measuring_left');
+      expect(status.data?.missing_channels).toEqual(['right']);
+    });
+
+    it('adopting the same sweep for the same channel twice changes nothing', async () => {
+      rewHolds([LEFT_1]);
+      await adopt('left', 'left-1');
+      rewHolds([LEFT_1]);
+      const result = await adopt('left', 'left-1');
+
+      expect(result.status).toBe('success');
+      expect(result.data?.measurements).toHaveLength(1);
+    });
+
+    it('records both channels when two adopts overlap', async () => {
+      mockClient.listMeasurements.mockReset();
+      mockClient.listMeasurements.mockResolvedValue([LEFT_1, RIGHT_1]);
+
+      const [left, right] = await Promise.all([adopt('left', 'left-1'), adopt('right', 'right-1')]);
+      expect(left.status).toBe('success');
+      expect(right.status).toBe('success');
+
+      const status = await executeApiMeasurementSession({ action: 'get_status', session_id: sessionId });
+      expect(status.data?.current_measurements?.left?.uuid).toBe('left-1');
+      expect(status.data?.current_measurements?.right?.uuid).toBe('right-1');
+      expect(status.data?.sequence_step).toBe('complete');
+    });
+
     it('rejects a UUID REW does not hold, and an adopt with nothing waiting', async () => {
       rewHolds([LEFT_1]);
       const unknown = await adopt('left', 'not-in-rew');
