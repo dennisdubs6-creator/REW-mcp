@@ -171,9 +171,11 @@ Analyzes the impulse response of a stored measurement to detect early reflection
       },
       "clarity_metrics": {
         "type": "object",
+        "description": "Early to late energy, from the decay above the noise floor (see Clarity Metrics). When it cannot be read: { status: \"not_measurable\", reason }",
         "properties": {
+          "status": { "type": "string", "enum": ["measured", "not_measurable"] },
           "c50_db": { "type": "number" },
-          "c80_db": { "type": "number" },
+          "c80_db": { "description": "A number, or { status: \"not_measurable\", reason } when the decay is too close to the noise at 80 ms" },
           "d50_percent": { "type": "number" },
           "assessment": { "type": "string" }
         }
@@ -339,6 +341,7 @@ IR is normalised
   },
   
   "clarity_metrics": {
+    "status": "measured",
     "c50_db": 12.5,
     "c80_db": 18.2,
     "d50_percent": 94.7,
@@ -519,49 +522,27 @@ For a reflection delayed by `t` seconds, `first_null_hz` is `1 / (2t)` and
 
 ### Clarity Metrics
 
-```python
-def calculate_clarity_metrics(ir_samples: list, 
-                               sample_rate: int,
-                               direct_sound_index: int) -> dict:
-    """
-    Calculate C50, C80, and D50 clarity metrics.
-    
-    C50 = 10 * log10(E_0-50ms / E_50ms-inf) [dB]
-    C80 = 10 * log10(E_0-80ms / E_80ms-inf) [dB]
-    D50 = E_0-50ms / E_total * 100 [%]
-    
-    Higher values indicate better clarity.
-    """
-    import numpy as np
-    
-    ir = np.array(ir_samples)
-    ir_squared = ir ** 2
-    
-    # Sample indices for time boundaries
-    samples_50ms = int(0.050 * sample_rate)
-    samples_80ms = int(0.080 * sample_rate)
-    
-    # Align to direct sound
-    start = direct_sound_index
-    
-    # Energy calculations
-    e_0_50 = np.sum(ir_squared[start:start + samples_50ms])
-    e_0_80 = np.sum(ir_squared[start:start + samples_80ms])
-    e_50_inf = np.sum(ir_squared[start + samples_50ms:])
-    e_80_inf = np.sum(ir_squared[start + samples_80ms:])
-    e_total = np.sum(ir_squared[start:])
-    
-    # Calculate metrics
-    c50 = 10 * np.log10(e_0_50 / e_50_inf) if e_50_inf > 0 else float('inf')
-    c80 = 10 * np.log10(e_0_80 / e_80_inf) if e_80_inf > 0 else float('inf')
-    d50 = (e_0_50 / e_total) * 100 if e_total > 0 else 0
-    
-    return {
-        'c50_db': round(c50, 1),
-        'c80_db': round(c80, 1),
-        'd50_percent': round(d50, 1)
-    }
-```
+C50 and C80 are the energy in the first 50 or 80 ms after the peak over the
+energy after it, in dB; D50 is the energy in the first 50 ms as a percentage of
+the whole. They are read off the same decay curve as the decay times
+([analyze-decay.md](analyze-decay.md)): the noise is subtracted, and the
+integration stops where the decay meets the noise floor. Summed to the end of a
+long response, the noise tail would count as late energy and a dry room would
+read as a reverberant one.
+
+A window is measurable when the decay falls at least another 10 dB between the
+window's end and the point where it meets the noise floor (or the response
+ends), so at most a tenth of the late energy is extrapolated. On synthetic rooms
+(0.1-1.5 s, noise at -60 to -30 dB) such figures were within 0.5 dB of the
+noise-free ones. Otherwise:
+
+- `clarity_metrics` is `{ "status": "not_measurable", "reason" }` when 50 ms
+  fails that test, or no decay stands above the noise;
+- `c80_db` alone is `{ "status": "not_measurable", "reason" }` when only 80 ms
+  fails it. The assessment then rests on C50, which C80 is never below.
+
+Either adds a `not_measurable` limitation, and `primary_issues` never lists low
+clarity from a figure that is not measurable.
 
 ### Band-limited measurements (e.g. a sub)
 

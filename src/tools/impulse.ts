@@ -111,7 +111,8 @@ export interface ImpulseResult extends GuardrailFields {
     };
     expected_audible_effect: string;
   };
-  clarity_metrics: ClarityMetrics;
+  /** From the decay above the noise floor; not measurable when the response does not show enough of it. */
+  clarity_metrics: ClarityMetrics | NotMeasurable;
   summary: {
     primary_issues: string[];
     reflection_quality: 'excellent' | 'good' | 'acceptable' | 'needs_improvement' | 'poor';
@@ -128,10 +129,13 @@ export interface ImpulseResult extends GuardrailFields {
 function impulseGaps(
   bandLimitedNote: string | undefined,
   reflectionCount: number,
-  placement: PlacementResolution
+  placement: PlacementResolution,
+  clarity: ClarityMetrics | NotMeasurable
 ): ConfidenceLimitation[] {
   const gaps: ConfidenceLimitation[] = [];
   if (bandLimitedNote) gaps.push(limitation('band_limited_reflection_search', bandLimitedNote));
+  if (clarity.status === 'not_measurable') gaps.push(limitation('not_measurable', `Clarity (C50, C80, D50): ${clarity.reason}`));
+  else if (typeof clarity.c80_db !== 'number') gaps.push(limitation('not_measurable', `C80: ${clarity.c80_db.reason}`));
   if (placement.status === 'not_used') gaps.push(placement.limitation);
   if (reflectionCount > 0 && placement.status !== 'used') {
     const why = placement.status === 'not_given'
@@ -343,7 +347,7 @@ export async function executeImpulse(input: ImpulseInput, speakerId?: SpeakerId)
     if (significantReflections.length > 2) {
       primaryIssues.push(`Multiple significant reflections (${significantReflections.length})`);
     }
-    if (clarityMetrics.c50_db < 0) {
+    if (clarityMetrics.status === 'measured' && clarityMetrics.c50_db < 0) {
       primaryIssues.push('Low clarity (C50 < 0 dB)');
     }
     
@@ -418,7 +422,7 @@ export async function executeImpulse(input: ImpulseInput, speakerId?: SpeakerId)
         impulseResponses: [measurement],
         roomPositions: positionsEvidence(placement),
         scannedSurfaces: scannedM !== undefined,
-        gaps: impulseGaps(searchNote, enhancedReflections.length, placement)
+        gaps: impulseGaps(searchNote, enhancedReflections.length, placement, clarityMetrics)
       })
     };
     

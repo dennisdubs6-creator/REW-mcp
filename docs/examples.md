@@ -527,6 +527,7 @@ Illustrative values for a response with two strong early reflections (the second
     "expected_audible_effect": "Mild coloration possible"
   },
   "clarity_metrics": {
+    "status": "measured",
     "c50_db": 8.5,
     "c80_db": 14.4,
     "d50_percent": 87.7,

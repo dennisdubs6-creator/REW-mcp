@@ -2532,7 +2532,15 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
         ]
       },
       "clarity_metrics": {
-        "$ref": "#/$defs/ClarityMetrics"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/NotMeasurable"
+          },
+          {
+            "$ref": "#/$defs/ClarityMetrics"
+          }
+        ],
+        "description": "From the decay above the noise floor; not measurable when the response does not show enough of it."
       },
       "summary": {
         "type": "object",
@@ -2614,11 +2622,22 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
       "ClarityMetrics": {
         "type": "object",
         "properties": {
+          "status": {
+            "const": "measured"
+          },
           "c50_db": {
             "type": "number"
           },
           "c80_db": {
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "$ref": "#/$defs/NotMeasurable"
+              }
+            ],
+            "description": "Not measurable when the decay is too close to the noise at 80 ms; never below `c50_db`."
           },
           "d50_percent": {
             "type": "number"
@@ -2628,6 +2647,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           }
         },
         "required": [
+          "status",
           "c50_db",
           "c80_db",
           "d50_percent",
