@@ -1065,7 +1065,7 @@ function evaluateExperimentAction(input: OptimizeRoomInput): ToolResponse<Evalua
  * Check overall progress toward target criteria.
  *
  * Evaluates zone-based success criteria:
- * - smoothness (40-200 Hz band range)
+ * - smoothness (40-200 Hz band range, max − min)
  * - L/R balance (needs both left and right measurements)
  * - sub integration (mains + sub summed with phase; needs a sub with phase data)
  *

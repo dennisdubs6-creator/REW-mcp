@@ -123,7 +123,10 @@ export function worstSeverity(severities: Severity[]): Severity {
   );
 }
 
-/** The ±dB tolerance the optimisation workflow aims for. */
+/**
+ * The tolerance the optimisation workflow aims for, dB. For bass smoothness it
+ * is a band range (max − min, `SMOOTHNESS_RANGE_DB.good`), not ± about a mean.
+ */
 export const TARGET_TOLERANCE_DB = 3;
 
 // ============================================================================
