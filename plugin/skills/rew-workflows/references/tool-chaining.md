@@ -522,10 +522,10 @@ Returns the current sequence step, all measurement UUIDs, and metadata. Use this
 ### Tracking Recommendations
 
 ```
-Read resource: recommendations://<session_id>
+Read resource: recommendations://<setup_label>
 ```
 
-Returns active recommendations from the most recent analysis. Use this to recall what was recommended without re-running `analyze_room`.
+Returns the optimisation journal for that setup (`default` unless a `setup_label` was passed to `rew_optimize_room`): open recommendations, and attempts with what was changed and how each went. Use it to recall what was tried, also after a restart when `REW_MCP_DATA_DIR` is set.
 
 ### Accessing Measurement Data
 

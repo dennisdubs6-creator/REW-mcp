@@ -15,18 +15,24 @@ import {
 // Session list is accessed via listSessionResources from session-resource.js
 import { readSessionResource, listSessionResources } from './session-resource.js';
 import { readMeasurementResource } from './measurement-resource.js';
-import { readRecommendationsResource } from './recommendations-resource.js';
+import { readRecommendationsResource, listRecommendationResources } from './recommendations-resource.js';
 import { readHistoryResource } from './history-resource.js';
 
 /**
  * Register all resources with the MCP server
  */
 export function registerResources(server: Server): void {
-  // List resources handler - returns dynamic list of active session resources
+  // List resources handler - active sessions, and the journal of each setup
   server.setRequestHandler(ListResourcesRequestSchema, async () => {
-    const sessionResources = listSessionResources();
+    let journalResources: ReturnType<typeof listRecommendationResources> = [];
+    try {
+      journalResources = listRecommendationResources();
+    } catch {
+      // An unreadable journal file must not hide the session resources
+    }
+
     return {
-      resources: sessionResources,
+      resources: [...listSessionResources(), ...journalResources],
     };
   });
 
@@ -47,9 +53,9 @@ export function registerResources(server: Server): void {
           mimeType: 'application/json',
         },
         {
-          uriTemplate: 'recommendations://{session_id}',
-          name: 'Session Recommendations',
-          description: 'Access recommendations for a measurement session',
+          uriTemplate: 'recommendations://{setup_label}',
+          name: 'Optimisation Journal',
+          description: 'Recommendations made for a room setup, what was changed and how each attempt went (setup_label as passed to rew_optimize_room; "default" when none was)',
           mimeType: 'application/json',
         },
         {

@@ -39,6 +39,17 @@ import {
 } from './room-dimensions.js';
 import type { IssueInput } from '../interpretation/types.js';
 import type { PlacementRecommendation } from '../optimization/types.js';
+import type { StoredMeasurement } from '../types/index.js';
+import {
+  DEFAULT_SETUP,
+  journalStatus,
+  openRecommendation,
+  earlierAttempts,
+  getEntry,
+  recordOutcome,
+  type JournalEntry,
+  type JournalMeasurementRef
+} from '../journal/index.js';
 
 // ============================================================================
 // Input Schema
@@ -54,11 +65,21 @@ export const OptimizeRoomInputSchema = z.object({
 
   // For validation action
   pre_measurement_id: z.string().optional()
-    .describe('Pre-adjustment measurement for validation'),
+    .describe('Pre-adjustment measurement for validation. May be omitted with recommendation_id: the measurement the recommendation was made from is used.'),
   target_frequency_hz: z.number().optional()
-    .describe('Frequency of issue being validated'),
+    .describe('Frequency of issue being validated. May be omitted with recommendation_id.'),
   target_category: z.string().optional()
-    .describe('Category of issue being validated, as reported by get_recommendation (peak, room_modes, null, sbir, sbir_candidate, sub_integration, lr_symmetry)'),
+    .describe('Category of issue being validated, as reported by get_recommendation (peak, room_modes, null, sbir, sbir_candidate, sub_integration, lr_symmetry). May be omitted with recommendation_id.'),
+  recommendation_id: z.string().optional()
+    .describe('validate_adjustment: the recommendation_id get_recommendation returned. Records this attempt and its result in the journal.'),
+  change_made: z.string().max(500).optional()
+    .describe('validate_adjustment: what was physically changed, in a sentence (e.g. "moved left monitor 15 cm away from the back wall"). Kept in the journal with the result.'),
+
+  // Journal scope
+  setup_label: z.string().min(1).max(80).optional()
+    .describe('Names the room setup the journal files recommendations and attempts under (default "default"). Change it when the room or speaker layout changes, so attempts from the old layout are not shown against the new one.'),
+  channel: z.enum(['left', 'right', 'sub', 'combined']).optional()
+    .describe('Which speaker measurement_id is of. Keeps left and right attempts apart in the journal.'),
 
   // For recommendation and progress
   session_id: z.string().optional()
@@ -81,14 +102,39 @@ export type OptimizeRoomInput = z.infer<typeof OptimizeRoomInputSchema>;
 // Output Types
 // ============================================================================
 
+/** An earlier try at the same issue in the same setup, and how it went. */
+export interface EarlierAttempt {
+  recommendation_id: string;
+  date: string;
+  action: string;
+  change_made?: string;
+  improvement_type: string;
+  summary: string;
+}
+
+export interface JournalNote {
+  /** Whether the journal outlives this server process */
+  persisted: boolean;
+  path?: string;
+  hint?: string;
+  error?: string;
+}
+
 export interface GetRecommendationResult {
   recommendation: PlacementRecommendation;
   priority_rank: number;
   total_issues: number;
   next_steps: string;
+  /** Pass this to validate_adjustment so the attempt and its result are recorded */
+  recommendation_id?: string;
+  /** What was tried before for this issue in this setup. Shown for context; it does not change the advice. */
+  earlier_attempts?: EarlierAttempt[];
+  journal?: JournalNote;
 }
 
-export type ValidateAdjustmentResult = ValidationResult;
+export type ValidateAdjustmentResult = ValidationResult & {
+  journal?: JournalNote & { recorded: boolean; recommendation_id?: string; reason?: string };
+};
 
 export type CheckProgressResult = SuccessCriteriaResult;
 
@@ -308,15 +354,75 @@ async function getRecommendation(
 
   tuiEventBus.emit('optimization:recommendation', recommendation);
 
+  // Journal: what was tried before for this issue, and an ID for this recommendation
+  const setup = input.setup_label ?? DEFAULT_SETUP;
+  let journal: Pick<GetRecommendationResult, 'recommendation_id' | 'earlier_attempts' | 'journal'>;
+  try {
+    const issue = {
+      category: recommendation.issue_category,
+      frequency_hz: recommendation.issue_frequency_hz,
+      severity: recommendation.issue_severity,
+      description: topIssue.issue
+    };
+    const attempts = earlierAttempts(setup, input.channel, issue);
+    const entry = openRecommendation({
+      setup,
+      channel: input.channel,
+      measurement: measurementRef(measurement),
+      issue,
+      recommendation: {
+        element: recommendation.element,
+        action: recommendation.action,
+        confidence: recommendation.confidence
+      }
+    });
+
+    journal = {
+      recommendation_id: entry.id,
+      earlier_attempts: attempts.map(describeAttempt),
+      journal: journalNote()
+    };
+  } catch (error) {
+    // The journal is a record, not a dependency: the advice stands without it
+    journal = { journal: { persisted: false, error: error instanceof Error ? error.message : 'Journal unavailable' } };
+  }
+
   return {
     status: 'success',
     data: {
       recommendation,
       priority_rank: 1,
       total_issues: allIssues.length,
-      next_steps: nextSteps(topIssue)
+      next_steps: nextSteps(topIssue),
+      ...journal
     }
   };
+}
+
+function measurementRef(measurement: StoredMeasurement): JournalMeasurementRef {
+  return {
+    id: measurement.id,
+    rew_uuid: measurement.rew_uuid,
+    name: measurement.parsed_file_metadata?.measurement_name
+  };
+}
+
+function describeAttempt(entry: JournalEntry): EarlierAttempt {
+  return {
+    recommendation_id: entry.id,
+    date: entry.outcome!.recorded_at,
+    action: entry.recommendation.action,
+    change_made: entry.outcome!.change_made,
+    improvement_type: entry.outcome!.improvement_type,
+    summary: entry.outcome!.summary
+  };
+}
+
+function journalNote(): JournalNote {
+  const status = journalStatus();
+  return status.persisted
+    ? status
+    : { persisted: false, hint: 'Kept for this server run only. Set REW_MCP_DATA_DIR to a directory to keep the journal across restarts.' };
 }
 
 /**
@@ -334,7 +440,7 @@ function nextSteps(issue: IssueInput | ResponseIssue): string {
     return 'Nothing to move yet. Do the check described in the action, then call get_recommendation again with the measured speaker_boundary_distances; it will then either name the boundary to act on or treat this as a room mode dip.';
   }
 
-  return 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.';
+  return 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped. Pass the recommendation_id and a change_made note saying what was moved, so the attempt is recorded.';
 }
 
 // ============================================================================
@@ -353,42 +459,58 @@ function nextSteps(issue: IssueInput | ResponseIssue): string {
 async function validateAdjustmentAction(
   input: OptimizeRoomInput
 ): Promise<ToolResponse<ValidateAdjustmentResult>> {
+  // With a recommendation_id, what was recommended (and from which measurement)
+  // is already known
+  let entry: JournalEntry | undefined;
+  let journalError: string | undefined;
+  if (input.recommendation_id) {
+    try {
+      entry = getEntry(input.recommendation_id);
+    } catch (error) {
+      journalError = error instanceof Error ? error.message : 'Journal unavailable';
+    }
+  }
+
+  const preMeasurementId = input.pre_measurement_id ?? entry?.measurement.id;
+  const targetCategory = input.target_category ?? entry?.issue.category;
+  const targetFrequencyHz = input.target_frequency_hz ?? entry?.issue.frequency_hz;
+
   // Validate required parameters
-  if (!input.pre_measurement_id) {
+  if (!preMeasurementId) {
     return {
       status: 'error',
       error_type: 'validation_error',
-      message: 'validate_adjustment action requires pre_measurement_id parameter'
+      message: 'validate_adjustment action requires pre_measurement_id parameter (or a recommendation_id the journal knows)'
     };
   }
 
   // The frequency matters for a peak or a null only; an L/R or sub
   // recommendation reports issue_frequency_hz 0 and is validated without one
-  if (!input.target_category) {
+  if (!targetCategory) {
     return {
       status: 'error',
       error_type: 'validation_error',
-      message: 'validate_adjustment action requires target_category (the issue_category of the recommendation)'
+      message: 'validate_adjustment action requires target_category (the issue_category of the recommendation), or a recommendation_id the journal knows'
     };
   }
 
-  if (needsTargetFrequency(input.target_category) && !input.target_frequency_hz) {
+  if (needsTargetFrequency(targetCategory) && !targetFrequencyHz) {
     return {
       status: 'error',
       error_type: 'validation_error',
-      message: `validate_adjustment action requires target_frequency_hz for a ${input.target_category} issue (the issue_frequency_hz of the recommendation)`
+      message: `validate_adjustment action requires target_frequency_hz for a ${targetCategory} issue (the issue_frequency_hz of the recommendation)`
     };
   }
 
   // Get measurements
-  const preMeasurement = await resolveMeasurement(input.pre_measurement_id);
+  const preMeasurement = await resolveMeasurement(preMeasurementId);
   const postMeasurement = await resolveMeasurement(input.measurement_id);
 
   if (!preMeasurement) {
     return {
       status: 'error',
       error_type: 'measurement_not_found',
-      message: `Pre-adjustment measurement '${input.pre_measurement_id}' not found`
+      message: `Pre-adjustment measurement '${preMeasurementId}' not found`
     };
   }
 
@@ -402,8 +524,8 @@ async function validateAdjustmentAction(
 
   // Validate the adjustment
   const targetIssue: TargetIssue = {
-    frequency_hz: input.target_frequency_hz ?? 0,
-    category: input.target_category
+    frequency_hz: targetFrequencyHz ?? 0,
+    category: targetCategory
   };
 
   const validationResult = validateAdjustment(
@@ -416,8 +538,51 @@ async function validateAdjustmentAction(
 
   return {
     status: 'success',
-    data: validationResult
+    data: {
+      ...validationResult,
+      journal: recordAttempt(input, entry, journalError, preMeasurement, postMeasurement, validationResult)
+    }
   };
+}
+
+/**
+ * Write the attempt and its result to the journal, and say whether that happened.
+ */
+function recordAttempt(
+  input: OptimizeRoomInput,
+  entry: JournalEntry | undefined,
+  journalError: string | undefined,
+  preMeasurement: StoredMeasurement,
+  postMeasurement: StoredMeasurement,
+  result: ValidationResult
+): ValidateAdjustmentResult['journal'] {
+  if (!input.recommendation_id) {
+    return { ...journalNote(), recorded: false, reason: 'No recommendation_id was given, so this attempt is not in the journal.' };
+  }
+
+  if (journalError) {
+    return { persisted: false, recorded: false, recommendation_id: input.recommendation_id, error: journalError };
+  }
+
+  if (!entry) {
+    return { ...journalNote(), recorded: false, recommendation_id: input.recommendation_id, reason: `The journal has no recommendation ${input.recommendation_id}.` };
+  }
+
+  try {
+    recordOutcome(entry.id, {
+      change_made: input.change_made,
+      before: measurementRef(preMeasurement),
+      after: measurementRef(postMeasurement),
+      improvement_type: result.improvement_type,
+      pre_value_db: result.pre_value_db,
+      post_value_db: result.post_value_db,
+      summary: result.summary
+    });
+  } catch (error) {
+    return { persisted: false, recorded: false, recommendation_id: entry.id, error: error instanceof Error ? error.message : 'Journal unavailable' };
+  }
+
+  return { ...journalNote(), recorded: true, recommendation_id: entry.id };
 }
 
 // ============================================================================

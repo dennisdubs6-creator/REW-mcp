@@ -1,47 +1,62 @@
 /**
  * Recommendations Resource Handler
  *
- * Provides read access to session recommendations via MCP Resources.
- * URI scheme: recommendations://{session_id}
+ * The optimisation journal for one setup: what was recommended, what was then
+ * changed, and how the re-measurement came out. It needs no live session, so
+ * it is readable after a restart (when REW_MCP_DATA_DIR is set).
+ *
+ * URI scheme: recommendations://{setup_label}
  */
 
-import { getSession, type SessionState } from '../session/index.js';
+import {
+  journalStatus,
+  listEntries,
+  listSetups,
+  type JournalEntry
+} from '../journal/index.js';
 
-/**
- * Recommendations resource data format
- */
 export interface RecommendationsResourceData {
-  session_id: string;
-  current_recommendation: null;
-  tried_recommendations: [];
-  validation_status: null;
+  setup: string;
+  /** Whether the journal outlives the server process */
+  persisted: boolean;
+  path?: string;
+  /** Recommendations with no recorded result yet */
+  open: JournalEntry[];
+  /** Recommendations with what was changed and how it went, oldest first */
+  attempts: JournalEntry[];
 }
 
 /**
- * Read recommendations for a session
+ * Read the journal for a setup. A setup nothing has been recorded for yet is
+ * empty, not an error.
  *
- * Note: Full recommendation tracking would require extending session state.
- * This returns a placeholder structure for the resource protocol.
- *
- * @param sessionId - Session UUID
- * @returns Recommendations placeholder structure
- * @throws Error with code -32002 if session not found
+ * @param setupLabel - Setup label as it appears in the URI
  */
-export function readRecommendationsResource(sessionId: string): RecommendationsResourceData {
-  let session: SessionState;
-  try {
-    session = getSession(sessionId);
-  } catch {
-    const error = new Error(`Session not found: ${sessionId}`);
-    (error as any).code = -32002;
-    throw error;
-  }
+export function readRecommendationsResource(setupLabel: string): RecommendationsResourceData {
+  const setup = decodeURIComponent(setupLabel);
+  const entries = listEntries(setup);
 
-  // Placeholder structure - full recommendation tracking is out of scope
   return {
-    session_id: session.session_id,
-    current_recommendation: null,
-    tried_recommendations: [],
-    validation_status: null,
+    setup,
+    ...journalStatus(),
+    open: entries.filter(entry => !entry.outcome),
+    attempts: entries.filter(entry => entry.outcome)
   };
+}
+
+/**
+ * One resource per setup the journal holds
+ */
+export function listRecommendationResources(): Array<{
+  uri: string;
+  name: string;
+  description: string;
+  mimeType: string;
+}> {
+  return listSetups().map(setup => ({
+    uri: `recommendations://${encodeURIComponent(setup)}`,
+    name: `Optimisation journal: ${setup}`,
+    description: `Recommendations, what was changed and how it went, for the setup "${setup}"`,
+    mimeType: 'application/json',
+  }));
 }

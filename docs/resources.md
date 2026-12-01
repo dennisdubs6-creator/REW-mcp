@@ -42,7 +42,7 @@ The server advertises these templates:
 |--------------|---------|
 | `session://{session_id}` | Session state and measurement progress |
 | `measurement://{measurement_id}` | Stored measurement data and metadata |
-| `recommendations://{session_id}` | Optimization recommendations for a session |
+| `recommendations://{setup_label}` | Optimisation journal for a setup |
 | `history://{session_id}` | Measurement history and summaries for a session |
 
 ## Resource Payloads
@@ -90,9 +90,11 @@ Returns stored frequency-response data and metadata for a measurement created th
 }
 ```
 
-### `recommendations://{session_id}`
+### `recommendations://{setup_label}`
 
-Returns recommendation state for a session-driven optimization workflow.
+Returns the optimisation journal for a setup: `open` recommendations that have no recorded result yet, and `attempts`, each with the recommendation, what was changed (`change_made`), the before and after measurements and the validation result. `setup_label` is the label passed to `rew_optimize_room` (`default` when none was). It needs no live session.
+
+The journal is kept in memory. Set the `REW_MCP_DATA_DIR` environment variable to a directory to also keep it in `journal.json` there, so it is still readable after the server restarts.
 
 ### `history://{session_id}`
 
