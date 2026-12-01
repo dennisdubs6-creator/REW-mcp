@@ -130,7 +130,7 @@ rew_api_measurement_session({
 
 Returns `sequence_step: "measuring_left"`, `next_step: "measuring_right"`, and the new measurement in the `measurements` array (`uuid`, `name`, `channel`, `timestamp`). The `uuid` is REW's measurement UUID; the data stays in REW until it is fetched (see Analysis Chain).
 
-On 403 error: REW Pro license required. Cannot proceed with automated measurements. Inform user and suggest manual measurement in REW.
+On 403 error: REW Pro license required. Go on with `rew_api_capture` and the same `session_id`: the user presses Measure in REW.
 
 ### Measure Right
 
@@ -400,7 +400,7 @@ When `should_stop` is true, every measured criterion is in the "good" zone. Furt
 [User makes adjustment]
   |
   v
-[api_measurement_session: measure] -> capture new data
+[api_capture, or with REW Pro api_measurement_session: measure] -> capture new data
   |
   v
 [api_get_measurement: measurement_uuid] -> load it into the server
@@ -487,7 +487,7 @@ Recovery:
 Symptom: `measure` action returns error.
 
 Recovery by error type:
-- `license_error` (403): REW Pro required. Cannot work around. Inform user.
+- `license_error` (403): REW Pro required for sweeps the server starts. Use `rew_api_capture` instead: the user presses Measure in REW.
 - `api_error`: check REW is not busy (close any modal dialogs). Retry once.
 - `connection_error`: re-connect (see above).
 - Measurement captured but data looks wrong (flat line, noise floor only): check mic connection, input device selection, and input levels.

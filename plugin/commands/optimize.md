@@ -35,10 +35,10 @@ Tell the user to make this single physical change now. Wait for them to confirm 
 
 After the user confirms the change, guide a re-measurement:
 
-1. Call `rew_api_check_levels` to verify the mic is still getting good signal. If levels have changed (e.g., mic was bumped), address before proceeding.
-2. Call `rew_api_measurement_session` with action `measure` for the relevant channel(s). At minimum, re-measure the channel affected by the change.
-3. Call `rew_api_measurement_session` with action `get_status` to confirm the new measurement was captured.
-4. Load the new measurement with `rew_api_get_measurement` (its UUID from the session's `measurements`) so the optimisation tools can read it.
+1. Ask whether the mic position, preamp gain and monitor level are as they were. Do not judge the gain with nothing playing: `rew_api_check_levels` then reports `NO_TEST_SIGNAL`, the room's noise. If something did change, set the level again as in Step 4 of `/rew-mcp-toolkit:calibrate` (it plays pink noise: tell the user first) and check it while the noise plays.
+2. Re-measure the relevant channel(s), at minimum the one affected by the change. A sweep plays at REW's measurement level: tell the user first.
+   - Without REW Pro (or if they are not sure), `rew_api_capture` with the `session_id`: `arm` with `channel`, have the user route that speaker and press Measure in REW, `wait` (call it again while it answers `waiting`), ask which speaker they heard (do not assume it), then `confirm` with the `measurement_uuid`, their answer in `speaker_played`, and a `condition` that names the change. It loads the measurement: use `recorded.measurement_id`.
+   - With REW Pro, `rew_api_measurement_session` with action `measure`, then `get_status` to confirm it was captured, then load it with `rew_api_get_measurement` (its UUID from the session's `measurements`). On `license_error`, use `rew_api_capture` with the same `session_id`.
 
 ### 3. Validate Adjustment
 
@@ -69,7 +69,7 @@ When `after_feature.detected` is false, no feature is detected near the original
 Call `rew_optimize_room` with action `check_progress` and the latest measurement ID.
 
 Present the progress assessment:
-- Smoothness zone (how close to the +/-3 dB target)
+- Smoothness zone (40-200 Hz range, max - min: good at 3 dB or less, acceptable at 5 dB or less)
 - L/R balance status (needs both left and right measurements)
 - Sub integration status (needs a sub measurement with phase data)
 - Any criteria listed in `criteria_not_measured`, with their `reason`: say they were not measured, not that they passed

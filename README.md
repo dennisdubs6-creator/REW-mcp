@@ -36,7 +36,7 @@ REW MCP Server lets an LLM control Room EQ Wizard, analyze your measurements, an
 - **Placement optimization** — One change at a time, measure after each, and a verdict per feature: improved, unchanged (under 1 dB, or twice the measured repeatability), worsened, or moved
 - **Works with free REW** — You press Measure in REW; the server finds the sweep, asks which speaker played, and checks it. REW Pro is needed only for sweeps the assistant starts itself
 - **Web app** — The same measurements in your browser: the response drawn, the room, the checkup's findings and the check of a change, on your computer only. See [web app](docs/web-app.md)
-- **31 MCP tools** — Offline analysis plus control of REW's API: measurements, signal generator, SPL meter, RTA, EQ, and more
+- **32 MCP tools** — Offline analysis plus control of REW's API: measurements, signal generator, SPL meter, RTA, EQ, and more
 
 ---
 
@@ -123,6 +123,7 @@ Environment variables, set in the server's environment (the `env` object of the 
 | `REW_MAX_LEVEL_DBFS` | Sets the cap on sweep and generator levels, in dBFS (default -12, never above 0) |
 | `REW_NOTEBOOK_DIR` | Turns the room notebook on and says where it is kept: an absolute path. Without it the server writes nothing to disk, except the page `rew_room_scan` puts next to a scan |
 | `REW_ALLOW_REMOTE_HOST=1` | Lets `rew_api_connect` reach a REW that is not on 127.0.0.1, localhost or ::1 |
+| `REW_TUI_PORT` | The port of 127.0.0.1 the server sends its events on for the terminal dashboard (`rew-mcp-tui`); default 52380. Give `rew-mcp-tui` the same value, in its environment or as `--port` |
 | `REW_WEB_PORT` | Turns the [web app](#web-app) on beside the MCP server, on this port of 127.0.0.1 (for example 52381). Without it the server serves no page. `rew-mcp web` uses it as its default port |
 
 ---

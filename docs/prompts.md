@@ -24,7 +24,7 @@ The server exposes four prompts:
 
 ### rew_calibration_full
 
-Complete studio calibration: gain staging, L/R/Sub measurement, room analysis and optimization guidance. Returns one user message with objectives, pause/autonomy guidance, session management and the one-change-at-a-time method.
+Complete studio calibration: gain staging, L/R/Sub measurement, room analysis and optimization guidance. Measures with `rew_api_capture` (free REW: you press Measure) or, with REW Pro, the session tool; then `rew_checkup`. Returns one user message with objectives, pause/autonomy guidance, session management and the one-change-at-a-time method.
 
 ### rew_gain_staging
 
@@ -36,9 +36,9 @@ Guided L/R/Sub measurement for an existing session (`rew_api_measurement_session
 
 ### rew_optimization_workflow
 
-Iterative placement optimization with measurement validation (`rew_analyze_room`, then `rew_optimize_room` get_recommendation / validate_adjustment / check_progress). The first message embeds the session state, including each measurement's REW `uuid`, as a `session://{session_id}` resource. Fails if the session does not exist or has no measurements.
+Iterative placement optimization with measurement validation (`rew_checkup` and `rew_analyze_room`, then `rew_optimize_room` get_recommendation / validate_adjustment / check_progress). The first message embeds the session state, including each measurement's REW `uuid`, as a `session://{session_id}` resource. Fails if the session does not exist or has no measurements.
 
-Session measurements live in REW. Load each one into the server with `rew_api_get_measurement` (`measurement_uuid`) before analysis; the analysis and optimisation tools then accept that UUID or the returned `measurement_id`.
+Session measurements live in REW. One taken with `rew_api_capture` is loaded already; load every other one into the server with `rew_api_get_measurement` (`measurement_uuid`) before analysis; the analysis and optimisation tools then accept that UUID or the returned `measurement_id`.
 
 ## Usage Examples
 

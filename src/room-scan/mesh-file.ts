@@ -91,7 +91,9 @@ interface PlyElement { name: string; count: number; properties: Array<{ name: st
 function parsePly(data: Buffer): ScanMesh {
   const marker = data.indexOf('end_header');
   if (marker < 0 || !data.subarray(0, 3).equals(Buffer.from('ply'))) throw unreadable('PLY', 'it has no PLY header');
-  let body = data.indexOf(0x0a, marker) + 1;
+  const headerEnd = data.indexOf(0x0a, marker);
+  if (headerEnd < 0) throw unreadable('PLY', 'it is cut short or damaged');
+  let body = headerEnd + 1;
   let format = '';
   const elements: PlyElement[] = [];
   for (const line of data.subarray(0, marker).toString('latin1').split(/\r?\n/)) {
