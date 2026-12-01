@@ -582,13 +582,45 @@ describe('golden: validation', () => {
     }
   });
 
-  it('does not validate a peak across a hole in the data', () => {
-    const holed = F.filter(hz => hz < 70 || hz > 95);
-    const after = store('holed-peak', bumps([], holed), holed);
+  it('does not validate a peak across a hole in the data, however narrow', () => {
+    // The second hole is under a third of an octave and sits exactly on the peak
+    for (const hole of [[70, 95], [58, 67]]) {
+      const holed = F.filter(hz => hz < hole[0] || hz > hole[1]);
+      const after = store(`holed-peak-${hole[0]}`, bumps([peak(62)], holed), holed);
 
-    const result = validateAdjustment(measurement([peak(62)]), after, { frequency_hz: 62, category: 'peak' });
+      const result = validateAdjustment(measurement([peak(62)]), after, { frequency_hz: 62, category: 'peak' });
 
-    expect(result.improvement_type).toBe('not_validated');
+      expect(result.improvement_type).toBe('not_validated');
+      expect(result.summary).toContain('gap');
+    }
+  });
+
+  it('does not read a rise in the level around an untouched peak as the peak improving', () => {
+    const before = measurement([peak(100)]);
+    const band = (hz: number): boolean => hz >= 79 && hz <= 126;
+    // Same peak, same level in the band; everything around it 2 dB, then 10 dB, higher
+    const raised = (db: number): StoredMeasurement =>
+      store(`raised-${db}`, bumps([peak(100)], F).map((level, i) => band(F[i]) ? level : level + db), F);
+
+    const slightly = validateAdjustment(before, raised(2), { frequency_hz: 100, category: 'peak' });
+    expect(slightly.improvement_type).toBe('unchanged');
+    expect(slightly.post_value_db).toBeCloseTo(slightly.pre_value_db, 0);
+
+    const far = validateAdjustment(before, raised(10), { frequency_hz: 100, category: 'peak' });
+    expect(far.improvement_type).toBe('not_validated');
+    expect(far.summary).toContain('higher in the after measurement');
+  });
+
+  it('still sees a peak that barely stands out from its immediate surroundings', () => {
+    // After: no sharp peak any more, but a broad hump that is still well above the typical level
+    const result = validateAdjustment(
+      measurement([peak(62)]),
+      measurement([{ hz: 62, gainDb: 8, q: 2.5 }]),
+      { frequency_hz: 62, category: 'peak' }
+    );
+
+    expect(result.post_value_db).toBeGreaterThan(3);
+    expect(result.improvement_type).not.toBe('success');
   });
 
   it('ignores a peak elsewhere that was already there before', () => {

@@ -60,8 +60,18 @@ const SAME_FREQUENCY_TOLERANCE = 0.05;
 // Fewer points than this in a band cannot show a peak, a null or a spread
 const MIN_POINTS_IN_BAND = 3;
 
-// Neighbouring points further apart than this leave a hole in the data
+// Neighbouring points further apart than this leave a hole in the data,
+// however coarse the sampling
 const MAX_GAP_OCTAVES = 1 / 3;
+
+// A step this many times wider than the steps either side of it is a hole
+// in data of any density: two or more points are missing
+const MAX_STEP_RATIO = 2.5;
+
+// The typical level around the target may differ this much between the two
+// sweeps. Beyond it, either the sweep level or the response as a whole
+// changed, and a change in one peak or null cannot be separated from that.
+const MAX_REFERENCE_SHIFT_DB = 3;
 
 // The two sweeps have to cover the same range this far either side of the
 // target. Issues are located within one octave of it, and each is measured
@@ -176,10 +186,11 @@ function validateBandVariance(
  * 3 dB stronger than it was, is reported and keeps the result from being a
  * clean success.
  *
- * Every issue is measured against one fixed reference per sweep: the typical
- * (median) level within an octave of the target. Measured against its own
- * immediate surroundings instead, an untouched peak reads stronger the moment
- * its neighbour is removed.
+ * Every issue, before and after, is measured against one reference: the
+ * typical (median) level within an octave of the target in the before sweep.
+ * Measured against its own immediate surroundings instead, an untouched peak
+ * reads stronger the moment its neighbour is removed; measured against its own
+ * sweep's level, it reads smaller when the response around it rises.
  */
 function validatePeakOrNull(
   preMeasurement: StoredMeasurement,
@@ -231,9 +242,23 @@ function validatePeakOrNull(
     );
   }
 
+  // One reference level for both sweeps: the typical level within an octave of
+  // the target before the change. Each sweep against its own reference would
+  // read an untouched peak as smaller whenever the response around it rose.
+  const reference = typicalLevel(pre, nearby);
+  const referenceShift = typicalLevel(post, nearby) - reference;
+
+  if (Math.abs(referenceShift) > MAX_REFERENCE_SHIFT_DB) {
+    return notValidated(
+      metricName,
+      `${metricName} cannot be validated: the typical level within an octave of the target is ${Math.abs(referenceShift).toFixed(1)} dB ${referenceShift > 0 ? 'higher' : 'lower'} in the after measurement. Either the sweep level differs or the response changed as a whole; a change in this ${kind} cannot be separated from that.`,
+      'Re-measure at the same level as the before measurement. If the level was the same, the change moved the whole bass response: compare the two with rew_compare_measurements instead.'
+    );
+  }
+
   // Everything of this kind within an octave of the target, before and after
-  const before = locate(pre, kind, nearby);
-  const after = locate(post, kind, nearby);
+  const before = locate(pre, kind, nearby, reference);
+  const after = locate(post, kind, nearby, reference);
   const was = (issue: LocatedIssue): number =>
     strongest(before.filter(known => sameFrequency(known, issue)))?.magnitude_db ?? 0;
   // An issue now, that was none or clearly weaker before
@@ -316,28 +341,35 @@ function validatePeakOrNull(
 }
 
 /**
- * The peaks or nulls within a range, each with how far it stands from the
- * typical level of that range: the median, which a narrow peak or null does
- * not drag with it.
+ * The typical level of a response within a range: the median of its 1/12
+ * octave smoothed levels, which a narrow peak or null does not drag with it.
+ */
+function typicalLevel(fr: FrequencyResponseData, range: [number, number]): number {
+  const levels = smoothFractionalOctave(fr.frequencies_hz, fr.spl_db, 12)
+    .filter((_, i) => fr.frequencies_hz[i] >= range[0] && fr.frequencies_hz[i] <= range[1])
+    .sort((a, b) => a - b);
+  const middle = Math.floor(levels.length / 2);
+  return levels.length % 2 === 1 ? levels[middle] : (levels[middle - 1] + levels[middle]) / 2;
+}
+
+/**
+ * The peaks or nulls within a range, each with how far it stands from a
+ * reference level.
+ *
+ * Every local extreme is taken, with no threshold of the detector's own: its
+ * measure is against each extreme's immediate surroundings, and would drop a
+ * peak that sits on a broad rise yet stands well clear of the reference.
  */
 function locate(
   fr: FrequencyResponseData,
   kind: 'peak' | 'null',
-  range: [number, number]
+  range: [number, number],
+  reference: number
 ): LocatedIssue[] {
-  // The same smoothing detection applies, so levels here match the extremes it finds
-  const smoothed = smoothFractionalOctave(fr.frequencies_hz, fr.spl_db, 12);
-  const inRange = smoothed
-    .filter((_, i) => fr.frequencies_hz[i] >= range[0] && fr.frequencies_hz[i] <= range[1])
-    .sort((a, b) => a - b);
-  const middle = Math.floor(inRange.length / 2);
-  const typical = inRange.length % 2 === 1 ? inRange[middle] : (inRange[middle - 1] + inRange[middle]) / 2;
-
-  // Anything the detector sees as a local extreme, however slight
   const options = { min_frequency_hz: range[0], max_frequency_hz: range[1] };
   const extremes = kind === 'peak'
-    ? detectPeaks(fr, { ...options, threshold_db: 1 }).map(p => ({ frequency_hz: p.frequency_hz, magnitude_db: p.level_db - typical }))
-    : detectNulls(fr, { ...options, threshold_db: -1 }).map(n => ({ frequency_hz: n.frequency_hz, magnitude_db: typical - n.level_db }));
+    ? detectPeaks(fr, { ...options, threshold_db: -Infinity }).map(p => ({ frequency_hz: p.frequency_hz, magnitude_db: p.level_db - reference }))
+    : detectNulls(fr, { ...options, threshold_db: Infinity }).map(n => ({ frequency_hz: n.frequency_hz, magnitude_db: reference - n.level_db }));
 
   return extremes.filter(issue => issue.magnitude_db > 0);
 }
@@ -382,13 +414,17 @@ function spansBand(fr: FrequencyResponseData, band: [number, number]): boolean {
 }
 
 /**
- * Whether the part of a range a response covers has two neighbouring points
- * more than a third of an octave apart. A sweep does not; a file with a
- * stretch cut out does, and levels across the hole are simply absent.
+ * Whether the part of a range a response covers has a hole in it.
+ *
+ * A hole is a step between neighbouring points that is much wider than the
+ * steps either side of it (the sweep's own sampling, whatever its density), or
+ * wider than a third of an octave outright. A sweep has neither; a file with a
+ * stretch cut out has, and levels across the hole are simply absent.
  */
 function hasGap(fr: FrequencyResponseData, range: [number, number]): boolean {
   const { frequencies_hz } = fr;
   const widest = Math.pow(2, MAX_GAP_OCTAVES);
+  const step = (i: number): number => frequencies_hz[i] - frequencies_hz[i - 1];
 
   for (let i = 1; i < frequencies_hz.length; i++) {
     const from = frequencies_hz[i - 1];
@@ -396,6 +432,10 @@ function hasGap(fr: FrequencyResponseData, range: [number, number]): boolean {
     // Only steps that lie at least partly inside the range
     if (to <= range[0] || from >= range[1]) continue;
     if (to / from > widest) return true;
+
+    const neighbours = [i > 1 ? step(i - 1) : undefined, i < frequencies_hz.length - 1 ? step(i + 1) : undefined]
+      .filter((value): value is number => value !== undefined);
+    if (neighbours.length > 0 && step(i) > MAX_STEP_RATIO * Math.max(...neighbours)) return true;
   }
   return false;
 }
