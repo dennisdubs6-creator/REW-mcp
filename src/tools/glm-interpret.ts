@@ -115,6 +115,8 @@ export async function executeGLMInterpret(input: GLMInterpretInput): Promise<Too
           message: 'One or both measurements referenced by comparison_id are no longer in the store'
         };
       }
+      const unreadable = noFrequencyResponse(preMeasurement, 'Pre-GLM measurement') ?? noFrequencyResponse(postMeasurement);
+      if (unreadable) return unreadable;
 
       const glmComparison = compareGLMCalibration(preMeasurement, postMeasurement);
       return {
@@ -129,12 +131,16 @@ export async function executeGLMInterpret(input: GLMInterpretInput): Promise<Too
       if (!measurement) {
         return measurementNotFound(validated.measurement_id);
       }
+      const unreadable = noFrequencyResponse(measurement);
+      if (unreadable) return unreadable;
 
       if (validated.pre_measurement_id) {
         const preMeasurement = measurementStore.get(validated.pre_measurement_id);
         if (!preMeasurement) {
           return measurementNotFound(validated.pre_measurement_id, 'Pre-GLM measurement');
         }
+        const preUnreadable = noFrequencyResponse(preMeasurement, 'Pre-GLM measurement');
+        if (preUnreadable) return preUnreadable;
 
         const glmComparison = compareGLMCalibration(preMeasurement, measurement);
         return {
@@ -171,6 +177,21 @@ export async function executeGLMInterpret(input: GLMInterpretInput): Promise<Too
       message: error instanceof Error ? error.message : 'Unknown error'
     };
   }
+}
+
+/**
+ * The error for a measurement without a frequency response (an impulse-only
+ * import), or null. Its stored level figures are zeros, which would read as a
+ * flat, well-calibrated system.
+ */
+function noFrequencyResponse(measurement: StoredMeasurement, role = 'Measurement'): ToolResponse<never> | null {
+  if (measurement.frequency_response.frequencies_hz.length > 0) return null;
+  return {
+    status: 'error',
+    error_type: 'insufficient_data',
+    message: `${role} '${measurement.id}' has no frequency response, only an impulse response, so there are no levels to interpret`,
+    suggestion: 'Use a measurement with a frequency response: fetch it with rew_api_get_measurement, or load a frequency-response export with rew_ingest_measurement'
+  };
 }
 
 type ResidualAssessment = 'acceptable' | 'borderline' | 'concerning';

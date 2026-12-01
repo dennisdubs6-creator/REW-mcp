@@ -11,6 +11,7 @@ import {
   predictCombinedResponse,
   analyzeSubIntegration
 } from './sub-integration.js';
+import { interpretSubIntegration } from '../interpretation/sub-integration-interpret.js';
 import type { FrequencyResponseData } from '../types/index.js';
 
 // Helper to create test frequency response data
@@ -318,6 +319,138 @@ describe('Subwoofer Integration Analysis', () => {
       expect(typeof analysis.summation_prediction.current_dip_at_crossover_db).toBe('number');
       expect(typeof analysis.summation_prediction.predicted_dip_after_optimization_db).toBe('number');
       expect(typeof analysis.summation_prediction.improvement_db).toBe('number');
+    });
+  });
+
+  describe('outside the range both measurements cover', () => {
+    /** Level and phase on a 1/12-octave grid from `lowHz` to `highHz`. */
+    function trace(lowHz: number, highHz: number, levelDb: number, phase: (f: number) => number): FrequencyResponseData {
+      const freqs: number[] = [];
+      for (let f = lowHz; f <= highHz * 1.0001; f *= Math.pow(2, 1 / 12)) freqs.push(f);
+      return createTestFR(freqs, freqs.map(() => levelDb), freqs.map(phase));
+    }
+    const sub = trace(20, 60, 80, f => -f);
+    const mains = trace(125, 300, 80, f => 170 - 0.1 * f);
+
+    it('claims no phase, delay, polarity or summation when the traces do not overlap', () => {
+      const analysis = analyzeSubIntegration(mains, sub);
+
+      expect(analysis.crossover_analysis.phase_alignment_quality).toBe('cannot_assess');
+      expect(analysis.crossover_analysis.phase_at_crossover_mains_deg).toBeNull();
+      expect(analysis.crossover_analysis.phase_at_crossover_sub_deg).toBeNull();
+      expect(analysis.crossover_analysis.phase_difference_deg).toBeNull();
+      expect(analysis.crossover_analysis.overlap_range_hz).toBeNull();
+      expect(analysis.crossover_analysis.sub_rolloff_hz).toBeNull();
+      expect(analysis.crossover_analysis.mains_rolloff_hz).toBeNull();
+      for (const part of [analysis.timing_recommendations, analysis.polarity_recommendation, analysis.summation_prediction]) {
+        expect(part).toMatchObject({ status: 'cannot_assess', reason: expect.stringMatching(/sub.*20-\d+ Hz.*mains.*125-\d+ Hz/i) });
+      }
+      expect(analysis.confidence).toBe('low');
+    });
+
+    it('claims none at a given crossover only one of the traces covers', () => {
+      const wide = trace(20, 300, 80, f => -0.5 * f);
+
+      for (const analysis of [
+        analyzeSubIntegration(wide, sub, { crossover_hz: 80 }),
+        analyzeSubIntegration(mains, wide, { crossover_hz: 80 })
+      ]) {
+        expect(analysis.crossover_analysis.phase_difference_deg).toBeNull();
+        expect(analysis.timing_recommendations.status).toBe('cannot_assess');
+        expect(analysis.polarity_recommendation.status).toBe('cannot_assess');
+        expect(analysis.summation_prediction.status).toBe('cannot_assess');
+      }
+    });
+
+    it('offers no delay or polarity from the parts either', () => {
+      expect(calculateOptimalDelay(mains, sub, 86.6).status).toBe('cannot_assess');
+      expect(analyzePolarity(mains, sub, 86.6).status).toBe('cannot_assess');
+      expect(analyzeCrossover(mains, sub, 86.6).phase_alignment_quality).toBe('cannot_assess');
+    });
+
+    it('predicts a combined response only where both were measured', () => {
+      expect(predictCombinedResponse(mains, sub).frequencies_hz).toEqual([]);
+
+      const wide = trace(20, 300, 80, f => -0.5 * f);
+      const combined = predictCombinedResponse(wide, sub).frequencies_hz;
+      expect(combined.length).toBeGreaterThan(5);
+      expect(Math.max(...combined)).toBeLessThanOrEqual(Math.max(...sub.frequencies_hz));
+    });
+
+    it('still assesses a sub trace that stops above the crossover', () => {
+      const { mains: fullMains, sub: fullSub } = createAlignedPair(4);
+      const keep = fullSub.frequencies_hz.filter(f => f <= 200).length;
+      const shortSub = createTestFR(
+        fullSub.frequencies_hz.slice(0, keep), fullSub.spl_db.slice(0, keep), fullSub.phase_degrees.slice(0, keep)
+      );
+
+      const analysis = analyzeSubIntegration(fullMains, shortSub);
+
+      expect(analysis.timing_recommendations.status).toBe('assessed');
+      expect(analysis.summation_prediction.status).toBe('assessed');
+    });
+
+    it('gives no advice from traces that do not overlap', () => {
+      const interpreted = interpretSubIntegration(analyzeSubIntegration(mains, sub));
+
+      expect(interpreted.severity).toBe('cannot_assess');
+      expect(interpreted.recommendations).toEqual([]);
+      expect(interpreted.summary).toMatch(/Not measurable at the \d+ Hz crossover/);
+    });
+
+    it('predicts no dip when nothing either side of the crossover was measured by both', () => {
+      const analysis = analyzeSubIntegration(
+        trace(72, 300, 80, f => -0.5 * f), trace(20, 90, 80, f => -0.5 * f), { crossover_hz: 80 }
+      );
+
+      expect(analysis.crossover_analysis.phase_difference_deg).not.toBeNull();
+      expect(analysis.summation_prediction).toMatchObject({ status: 'cannot_assess', reason: expect.stringContaining('80 Hz') });
+    });
+
+    it('keeps the delay and polarity advice when only the dip could not be assessed', () => {
+      const phase = (f: number): number => -0.5 * f;
+      const analysis = analyzeSubIntegration(
+        trace(20, 300, 80, phase), trace(20, 300, 80, f => phase(f) - 360 * f * 0.003), { crossover_hz: 100 }
+      );
+      expect(analysis.timing_recommendations.status).toBe('assessed');
+      expect(analysis.polarity_recommendation.status).toBe('assessed');
+      const noDip = { ...analysis, summation_prediction: { status: 'cannot_assess' as const, reason: 'No points either side.' } };
+
+      const interpreted = interpretSubIntegration(noDip);
+
+      expect(interpreted.summary).not.toMatch(/Cannot assess phase alignment, polarity or delay/);
+      expect(interpreted.summary).toMatch(/dip.*not assessed.*No points either side/i);
+      expect(interpreted.recommendations.map(x => x.action).join(' ')).toMatch(/subwoofer delay/);
+    });
+
+    it('does not call an unassessed dip negligible', () => {
+      const phase = (f: number): number => -0.5 * f;
+      const aligned = analyzeSubIntegration(trace(20, 300, 80, phase), trace(20, 300, 80, phase), { crossover_hz: 80 });
+      expect(interpretSubIntegration(aligned).severity).toBe('negligible');
+
+      const noDip = { ...aligned, summation_prediction: { status: 'cannot_assess' as const, reason: 'No points either side.' } };
+      expect(interpretSubIntegration(noDip).severity).toBe('cannot_assess');
+    });
+
+    it('does not call an ambiguous delay with an unassessed dip negligible', () => {
+      const phase = (f: number): number => -0.5 * f;
+      const aligned = analyzeSubIntegration(trace(20, 300, 80, phase), trace(20, 300, 80, phase), { crossover_hz: 80 });
+      const interpreted = interpretSubIntegration({
+        ...aligned,
+        timing_recommendations: { status: 'ambiguous', reason: 'Two delays fit.', alternatives: [
+          { optimal_delay_ms: 0, adjustment_needed_ms: 0, invert_polarity: false, residual_phase_error_deg: 1 }
+        ] } as never,
+        summation_prediction: { status: 'cannot_assess', reason: 'No points either side.' }
+      });
+      expect(interpreted.severity).toBe('cannot_assess');
+      expect(interpreted.summary).toMatch(/dip.*not assessed/i);
+      expect(interpreted.recommendations).toHaveLength(1);
+    });
+
+    it('cannot assess an empty measurement', () => {
+      const analysis = analyzeSubIntegration(mains, createTestFR([], []));
+      expect(analysis.timing_recommendations.status).toBe('cannot_assess');
+      expect(analysis.warnings).toContain('No frequency data in sub measurement');
     });
   });
 });

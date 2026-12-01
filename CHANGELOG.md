@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: validating `lr_symmetry` is always `not_measurable`.** It was given one
+  channel, so it could log a left/right change as improved without comparing them.
+- `rew_optimize_room` calls a room well optimized only when left/right and sub
+  integration, if given, could be assessed. Left/right needs half the 40-200 Hz band
+  in both measurements.
+- Sub delay and polarity advice is kept when only the dip at the crossover could not
+  be assessed; a sub that ends one grid point short of 100 Hz is no longer refused.
+- A server told to stop stops the sound of its running call in REW. When the client
+  closes, running calls are finished first (30 s at most).
+- A failed reconnect to the REW that was connected ends that connection.
+- A sweep REW did not answer for in time says it may still be playing.
+- `rew_api_calibrate_spl` gives the step to advise as `advised_step_db`;
+  `adjustment_db` is the whole distance to the target.
+- A `REW_TUI_PORT` that is not a port falls back to the default.
 - **Breaking: `rew_compare_measurements` no longer gives `improvement_score`.**
   It was a count of bands scaled to 0-1; the verdict and the band counts say the
   same without reading as a measured quality.
@@ -24,6 +38,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   measurable.
 - A quiet `rew_api_check_levels` reading with REW's generator not playing is
   `NO_TEST_SIGNAL`: it neither blocks measurement nor advises more gain.
+- **Breaking: `rew_analyze_impulse` clarity is read above the noise floor.**
+  `clarity_metrics` has a `status`: it is `not_measurable` when the decay does not
+  stand far enough above the noise, and `c80_db` alone can be. The noise tail no
+  longer makes a dry room read as "Low clarity".
+- **Breaking: `rew_analyze_room` `lr_symmetry` no longer gives `asymmetry_score`
+  or `deviation_percentage`.** A percentage of a dB level means nothing. Bands the
+  channels do not share are listed in `bands_not_compared`, and a pair that shares
+  none is `cannot_assess`.
+- **`rew_analyze_impulse` names no surface without positions.** `likely_source` is
+  `Not identified` (`uncertain`) and the advice is to find the surface first, as
+  `rew_checkup` says; path length alone does not tell a desk from a wall.
+- **`rew_compare_to_target` grades the largest deviation**, per band and overall,
+  so swings that cancel on average are not `excellent` and the grade does not
+  follow RMS over unevenly spaced points. `by_band` gives `max_deviation_db`. It no
+  longer advises a level adjustment or an EQ boost.
+- `rew_api_spl_meter` `read`, `rew_api_calibrate_spl` `check` and
+  `rew_api_measure_workflow` `calibrate_level` answer `no_spl_reading` for a meter
+  that is not running or gave no reading, instead of a result. `read` leaves out
+  an Leq or SEL that REW did not report.
+- `rew_api_calibrate_spl` `check` gives no advice while REW's generator is not
+  playing (`no_test_signal`) and advises raising the volume by at most 10 dB at a
+  time.
+- `rew_api_measure_workflow` `measure_sequence` names its default sweeps
+  "Sweep 1" and "Sweep 2", and stops at the first sweep that fails, times out or
+  leaves no identifiable new measurement.
+- `rew_api_connect`: an attempt overtaken by a newer one to another address is an
+  error, `superseded`.
+- `rew_api_get_measurement` reports `smoothing` (asked for, and as REW reported
+  it); `measurement_uuid` is REW's own UUID, also for a fetch by index, and
+  absent when REW gave none.
+- An impulse-only `rew_ingest_measurement` reports `quick_stats` as
+  `{ status: "not_measured", reason }` and `frequency_range_hz` and
+  `overall_level_db` as `null`, instead of zeros.
+- `rew_average_measurements` with `vector`, `rms_phase` or `db_phase` and an
+  input without phase averages magnitudes instead and says so (`method_used`,
+  `warnings`). An average of inputs that do not all have phase has no phase.
+- Band-range targets in `rew_optimize_room` `check_progress` are worded as a range
+  (max - min), not "+-3 dB". The thresholds are the same.
+- A left/right recommendation names the check that compares both channels;
+  `validate_adjustment` with `lr_symmetry` no longer says ready for the next issue.
+- The server exits within about 2 s of its client closing stdin; requests
+  already read are answered first if they finish in that time.
+- The calibration and optimization prompts and the plugin's optimize command
+  measure with `rew_api_capture` when there is no REW Pro, and start the analysis
+  with `rew_checkup` (prompts).
+- The plugin's version is 2.0.0, as the server's.
 
 ### Added
 
@@ -68,6 +128,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Limitations `no_mic_calibration` and `timing_reference_unknown`.
 - `rew_compare_measurements` `comparisons`: every measurement against the
   reference, not only the first.
+- `rew_api_measurement_session` and `measure_sequence` refuse a left and right
+  that look like one speaker measured twice (session: `accept_similar` overrides),
+  and their guidance says to switch REW's output.
+- `rew_api_measure_workflow` `calibrate_level` reports `target_reached`.
 
 ### Fixed
 
@@ -81,6 +145,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A measurement without a mic calibration file is at most medium confidence.
 - Sub phase, polarity and delay are not assessed from sweeps REW says were taken
   without a timing reference.
+- A stopped SPL meter (REW sends -180 dB) or a missing reading no longer becomes
+  advice to change the volume by 265 or NaN dB, or a level sent to REW.
+- `calibrate_level` no longer reports the target as the estimated SPL when the
+  level cap stopped it short.
+- `measure_sequence` no longer counts a sweep as completed when no new measurement
+  appeared.
+- `rew_api_check_levels` reports why it failed when stopping the monitoring fails
+  too.
+- A sweep longer than the request timeout was reported as failed while REW was
+  still playing it. The wait now follows the sweep's length, sample rate,
+  repetitions and start delay.
+- An answer whose body never ended was waited for without a deadline.
+- A redirect from the REW host was followed without checking where it led; it is
+  now refused.
+- A failed `rew_api_connect` discarded a working connection, and overlapping
+  attempts could report one REW's version next to the other's address.
+- A measurement fetched by index was stored with the index as its UUID, so a
+  lookup by UUID missed it.
+- `smoothing: "none"` fetched the response with whatever smoothing the
+  measurement had in REW; it now asks REW for none, and warns if REW answers
+  with another.
+- `rew_optimize_room` `validate_adjustment` (`sub_integration`, `lr_symmetry`) no
+  longer reads a band without data as improved by 100%: the result is
+  `not_measurable`, and both measurements are compared over the part they share.
+- Left/right symmetry no longer grades a band one channel has no data in, or
+  compares unequal parts of a band; `rew_checkup` lists it in `not_assessed`, and
+  `get_recommendation` gives no `lr_deviation_db` for channels that share no data.
+- The `check_progress` sub-integration zone is `not_measured` unless the mains
+  and sub measurements both cover the whole 40-100 Hz band; a shorter sub trace
+  was graded on the part it had.
+- Sub integration makes no phase, delay, polarity or cancellation claim where
+  either measurement has no data: it is `cannot_assess` with both ranges named,
+  and `overlap_range_hz`, `sub_rolloff_hz` and `mains_rolloff_hz` can be null.
+- `rew_interpret_with_glm_context` refuses a measurement without a frequency
+  response (`insufficient_data`); an impulse-only import read as "System is well
+  calibrated".
+- Averaging a dense trace no longer takes a neighbour within 0.1% for the
+  sample itself, which could erase a notch (and skew repeatability); long traces
+  average much faster.
+- A missing phase is no longer averaged as 0 degrees.
+- An impulse-only measurement is left out of an average, with its weight, and
+  named in the warnings; `input_measurements` counts what was averaged.
+- An average of repeats is no longer described as a spatial average, so it keeps
+  the `single_measurement_position` limitation.
+- A frequency-response export whose comments mention an impulse response is read
+  as a frequency response: its `Freq … SPL` column header decides. An impulse
+  response whose time column implies a sample rate outside 8-768 kHz is refused
+  instead of stored at 0 Hz.
+- The server no longer stays running, holding the TUI bridge's port, after its
+  client goes away; SIGTERM shuts it down cleanly, as SIGINT did.
+- `rew-mcp-tui` uses `REW_TUI_PORT`, as the bridge does; the variable is documented.
+- Names inherited from `Object`, such as `constructor`, are no longer taken for
+  tool names.
+- `rew_room_scan` refuses a PLY cut off at `end_header`; it read the header's own
+  bytes as the mesh.
+- The plugin gives the smoothness target as a range (max - min) of 3 dB, not ±3 dB.
+- `SECURITY.md` says that `rew_api_measure` `protection` can change REW's own
+  protection limits, and lists 2.x as the supported version.
+
+### Security
+
+- Updated `ws`, `hono`, `@hono/node-server`, `fast-uri`, `cross-spawn`, `ajv` and
+  build tools with published advisories, within their major versions.
 
 ## [2.0.0] - 2026-11-29
 

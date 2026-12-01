@@ -176,7 +176,7 @@ Project and protocol (tickets 14–20)
 - Chance rates are asserted as an upper bound over a seeded sample, across the four layouts.
 - REW client tests mock the shapes REW 0.9.9 returns. Captured responses are trimmed and use made-up titles and notes; nothing from a user's measurements is checked in.
 - The live test (ticket 04) is opt-in and never runs in `npm test` or CI.
-- Tests go in new files named `src/ticket-cf-NN-<slug>.test.ts`.
+- Tests go in new files in `src/behaviour-tests/`, named after the behaviour.
 
 ## Out of Scope
 

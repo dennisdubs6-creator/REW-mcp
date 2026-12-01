@@ -127,7 +127,7 @@ describe('evaluateSuccessCriteria - smoothness zone thresholds', () => {
 
     expect(result.smoothness.zone).toBe('needs_work');
     expect(result.smoothness.message).toContain('5.1 dB range');
-    expect(result.smoothness.message).toContain('target is +-3 dB');
+    expect(result.smoothness.message).toContain('target is a range of 3 dB or less (max - min)');
   });
 });
 
@@ -254,6 +254,58 @@ describe('evaluateSuccessCriteria - sub integration zone thresholds', () => {
     if (result.sub_integration.zone !== 'not_measured') {
       expect(result.sub_integration.range_db).toBeGreaterThan(6);
     }
+  });
+
+  it('should be not measured when a measurement stops inside the crossover band', () => {
+    // A sub trace of 20-60 Hz leaves 60-100 Hz of the band without a sum to judge
+    const mains = withPhase(createMockMeasurement(0));
+    const sub = flatSub(80);
+    const kept = sub.frequency_response.frequencies_hz.filter(f => f <= 60).length;
+    const shortSub: StoredMeasurement = {
+      ...sub,
+      frequency_response: {
+        frequencies_hz: sub.frequency_response.frequencies_hz.slice(0, kept),
+        spl_db: sub.frequency_response.spl_db.slice(0, kept),
+        phase_degrees: sub.frequency_response.phase_degrees.slice(0, kept)
+      }
+    };
+    const result = evaluateSuccessCriteria(mains, { subMeasurement: shortSub });
+
+    expect(result.sub_integration.zone).toBe('not_measured');
+    expect(result.criteria_not_measured).toContain('sub_integration');
+    if (result.sub_integration.zone === 'not_measured') {
+      expect(result.sub_integration.reason).toContain('sub');
+      expect(result.sub_integration.reason).toContain('20-60 Hz');
+      expect(result.sub_integration.reason).toContain('40-100 Hz');
+    }
+  });
+});
+
+describe('evaluateSuccessCriteria - band edges', () => {
+  /** `m` on a 1/48-octave grid from `lowHz`, flat at `levelDb`, with phase. */
+  function grid(lowHz: number, highHz: number, levelDb = 80): StoredMeasurement {
+    const f: number[] = [];
+    for (let hz = lowHz; hz <= highHz; hz *= 2 ** (1 / 48)) f.push(hz);
+    return {
+      ...createMockMeasurement(0),
+      frequency_response: { frequencies_hz: f, spl_db: f.map(() => levelDb), phase_degrees: f.map(hz => -0.1 * hz) }
+    };
+  }
+
+  it('judges a sub that ends one grid point short of the band edge', () => {
+    const sub = grid(20, 99.9);
+    expect(Math.max(...sub.frequency_response.frequencies_hz)).toBeLessThan(100);
+    expect(evaluateSuccessCriteria(grid(20, 20000), { subMeasurement: sub }).sub_integration.zone).toBe('good');
+  });
+
+  it('still refuses one that ends clearly short of it', () => {
+    expect(evaluateSuccessCriteria(grid(20, 20000), { subMeasurement: grid(20, 95) }).sub_integration.zone).toBe('not_measured');
+  });
+
+  it('does not compare left and right on a sliver of the band', () => {
+    const result = evaluateSuccessCriteria(grid(20, 20000), { leftMeasurement: grid(20, 20000), rightMeasurement: grid(195, 20000) });
+    expect(result.lr_balance.zone).toBe('not_measured');
+    if (result.lr_balance.zone === 'not_measured') expect(result.lr_balance.reason).toContain('40-200 Hz');
   });
 });
 
@@ -386,7 +438,15 @@ describe('evaluateSuccessCriteria - message formatting', () => {
 
     expect(result.smoothness.zone).toBe('needs_work');
     expect(result.smoothness.message).toContain('7.5 dB');
-    expect(result.smoothness.message).toContain('+-3 dB');
+    expect(result.smoothness.message).toContain('range of 3 dB or less');
+  });
+
+  it('never words a band-range target as +-: a response within +-2.9 dB has a 5.8 dB range and needs work', () => {
+    const result = evaluateSuccessCriteria(createMockMeasurement(5.8));
+
+    expect(result.smoothness.zone).toBe('needs_work');
+    expect(JSON.stringify(result.smoothness)).not.toContain('+-');
+    expect(result.limitation_note ?? '').not.toContain('+-');
   });
 
   it('should generate plain language progress summary', () => {

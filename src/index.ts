@@ -10,9 +10,16 @@
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { createServer } from './server.js';
-import { startBridge } from './bridge/index.js';
+import { startBridge, stopBridge } from './bridge/index.js';
 import { runCommand } from './cli/index.js';
+import { callsSettled, stopSound } from './tools/in-flight.js';
 import { WEB_PORT_ENV, startWebServer, webPortFromEnv, type WebServer } from './web/server.js';
+
+/** Longest a shutdown waits for connections that do not close, and for REW to take a Stop. */
+const SHUTDOWN_GRACE_MS = 2000;
+
+/** Longest a client that is gone still has its running calls finished. */
+const CALLS_GRACE_MS = 30_000;
 
 /**
  * Create and start the MCP server
@@ -35,13 +42,44 @@ async function main(): Promise<void> {
 
   let webApp: WebServer | undefined;
 
-  process.on('SIGINT', async (): Promise<void> => {
-    const { stopBridge } = await import('./bridge/index.js');
-    await stopBridge();
-    await webApp?.close();
-    await server.close();
-    process.exit(0);
-  });
+  const exitAfterGrace = (): void => {
+    setTimeout(() => process.exit(0), SHUTDOWN_GRACE_MS).unref();
+  };
+  const stopListening = async (): Promise<void> => {
+    await Promise.all([stopBridge(), webApp?.close()]);
+  };
+
+  // The client is gone. Calls already read are finished, so they stop their
+  // own sound and are answered. Nothing then keeps the process alive, so it
+  // ends by itself.
+  let clientGone = false;
+  const onClientGone = async (): Promise<void> => {
+    if (clientGone) return;
+    clientGone = true;
+    void stopListening();
+    // Calls in what was just read start before this
+    await new Promise(resolve => setImmediate(resolve));
+    let overdue: NodeJS.Timeout | undefined;
+    await Promise.race([
+      callsSettled(),
+      new Promise(resolve => { overdue = setTimeout(resolve, CALLS_GRACE_MS); })
+    ]);
+    clearTimeout(overdue);
+    exitAfterGrace();
+    await stopSound();
+  };
+  process.stdin.once('end', () => void onClientGone());
+  process.stdin.once('close', () => void onClientGone());
+
+  // Told to stop now: sound is stopped without waiting for the call that plays it
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(signal, async (): Promise<void> => {
+      exitAfterGrace();
+      await Promise.all([stopSound(), stopListening()]);
+      await server.close();
+      process.exit(0);
+    });
+  }
 
   // Connect via stdio transport
   const transport = new StdioServerTransport();

@@ -381,7 +381,13 @@ function subIntegrationLimitations(analysis: SubIntegrationAnalysis): Confidence
   if (timing.status === 'cannot_assess') {
     return [limitation('no_phase_data', `Sub integration: ${timing.reason}`)];
   }
-  const unknown = analysis.timing_reference === 'unknown' ? [timingReferenceUnknownLimitation()] : [];
+  const summation = analysis.summation_prediction;
+  const unknown = [
+    ...(analysis.timing_reference === 'unknown' ? [timingReferenceUnknownLimitation()] : []),
+    ...(summation.status === 'cannot_assess'
+      ? [limitation('not_measurable', `Sub integration, dip at the crossover: ${summation.reason}`)]
+      : [])
+  ];
   if (timing.status === 'ambiguous') {
     return [...unknown, limitation(
       'sub_delay_ambiguous',

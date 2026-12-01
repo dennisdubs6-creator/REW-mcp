@@ -76,13 +76,13 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
     const validated = AveragingInputSchema.parse(input);
 
     // Fetch all measurements
-    const measurements: StoredMeasurement[] = [];
+    const found: StoredMeasurement[] = [];
     const missingIds: string[] = [];
 
     for (const id of validated.measurement_ids) {
       const measurement = measurementStore.get(id);
       if (measurement) {
-        measurements.push(measurement);
+        found.push(measurement);
       } else {
         missingIds.push(id);
       }
@@ -92,7 +92,7 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
       return measurementNotFound(missingIds.join(', '), 'Measurements');
     }
 
-    if (measurements.length < 2) {
+    if (found.length < 2) {
       return {
         status: 'error',
         error_type: 'insufficient_measurements',
@@ -101,12 +101,10 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
       };
     }
 
-    // Extract frequency responses
-    const frequencyResponses: FrequencyResponseData[] = measurements.map(m => m.frequency_response);
-
-    // Check for valid frequency response data
-    const validResponses = frequencyResponses.filter(fr => fr.frequencies_hz.length > 0);
-    if (validResponses.length < 2) {
+    // Only frequency responses can be averaged; what has none is left out, with its weight
+    const hasResponse = (m: StoredMeasurement): boolean => m.frequency_response.frequencies_hz.length > 0;
+    const measurements = found.filter(hasResponse);
+    if (measurements.length < 2) {
       return {
         status: 'error',
         error_type: 'insufficient_data',
@@ -114,14 +112,24 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
         suggestion: 'Ensure measurements contain frequency response data, not just impulse response'
       };
     }
+    const leftOut = found.filter(m => !hasResponse(m)).map(m => m.id);
+    const frequencyResponses: FrequencyResponseData[] = measurements.map(m => m.frequency_response);
+    const weightsMatch = validated.weights === undefined || validated.weights.length === found.length;
+    const weights = weightsMatch ? validated.weights?.filter((_, i) => hasResponse(found[i])) : undefined;
 
     // Perform averaging
     const result = averageMeasurements(frequencyResponses, {
       method: validated.method,
       align_spl: validated.align_spl,
       alignment_frequency_range: validated.alignment_range_hz as [number, number],
-      weighting: validated.weights
+      weighting: weights
     });
+    if (!weightsMatch) {
+      result.warnings.push('Weight count does not match measurement count - using equal weights');
+    }
+    if (leftOut.length > 0) {
+      result.warnings.push(`Left out of the average: ${leftOut.join(', ')} (no frequency response, only an impulse response)`);
+    }
 
     // Repeatability of repeated sweeps of one position, level-aligned over the alignment range
     const repeatability = validated.measurement_type === 'repeats'
@@ -149,7 +157,7 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
         metadata: {
           speaker_id: metadata.speaker_id,
           condition: metadata.condition,
-          notes: metadata.notes || `Averaged from ${measurements.length} measurements using ${validated.method} method`
+          notes: metadata.notes || `Averaged from ${measurements.length} measurements using ${result.method_used} method`
         },
         timestamp: new Date().toISOString(),
         frequency_response: result.averaged_frequency_response,
@@ -160,7 +168,10 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
         ...(repeatability && { repeatability }),
         data_quality: result.data_quality,
         parsed_file_metadata: {
-          source_description: spatialAverageDescription(measurements.map(m => m.id))
+          // Only different positions are a spatial average; repeats still rest on one position
+          source_description: validated.measurement_type === 'repeats'
+            ? `Repeated sweeps of one position: ${measurements.map(m => m.id).join(', ')}`
+            : spatialAverageDescription(measurements.map(m => m.id))
         }
       };
 

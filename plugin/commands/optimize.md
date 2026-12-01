@@ -35,10 +35,10 @@ Tell the user to make this single physical change now. Wait for them to confirm 
 
 After the user confirms the change, guide a re-measurement:
 
-1. Call `rew_api_check_levels` to verify the mic is still getting good signal. If levels have changed (e.g., mic was bumped), address before proceeding.
-2. Call `rew_api_measurement_session` with action `measure` for the relevant channel(s). At minimum, re-measure the channel affected by the change.
-3. Call `rew_api_measurement_session` with action `get_status` to confirm the new measurement was captured.
-4. Load the new measurement with `rew_api_get_measurement` (its UUID from the session's `measurements`) so the optimisation tools can read it.
+1. Ask whether the mic position, preamp gain and monitor level are as they were. Do not judge the gain with nothing playing: `rew_api_check_levels` then reports `NO_TEST_SIGNAL`, the room's noise. If something did change, set the level again as in Step 4 of `/rew-mcp-toolkit:calibrate` (it plays pink noise: tell the user first) and check it while the noise plays.
+2. Re-measure the relevant channel(s), at minimum the one affected by the change. A sweep plays at REW's measurement level: tell the user first.
+   - Without REW Pro (or if they are not sure), `rew_api_capture` with the `session_id`: `arm` with `channel`, have the user route that speaker and press Measure in REW, `wait` (call it again while it answers `waiting`), ask which speaker they heard (do not assume it), then `confirm` with the `measurement_uuid`, their answer in `speaker_played`, and a `condition` that names the change. It loads the measurement: use `recorded.measurement_id`.
+   - With REW Pro, `rew_api_measurement_session` with action `measure`, then `get_status` to confirm it was captured, then load it with `rew_api_get_measurement` (its UUID from the session's `measurements`). On `license_error`, use `rew_api_capture` with the same `session_id`.
 
 ### 3. Validate Adjustment
 
@@ -48,13 +48,15 @@ Call `rew_optimize_room` with action `validate_adjustment`. Provide:
 - `target_frequency_hz`: the frequency of the issue that was addressed
 - `target_category`: the recommendation's `issue_category` (one of peak, null, sbir, room_modes, sub_integration, lr_symmetry; anything else is a validation error)
 
+For `lr_symmetry`, the result is `not_measurable`, because it is given one channel: confirm a left/right change by running `rew_analyze_room` with both channels again, and do not use `record_verdict` for it.
+
 Present the validation result (`improvement_type`), which compares the same feature before and after:
 - **Improved**: the feature is at least 1 dB smaller and resolved (under the 3 dB detection threshold, or at least one severity step lower). Tell the user how much (`pre_value_db` → `post_value_db`) and move to the next issue.
 - **Slightly improved** (`slightly_improved`): at least 1 dB smaller but still in the same severity band. A small improvement, not done: keep working on this issue (take the same adjustment further or try another) and validate again.
 - **Unchanged**: less than the unchanged bound (`unchanged_bound_db`): 1 dB assumed, or twice the measured repeatability when the pre-measurement is an average of repeats (`rew_average_measurements` with `measurement_type: "repeats"`). `repeatability_not_measured` in the limitations means the 1 dB was assumed. The adjustment may not have been large enough, or this issue may not be addressable with this approach. Suggest an alternative.
 - **Worsened**: the feature is at least 1 dB larger. Tell the user to revert to the previous position and try a different direction.
 - **Moved**: the feature is still there at about the same depth, at a different frequency up to an octave away (`after_feature.frequency_hz`). It has shifted, not gone. Re-measure to confirm, then go back to step 1 with the new measurement to reassess.
-- **not_measurable**: the measurements have no data at the issue frequency; give the `reason` and re-measure.
+- **not_measurable**: the measurements cannot show it (usually no data at the issue frequency); give the `reason` and re-measure.
 
 When a null could be a boundary's reflection or a room mode, and the user can give the room's size and the speaker and listener positions, offer an experiment: action `propose_experiment`. Tell the user every prediction before they move anything. After the move and a new measurement of the same speaker, call `evaluate_experiment` with `moved_to` as measured. `neither` and `both` are results: report them as undecided, do not pick a cause.
 
@@ -69,7 +71,7 @@ When `after_feature.detected` is false, no feature is detected near the original
 Call `rew_optimize_room` with action `check_progress` and the latest measurement ID.
 
 Present the progress assessment:
-- Smoothness zone (how close to the +/-3 dB target)
+- Smoothness zone (40-200 Hz range, max - min: good at 3 dB or less, acceptable at 5 dB or less)
 - L/R balance status (needs both left and right measurements)
 - Sub integration status (needs a sub measurement with phase data)
 - Any criteria listed in `criteria_not_measured`, with their `reason`: say they were not measured, not that they passed

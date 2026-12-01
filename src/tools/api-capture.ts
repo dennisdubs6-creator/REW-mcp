@@ -33,7 +33,7 @@ import {
   type SessionChannel,
   type SessionState
 } from '../session/index.js';
-import type { DataQuality, SpeakerId, ToolResponse } from '../types/index.js';
+import type { DataQuality, FrequencyResponseData, SpeakerId, ToolResponse } from '../types/index.js';
 
 /** How often REW's measurement list is read while waiting, ms. */
 const POLL_INTERVAL_MS = 1000;
@@ -370,6 +370,31 @@ function similarChannel(
   const other = session.measurements.find(m => m.channel === (channel === 'left' ? 'right' : 'left'));
   const otherFr = other && measurementStore.get(other.measurement_id ?? other.uuid ?? '')?.frequency_response;
   if (!other || !otherFr) return undefined;
-  const stdDev = responseDifferenceStdDev(fr, otherFr);
-  return stdDev !== undefined && stdDev < SAME_SPEAKER_STD_DEV_DB ? { channel: other.channel, std_dev_db: stdDev } : undefined;
+  const comparison = compareSweeps(fr, otherFr);
+  return comparison.status === 'same_speaker_suspected' ? { channel: other.channel, std_dev_db: comparison.std_dev_db } : undefined;
+}
+
+/** Whether two sweeps look like one speaker measured twice. */
+export type SweepComparison =
+  | { status: 'same_speaker_suspected' | 'different'; std_dev_db: number }
+  | { status: 'not_compared'; reason: string };
+
+function compareSweeps(a: FrequencyResponseData, b: FrequencyResponseData): SweepComparison {
+  const stdDev = responseDifferenceStdDev(a, b);
+  if (stdDev === undefined) return { status: 'not_compared', reason: 'the responses share too few points' };
+  return { status: stdDev < SAME_SPEAKER_STD_DEV_DB ? 'same_speaker_suspected' : 'different', std_dev_db: stdDev };
+}
+
+/** {@link compareSweeps} on two measurements in REW. Never throws: a response that cannot be read is not compared. */
+export async function compareSweepsInRew(
+  client: Partial<Pick<REWApiClient, 'getFrequencyResponse'>>,
+  uuidA: string,
+  uuidB: string
+): Promise<SweepComparison> {
+  if (!client.getFrequencyResponse) return { status: 'not_compared', reason: 'responses cannot be read from REW here' };
+  try {
+    return compareSweeps(await client.getFrequencyResponse(uuidA), await client.getFrequencyResponse(uuidB));
+  } catch (error) {
+    return { status: 'not_compared', reason: `REW did not give both responses (${error instanceof Error ? error.message : String(error)})` };
+  }
 }

@@ -4,8 +4,8 @@
  *
  * The TypeScript compiler is a dev dependency, so this runs only in tests:
  * `src/tools/output-schemas.test.ts` regenerates the schemas and fails when
- * `src/tools/output-schemas.generated.ts` differs. Run
- * `npm run schemas` to rewrite that file after changing a result type.
+ * `src/tools/output-schemas.generated.ts` or a file it gathers differs. Run
+ * `npm run schemas` to rewrite them after changing a result type.
  *
  * The schemas are JSON Schema that reads the same under draft-07 (the SDK's
  * Ajv default) and 2020-12 (the MCP default): `$defs` and `$ref` for named
@@ -49,6 +49,9 @@ export type JsonSchema = { [keyword: string]: unknown };
 /** The generated file's path, repo-relative. */
 export const GENERATED_SCHEMAS_FILE = 'src/tools/output-schemas.generated.ts';
 
+/** The directory of the generated files it is assembled from, repo-relative. Holds nothing else. */
+export const GENERATED_SCHEMAS_DIR = 'src/tools/output-schemas';
+
 function compilerOptions(repoRoot: string): ts.CompilerOptions {
   const configPath = path.join(repoRoot, 'tsconfig.json');
   const read = ts.readConfigFile(configPath, (p) => ts.sys.readFile(p));
@@ -60,6 +63,8 @@ function compilerOptions(repoRoot: string): ts.CompilerOptions {
 class SchemaWriter {
   private readonly defs = new Map<string, JsonSchema>();
   private readonly defNames = new Map<ts.Type, string>();
+  /** Where each of the `$defs` is declared, as the checker's absolute path. */
+  readonly defFiles = new Map<string, string>();
 
   constructor(private readonly checker: ts.TypeChecker, private readonly where: string) {}
 
@@ -104,6 +109,8 @@ class SchemaWriter {
       for (let i = 2; this.defs.has(defName); i++) defName = `${name}${i}`;
       this.defNames.set(type, defName);
       this.defs.set(defName, {});
+      const declaration = (type.aliasSymbol ?? type.getSymbol())?.declarations?.[0];
+      if (declaration) this.defFiles.set(defName, declaration.getSourceFile().fileName);
       this.defs.set(defName, this.expand(type, [...trail, name]));
     }
     return { $ref: `#/$defs/${defName}` };
@@ -180,12 +187,18 @@ class SchemaWriter {
   }
 }
 
-/** The output schema of every tool in {@link OUTPUT_TYPE_SOURCES}, generated from its result type. */
-export function generateOutputSchemas(repoRoot: string): Record<string, JsonSchema> {
+interface GeneratedSchemas {
+  schemas: Record<string, JsonSchema>;
+  /** Per tool, the repo-relative file that declares each type in its `$defs`. */
+  defFiles: Record<string, Map<string, string>>;
+}
+
+function generate(repoRoot: string): GeneratedSchemas {
   const files = [...new Set(OUTPUT_TYPE_SOURCES.map((s) => path.join(repoRoot, s.file)))];
   const program = ts.createProgram(files, compilerOptions(repoRoot));
   const checker = program.getTypeChecker();
   const schemas: Record<string, JsonSchema> = {};
+  const defFiles: GeneratedSchemas['defFiles'] = {};
   for (const source of OUTPUT_TYPE_SOURCES) {
     const sourceFile = program.getSourceFile(path.join(repoRoot, source.file));
     if (!sourceFile) throw new Error(`Cannot read ${source.file}`);
@@ -195,13 +208,110 @@ export function generateOutputSchemas(repoRoot: string): Record<string, JsonSche
     const symbol = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
     const writer = new SchemaWriter(checker, `${source.tool} (${source.typeName})`);
     schemas[source.tool] = writer.root(checker.getDeclaredTypeOfSymbol(symbol));
+    defFiles[source.tool] = new Map([...writer.defFiles].map(([name, file]) =>
+      [name, path.relative(repoRoot, file).split(path.sep).join('/')]));
   }
-  return schemas;
+  return { schemas, defFiles };
 }
 
-/** The text of {@link GENERATED_SCHEMAS_FILE} for `schemas`. */
+/** The output schema of every tool in {@link OUTPUT_TYPE_SOURCES}, generated from its result type. */
+export function generateOutputSchemas(repoRoot: string): Record<string, JsonSchema> {
+  return generate(repoRoot).schemas;
+}
+
+/** A `$defs` entry several tools have, written once. */
+interface SharedDef {
+  schema: JsonSchema;
+  /** Repo-relative path of the module that declares the type. */
+  owner: string;
+}
+
+const defsOf = (schema: JsonSchema): Record<string, JsonSchema> => (schema.$defs ?? {}) as Record<string, JsonSchema>;
+
+/**
+ * The definitions more than one tool has, by name. A name is shared only when
+ * every tool that has it has the same schema, declared in the same file.
+ */
+function sharedDefs({ schemas, defFiles }: GeneratedSchemas): Map<string, SharedDef> {
+  const copies = new Map<string, Array<{ text: string; def: SharedDef }>>();
+  for (const [tool, schema] of Object.entries(schemas)) {
+    for (const [name, def] of Object.entries(defsOf(schema))) {
+      const owner = defFiles[tool].get(name) ?? '';
+      copies.set(name, [...(copies.get(name) ?? []), { text: `${owner}\n${JSON.stringify(def)}`, def: { schema: def, owner } }]);
+    }
+  }
+  const shared = new Map<string, SharedDef>();
+  for (const [name, found] of copies) {
+    const [first] = found;
+    if (found.length > 1 && first.def.owner.startsWith('src/') && found.every((c) => c.text === first.text)) {
+      shared.set(name, first.def);
+    }
+  }
+  return shared;
+}
+
+/** The file a declaring module's shared definitions are kept in: `src/types/causes.ts` in `types-causes.generated`. */
+function sharedBase(owner: string): string {
+  return `${owner.replace(/^src\//, '').replace(/\.tsx?$/, '').replaceAll('/', '-')}.generated`;
+}
+
+function renderSharedModule(owner: string, defs: Array<[string, JsonSchema]>): string {
+  const constants = defs.map(([name, schema]) =>
+    `export const ${name}: { [keyword: string]: unknown } = ${JSON.stringify(schema, null, 2)};\n`);
+  return `/**
+ * Generated by src/test-support/output-schema-generator.ts from types in
+ * ${owner} that several tools' output schemas use.
+ * Do not edit; run \`npm run schemas\` after changing a type.
+ */
+
+${constants.join('\n')}`;
+}
+
+/** Where a tool's schema is kept: `rew_analyze_room` in `analyze-room.generated.ts`, as `REW_ANALYZE_ROOM`. */
+function toolModule(tool: string): { base: string; constant: string } {
+  return { base: `${tool.replace(/^rew_/, '').replaceAll('_', '-')}.generated`, constant: tool.toUpperCase() };
+}
+
+/** Stands for a shared definition while a tool's schema is turned into text. */
+const SHARED_MARK = '\u0000shared:';
+
+function renderToolModule(source: OutputTypeSource, schema: JsonSchema, shared: Map<string, SharedDef>): string {
+  const used = Object.keys(defsOf(schema)).filter((name) => shared.has(name));
+  // $defs keeps its order; a shared definition's value becomes the imported constant
+  const body = schema.$defs === undefined ? schema : {
+    ...schema,
+    $defs: Object.fromEntries(Object.entries(defsOf(schema)).map(([name, def]) =>
+      [name, shared.has(name) ? `${SHARED_MARK}${name}` : def]))
+  };
+  let text = JSON.stringify(body, null, 2);
+  for (const name of used) text = text.replace(JSON.stringify(`${SHARED_MARK}${name}`), () => name);
+
+  const byOwner = new Map<string, string[]>();
+  for (const name of used) {
+    const { owner } = shared.get(name) as SharedDef;
+    byOwner.set(owner, [...(byOwner.get(owner) ?? []), name]);
+  }
+  const imports = [...byOwner.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([owner, names]) =>
+    `import { ${names.join(', ')} } from './shared/${sharedBase(owner)}.js';\n`).join('');
+  return `/**
+ * Generated by src/test-support/output-schema-generator.ts from
+ * ${source.typeName} (${source.file}).
+ * Do not edit; run \`npm run schemas\` after changing a type.
+ */
+
+${imports}${imports && '\n'}export const ${toolModule(source.tool).constant}: { type: 'object'; [keyword: string]: unknown } = ${text};
+`;
+}
+
+/** The text of {@link GENERATED_SCHEMAS_FILE}, which gathers the tools' files, for `schemas`. */
 export function renderOutputSchemasModule(schemas: Record<string, JsonSchema>): string {
+  const tools = Object.keys(schemas);
   const owners = OUTPUT_TYPE_SOURCES.map((s) => ` *   ${s.tool}: ${s.typeName} (${s.file})`).join('\n');
+  const imports = tools.map((tool) => {
+    const { base, constant } = toolModule(tool);
+    return `import { ${constant} } from './${path.posix.basename(GENERATED_SCHEMAS_DIR)}/${base}.js';`;
+  }).join('\n');
+  const entries = tools.map((tool) => `  ${tool}: ${toolModule(tool).constant}`).join(',\n');
   return `/**
  * Generated by src/test-support/output-schema-generator.ts from the result
  * types below. Do not edit; run \`npm run schemas\` after changing a type.
@@ -209,6 +319,32 @@ export function renderOutputSchemasModule(schemas: Record<string, JsonSchema>): 
 ${owners}
  */
 
-export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]: unknown }> = ${JSON.stringify(schemas, null, 2)};
+${imports}
+
+export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]: unknown }> = {
+${entries}
+};
 `;
+}
+
+/** Every generated file (repo-relative path) and its text. */
+export function renderOutputSchemaFiles(repoRoot: string): Map<string, string> {
+  const generated = generate(repoRoot);
+  const { schemas } = generated;
+  const shared = sharedDefs(generated);
+  const files = new Map([[GENERATED_SCHEMAS_FILE, renderOutputSchemasModule(schemas)]]);
+  for (const source of OUTPUT_TYPE_SOURCES) {
+    files.set(
+      `${GENERATED_SCHEMAS_DIR}/${toolModule(source.tool).base}.ts`,
+      renderToolModule(source, schemas[source.tool], shared)
+    );
+  }
+  const byOwner = new Map<string, Array<[string, JsonSchema]>>();
+  for (const [name, { schema, owner }] of [...shared].sort(([a], [b]) => a.localeCompare(b))) {
+    byOwner.set(owner, [...(byOwner.get(owner) ?? []), [name, schema]]);
+  }
+  for (const [owner, defs] of byOwner) {
+    files.set(`${GENERATED_SCHEMAS_DIR}/shared/${sharedBase(owner)}.ts`, renderSharedModule(owner, defs));
+  }
+  return files;
 }

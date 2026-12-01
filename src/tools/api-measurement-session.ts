@@ -12,6 +12,7 @@ import { REWApiError } from '../api/rew-api-error.js';
 import { SWEEP_MEASURE_COMMAND } from '../api/schemas.js';
 import type { ToolResponse } from '../types/index.js';
 import { tuiEventBus } from '../events/index.js';
+import { compareSweepsInRew } from './api-capture.js';
 import {
   LevelCapError,
   describeOutput,
@@ -19,6 +20,7 @@ import {
   levelCapDbfs,
   levelCapErrorResponse,
   verifyRewLevel,
+  SWEEP_MAY_BE_PLAYING,
   type Playback
 } from './level-cap.js';
 import {
@@ -54,7 +56,10 @@ export const ApiMeasurementSessionInputSchema = z.object({
     .describe('start_session: which channels the session measures. stereo_sub (default): left, right, sub. stereo: left, right. mono: one speaker'),
 
   notes: z.string().optional()
-    .describe('User description for session (optional for start_session)')
+    .describe('User description for session (optional for start_session)'),
+
+  accept_similar: z.boolean().optional()
+    .describe('measure: record it although it is nearly identical to the other main channel, when the user insists it is a different speaker')
 });
 
 export type ApiMeasurementSessionInput = z.infer<typeof ApiMeasurementSessionInputSchema>;
@@ -71,6 +76,18 @@ export interface ApiMeasurementSessionResult {
   active_sessions?: SessionState[];
   /** What measure played: level, output and duration. */
   playback?: Playback;
+}
+
+/**
+ * What to do next. No request here sets REW's output, so before every sweep the
+ * user has to: without it each channel would be the same speaker again.
+ */
+function guidanceFor(session: SessionState): string {
+  const guidance = getStepGuidance(session.sequence_step, session.profile);
+  const next = getNextStep(session.sequence_step, session.profile);
+  if (next === null || next === 'complete') return guidance;
+  return `${guidance} Before that, ask the user to switch REW's output to that speaker, or to route only it in their interface or ` +
+    "monitor controller: the sweep plays on the output selected in REW, and this tool does not switch REW's output.";
 }
 
 /**
@@ -96,7 +113,7 @@ export async function executeApiMeasurementSession(
 
         // Create new session
         const session = createSession(validated.notes, validated.profile);
-        const guidance = getStepGuidance(session.sequence_step, session.profile);
+        const guidance = guidanceFor(session);
 
         tuiEventBus.emit('workflow:session_started', {
           session_id: session.session_id,
@@ -237,6 +254,14 @@ export async function executeApiMeasurementSession(
         }
 
         // Handle other errors
+        if (measureResult.status === 408) {
+          return {
+            status: 'error',
+            error_type: 'api_error',
+            message: `${SWEEP_MAY_BE_PLAYING} Asked for ${playback.level_dbfs} dBFS on ${playback.output}, ${playback.duration}.`,
+            suggestion: 'Look at REW: wait for its sweep to end, or cancel it, before measuring again'
+          };
+        }
         if (!measureResult.success) {
           return {
             status: 'error',
@@ -261,6 +286,30 @@ export async function executeApiMeasurementSession(
             details: { new_measurements: added.map(m => ({ uuid: m.uuid, name: m.name })) }
           };
         }
+
+        // A left and a right that are one speaker measured twice would read as excellent symmetry
+        let notCompared = '';
+        const otherMain = validated.channel === 'left' ? 'right' : validated.channel === 'right' ? 'left' : undefined;
+        const other = session.measurements.find(m => m.channel === otherMain);
+        if (other?.uuid && !validated.accept_similar) {
+          const comparison = await compareSweepsInRew(client, added[0].uuid, other.uuid);
+          if (comparison.status === 'same_speaker_suspected') {
+            return {
+              status: 'error',
+              error_type: 'same_speaker_suspected',
+              message: `"${added[0].name}" is nearly identical to the ${other.channel} measurement (their difference scatters by only ` +
+                `${comparison.std_dev_db.toFixed(2)} dB; two speakers in a room differ by more), so the same speaker may have played twice. ` +
+                'Nothing was recorded and the session did not advance.',
+              suggestion: `Ask the user to switch REW's output so that only the ${validated.channel} speaker plays, then measure it again ` +
+                `(or ${other.channel} again, if that was the wrong one); or measure with accept_similar: true if they are certain`,
+              details: { new_measurement: { uuid: added[0].uuid, name: added[0].name }, compared_with: other.channel, difference_std_dev_db: comparison.std_dev_db, playback }
+            };
+          }
+          if (comparison.status === 'not_compared') {
+            notCompared = ` Not checked that left and right are different speakers: ${comparison.reason}.`;
+          }
+        }
+
         const newMeasurement: SessionMeasurement = {
           uuid: added[0].uuid,
           name: measurementName,
@@ -269,7 +318,7 @@ export async function executeApiMeasurementSession(
         };
         const updated = recordMeasurement(validated.session_id, newMeasurement);
         const nextStep = getNextStep(updated.sequence_step, updated.profile);
-        const guidance = getStepGuidance(updated.sequence_step, updated.profile);
+        const guidance = guidanceFor(updated);
 
         tuiEventBus.emit('workflow:step_changed', {
           session_id: validated.session_id,
@@ -287,7 +336,7 @@ export async function executeApiMeasurementSession(
             session_id: validated.session_id,
             sequence_step: updated.sequence_step,
             next_step: nextStep,
-            message: `Measurement complete: ${measurementName} (${playback.level_dbfs} dBFS on ${playback.output}, ${playback.duration})`,
+            message: `Measurement complete: ${measurementName} (${playback.level_dbfs} dBFS on ${playback.output}, ${playback.duration}).${notCompared}`,
             guidance,
             measurements: updated.measurements,
             playback
@@ -311,7 +360,7 @@ export async function executeApiMeasurementSession(
           }
 
           const nextStep = getNextStep(session.sequence_step, session.profile);
-          const guidance = getStepGuidance(session.sequence_step, session.profile);
+          const guidance = guidanceFor(session);
 
           return {
             status: 'success',

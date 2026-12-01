@@ -6,15 +6,17 @@
  */
 
 import type { FrequencyResponseData, ConfidenceLevel, Severity } from '../types/index.js';
-import { bandStats, broadbandLevelOffset, channelDeviation } from '../analysis/band-stats.js';
+import { bandStats, broadbandLevelOffset, sharedBand } from '../analysis/band-stats.js';
 import {
   DEFAULT_TRANSITION_FREQUENCY_HZ,
   FREQUENCY_RANGES,
   LR_DEVIATION_DB,
   LR_LEVEL_TRIM_MIN_DB,
   LR_RANGE_DIFFERENCE_DB,
+  type FrequencyRange,
   worstSeverity
 } from '../analysis/rules.js';
+import type { CannotAssess } from '../types/availability.js';
 import type { InterpretedResult, LRLevelOffset, Recommendation } from './types.js';
 
 export type SymmetryRating = 'excellent' | 'good' | 'fair' | 'poor';
@@ -22,6 +24,7 @@ export type ImagingImpact = 'none' | 'minor' | 'moderate' | 'significant';
 
 export interface BandSymmetry {
   band_name: string;
+  /** The part of the band both channels cover, which the figures are for. */
   frequency_range_hz: [number, number];
   left_avg_db: number;
   /** Band range (max − min SPL) of the left channel. */
@@ -33,7 +36,6 @@ export interface BandSymmetry {
   deviation_after_offset_db: number;
   /** |left range − right range|. */
   range_deviation_db: number;
-  deviation_percentage: number;
   rating: SymmetryRating;
   imaging_impact: ImagingImpact;
 }
@@ -42,8 +44,10 @@ export interface BandSymmetry {
 export interface LRSymmetryData {
   overall_rating: SymmetryRating;
   overall_imaging_impact: ImagingImpact;
-  asymmetry_score: number; // 0-1, lower is better
+  /** The bands both channels cover enough of to compare (`BAND_COVERAGE`). */
   band_symmetry: BandSymmetry[];
+  /** The bands left out because the channels share too little data in them. */
+  bands_not_compared: Array<{ band_name: string; frequency_range_hz: [number, number] }>;
   worst_band: BandSymmetry | null;
   /**
    * The broadband level offset (median of left − right over 60 Hz–20 kHz),
@@ -66,6 +70,14 @@ export interface LRSymmetryData {
     worst_band: BandSymmetry | null;
   };
 }
+
+/** The symmetry interpretation of a pair, or why it could not be assessed. */
+export type LRSymmetryInterpretation =
+  | (InterpretedResult<LRSymmetryData> & {
+      /** Which bands were left out and why; absent when every band was compared. */
+      not_compared?: string;
+    })
+  | (Omit<InterpretedResult<CannotAssess>, 'severity'> & { severity: 'cannot_assess'; not_compared: string });
 
 /**
  * Rate symmetry based on level deviation
@@ -112,18 +124,16 @@ function assessImagingImpact(
   }
 }
 
-/**
- * Calculate deviation percentage
- */
-function calculateDeviationPercentage(
-  leftAvg: number,
-  rightAvg: number
-): number {
-  const avgLevel = (Math.abs(leftAvg) + Math.abs(rightAvg)) / 2;
-  if (avgLevel === 0) return 0;
+/** "Midrange (200-2000 Hz), Treble (6000-20000 Hz)" */
+function listBands(bands: Array<{ band_name: string; frequency_range_hz: [number, number] }>): string {
+  return bands.map(b => `${b.band_name} (${b.frequency_range_hz[0]}-${b.frequency_range_hz[1]} Hz)`).join(', ');
+}
 
-  const deviation = Math.abs(leftAvg - rightAvg);
-  return (deviation / avgLevel) * 100;
+/** Where an offset was seen: only a pair compared in every band has one across the range. */
+function acrossCompared(data: LRSymmetryData): string {
+  return data.bands_not_compared.length === 0
+    ? 'across the range'
+    : `across the part compared (${data.band_symmetry.map(b => b.band_name).join(', ')})`;
 }
 
 /**
@@ -147,12 +157,12 @@ function generateSummary(data: LRSymmetryData): string {
   let summary = `Stereo measurements show ${ratingDescription}, with ${imagingDescription}.`;
 
   if (data.worst_band) {
-    summary += ` Largest level deviation in ${data.worst_band.band_name} band (${data.worst_band.level_deviation_db.toFixed(1)} dB deviation, ${data.worst_band.deviation_percentage.toFixed(1)}%).`;
+    summary += ` Largest level deviation in ${data.worst_band.band_name} band (${data.worst_band.level_deviation_db.toFixed(1)} dB deviation).`;
   }
 
   const offset = data.level_offset;
   if (offset.trim_recommended && offset.louder !== 'neither') {
-    summary += ` Most of the level deviation is a broadband offset (${offset.louder} ${Math.abs(offset.offset_db).toFixed(1)} dB louder across the range), which a level trim corrects;` +
+    summary += ` Most of the level deviation is a broadband offset (${offset.louder} ${Math.abs(offset.offset_db).toFixed(1)} dB louder ${acrossCompared(data)}), which a level trim corrects;` +
       ` the level match that remains is ${data.frequency_dependent.rating}.`;
   }
 
@@ -163,7 +173,15 @@ function generateSummary(data: LRSymmetryData): string {
     summary += ` Band-range differences alone give this imaging impact; they are largest in ${widest.band_name} (${widest.range_deviation_db.toFixed(1)} dB).`;
   }
 
+  if (data.bands_not_compared.length > 0) {
+    summary += ` ${notComparedReason(data.bands_not_compared)}`;
+  }
+
   return summary;
+}
+
+function notComparedReason(bands: LRSymmetryData['bands_not_compared']): string {
+  return `Not compared in ${listBands(bands)}: the left and right measurements have too little data in common there.`;
 }
 
 /** Severity of a band's symmetry rating. */
@@ -209,7 +227,7 @@ function generateRecommendations(data: LRSymmetryData): Recommendation[] {
     const louder = offset.louder;
     const lrLevelOffset: LRLevelOffset = { offset_db: offset.offset_db, louder };
     recommendations.push({
-      finding: `Broadband L/R level offset: ${louder} is ${offsetDb.toFixed(1)} dB louder across the range`,
+      finding: `Broadband L/R level offset: ${louder} is ${offsetDb.toFixed(1)} dB louder ${acrossCompared(data)}`,
       action:
         `Trim the ${louder} channel's level down by ${offsetDb.toFixed(1)} dB (or raise the ${otherChannel(louder)} channel by the same) ` +
         'and re-measure. A difference that is the same at all frequencies is a level difference, from the speakers\' gain settings ' +
@@ -318,6 +336,9 @@ function determineSeverity(data: LRSymmetryData): Severity {
  * - Upper Midrange: 2000-6000 Hz
  * - Treble: 6000-20000 Hz
  *
+ * A band is compared over the part of it both channels cover, and left out
+ * when that is too little of it; with none left the pair is not assessed.
+ *
  * Rating thresholds:
  * - <1 dB deviation = excellent
  * - 1-2 dB = good
@@ -333,7 +354,7 @@ function determineSeverity(data: LRSymmetryData): Severity {
 export function interpretLRSymmetry(
   left: FrequencyResponseData,
   right: FrequencyResponseData
-): InterpretedResult<LRSymmetryData> {
+): LRSymmetryInterpretation {
   // Frequency bands per RESEARCH.md
   const bands = [
     { name: 'Bass', range: [60, 200] as [number, number] },
@@ -342,25 +363,41 @@ export function interpretLRSymmetry(
     { name: 'Treble', range: [6000, 20000] as [number, number] }
   ];
 
+  const compared: Array<{ name: string; range: FrequencyRange }> = [];
+  const bandsNotCompared: LRSymmetryData['bands_not_compared'] = [];
+  for (const { name, range } of bands) {
+    const shared = sharedBand(left, right, range);
+    if (shared) compared.push({ name, range: shared });
+    else bandsNotCompared.push({ band_name: name, frequency_range_hz: range });
+  }
+  if (compared.length === 0) {
+    const reason = `The left and right measurements have too little data in common in every band: ${listBands(bandsNotCompared)}.`;
+    return {
+      data: { status: 'cannot_assess', reason },
+      summary: `L/R symmetry cannot be assessed. ${reason}`,
+      recommendations: [],
+      severity: 'cannot_assess',
+      confidence: 'uncertain',
+      not_compared: reason
+    };
+  }
+
   const offsetDb = broadbandLevelOffset(left, right, FREQUENCY_RANGES.lr_level_offset) ?? 0;
 
-  const bandSymmetry: BandSymmetry[] = bands.map(band => {
+  const bandSymmetry: BandSymmetry[] = compared.map(band => {
     const leftStats = bandStats(left, band.range);
     const rightStats = bandStats(right, band.range);
 
-    const levelDeviation = channelDeviation(left, right, band.range).level_offset_db;
-    const deviationAfterOffset = leftStats.count > 0 && rightStats.count > 0
-      ? Math.abs(leftStats.average_db - rightStats.average_db - offsetDb)
-      : 0;
+    const levelDeviation = Math.abs(leftStats.average_db - rightStats.average_db);
+    const deviationAfterOffset = Math.abs(leftStats.average_db - rightStats.average_db - offsetDb);
     const rangeDeviation = Math.abs(leftStats.range_db - rightStats.range_db);
-    const deviationPercentage = calculateDeviationPercentage(leftStats.average_db, rightStats.average_db);
 
     const rating = rateSymmetry(levelDeviation);
     const imagingImpact = assessImagingImpact(levelDeviation, rangeDeviation);
 
     return {
       band_name: band.name,
-      frequency_range_hz: band.range,
+      frequency_range_hz: [band.range[0], band.range[1]],
       left_avg_db: leftStats.average_db,
       left_range_db: leftStats.range_db,
       right_avg_db: rightStats.average_db,
@@ -368,7 +405,6 @@ export function interpretLRSymmetry(
       level_deviation_db: levelDeviation,
       deviation_after_offset_db: deviationAfterOffset,
       range_deviation_db: rangeDeviation,
-      deviation_percentage: deviationPercentage,
       rating,
       imaging_impact: imagingImpact
     };
@@ -396,11 +432,6 @@ export function interpretLRSymmetry(
     return band.level_deviation_db > worst.level_deviation_db ? band : worst;
   }, null as BandSymmetry | null);
 
-  // Calculate asymmetry score (0-1, normalized from deviation percentage)
-  const avgDeviationPercentage =
-    bandSymmetry.reduce((sum, b) => sum + b.deviation_percentage, 0) / bandSymmetry.length;
-  const asymmetryScore = Math.min(1, avgDeviationPercentage / 100);
-
   // The same ratings once the broadband offset is taken out
   const fdWorstBand = bandSymmetry.reduce<BandSymmetry | null>(
     (worst, band) => (!worst || band.deviation_after_offset_db > worst.deviation_after_offset_db ? band : worst),
@@ -415,8 +446,8 @@ export function interpretLRSymmetry(
   const data: LRSymmetryData = {
     overall_rating: worstRating,
     overall_imaging_impact: worstImpact,
-    asymmetry_score: asymmetryScore,
     band_symmetry: bandSymmetry,
+    bands_not_compared: bandsNotCompared,
     worst_band: worstBand,
     level_offset: {
       offset_db: offsetDb,
@@ -435,7 +466,7 @@ export function interpretLRSymmetry(
   const severity = determineSeverity(data);
 
   // Confidence is high if we have sufficient data points in all bands
-  const hasGoodCoverage = bandSymmetry.every(
+  const hasGoodCoverage = bandsNotCompared.length === 0 && bandSymmetry.every(
     b => left.frequencies_hz.filter(f => f >= b.frequency_range_hz[0] && f <= b.frequency_range_hz[1]).length > 10
   );
   const confidence: ConfidenceLevel = hasGoodCoverage ? 'high' : 'medium';
@@ -445,7 +476,8 @@ export function interpretLRSymmetry(
     summary,
     recommendations,
     severity,
-    confidence
+    confidence,
+    ...(bandsNotCompared.length > 0 && { not_compared: notComparedReason(bandsNotCompared) })
   };
 }
 

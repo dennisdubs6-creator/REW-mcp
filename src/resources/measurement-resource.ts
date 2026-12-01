@@ -38,7 +38,7 @@ export function readMeasurementResource(measurementId: string): MeasurementResou
 
   if (!measurement) {
     const error = new Error(`Measurement not found: ${measurementId}`);
-    (error as any).code = -32002;
+    (error as Error & { code: number }).code = -32002;
     throw error;
   }
 

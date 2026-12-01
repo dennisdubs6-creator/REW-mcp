@@ -67,6 +67,18 @@ environment; the variable is read each time the tool runs. Even then `host`
 must be a plain hostname or IP address: a value with a path, `@`, port or
 spaces is refused.
 
+A redirect is never followed, whatever host it names: the request fails with a
+message saying that the server answered with one.
+
+### Timeout
+
+`timeout_ms` is the deadline of every request the connection makes, up to the
+end of the answer's body. The one exception is a sweep: with REW in blocking
+mode the answer comes when the sweep has ended, so the deadline is the sweep's
+length at REW's sample rate, times its repetitions, plus the start delay and
+30 s, and never less than `timeout_ms`. A setting REW does not report is taken
+at its longest (a 4M sweep at 44.1 kHz).
+
 ### Ids in REW paths
 
 Every id the server puts into a REW URL path is checked first, in the API
@@ -95,6 +107,11 @@ On success:
 
 A failed connection is an error result (`isError: true`):
 `{ "status": "error", "error_type": "connection_error", "message": "<why it failed>", "suggestion", "details": { "diagnostics": {...} } }`.
+
+A failed attempt leaves an earlier connection as it was, and the message says
+so. When two attempts overlap, the newer call's connection is kept: an older
+one that finishes after it is an error with `error_type: "superseded"` naming
+the connection in use (or a success, when both went to the same URL).
 
 ### Diagnostics Object
 

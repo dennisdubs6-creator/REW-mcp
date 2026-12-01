@@ -51,6 +51,7 @@ import { executeApiEQ, ApiEQInputSchema } from './api-eq.js';
 import { executeApiGroups, ApiGroupsInputSchema } from './api-groups.js';
 import { executeApiRTA, ApiRTAInputSchema } from './api-rta.js';
 import { CHART_MIME_TYPE, type ChartReference } from '../charts/chart-store.js';
+import { trackCall } from './in-flight.js';
 import { DEFAULT_MAX_LEVEL_DBFS, MAX_LEVEL_ENV } from './level-cap.js';
 import { OUTPUT_SCHEMAS } from './output-schemas.generated.js';
 import type { ToolResponse } from '../types/index.js';
@@ -197,11 +198,11 @@ function toCallToolResult(name: string, result: ToolResponse<unknown>): CallTool
  * (`src/web/`) both call this, so a result is the same wherever it is read.
  */
 export async function callTool(name: string, args: unknown): Promise<ToolResponse<unknown> | undefined> {
+  if (!Object.hasOwn(TOOL_HANDLERS, name)) return undefined;
   const execute = TOOL_HANDLERS[name];
-  if (!execute) return undefined;
   let result: ToolResponse<unknown>;
   try {
-    result = await execute(args ?? {});
+    result = await trackCall(execute(args ?? {}));
   } catch (error) {
     result = {
       status: 'error',
@@ -336,7 +337,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_api_measure_workflow',
           title: 'REW Measurement Workflow',
-          description: 'Complete measurement workflow orchestration. Actions: setup (auto-configure devices), check_levels (verify signal chain), calibrate_level (target SPL), measure (single sweep), measure_sequence (L/R or multi-position), get_status (devices and measurement count). Handles device selection, blocking mode, and result retrieval automatically. Note: Sweep measurements require REW Pro license. Plays sound: check_levels, calibrate_level, measure and measure_sequence play noise or sweeps; annotated for them. ' + CAP,
+          description: 'Complete measurement workflow orchestration. Actions: setup (auto-configure devices), check_levels (verify signal chain), calibrate_level (target SPL), measure (single sweep), measure_sequence (several sweeps, e.g. multi-position; it does not switch REW\'s output between speakers), get_status (devices and measurement count). Handles device selection, blocking mode, and result retrieval automatically. Note: Sweep measurements require REW Pro license. Plays sound: check_levels, calibrate_level, measure and measure_sequence play noise or sweeps; annotated for them. ' + CAP,
           inputSchema: inputSchemaOf(ApiMeasureWorkflowInputSchema),
           annotations: annotate('REW Measurement Workflow', PLAYS_SOUND)
         },
@@ -399,7 +400,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_optimize_room',
           title: 'Room Optimization Guidance',
-          description: 'Get placement recommendations, validate adjustments, and track optimization progress. Actions: get_recommendation (next issue to fix), validate_adjustment (check if a change to a peak, null or balance helped), validate_treatment (check if decay shortened per octave band or early reflections weakened, by more than the readings scatter; with the change undone and measured again, whether it made the difference), propose_experiment (for a null that could be a boundary or a mode: the smallest speaker move that tells them apart, with each prediction stated first), evaluate_experiment (what the measurement after the move shows: moved as predicted, stayed, neither or both), check_progress (overall status toward +-3dB target). One recommendation at a time for scientific approach.',
+          description: 'Get placement recommendations, validate adjustments, and track optimization progress. Actions: get_recommendation (next issue to fix), validate_adjustment (check if a change to a peak, null or balance helped), validate_treatment (check if decay shortened per octave band or early reflections weakened, by more than the readings scatter; with the change undone and measured again, whether it made the difference), propose_experiment (for a null that could be a boundary or a mode: the smallest speaker move that tells them apart, with each prediction stated first), evaluate_experiment (what the measurement after the move shows: moved as predicted, stayed, neither or both), check_progress (overall status: bass band range against a 3 dB max - min target, left/right balance, sub integration). One recommendation at a time for scientific approach.',
           inputSchema: inputSchemaOf(OptimizeRoomInputSchema),
           annotations: annotate('Room Optimization Guidance', READ_ONLY)
         },

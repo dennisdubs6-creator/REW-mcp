@@ -123,7 +123,10 @@ export function worstSeverity(severities: Severity[]): Severity {
   );
 }
 
-/** The ±dB tolerance the optimisation workflow aims for. */
+/**
+ * The tolerance the optimisation workflow aims for, dB. For bass smoothness it
+ * is a band range (max − min, `SMOOTHNESS_RANGE_DB.good`), not ± about a mean.
+ */
 export const TARGET_TOLERANCE_DB = 3;
 
 // ============================================================================
@@ -161,6 +164,16 @@ export const FREQUENCY_RANGES = {
 } as const satisfies Record<string, readonly [number, number]>;
 
 export type FrequencyRange = readonly [number, number];
+
+/**
+ * How much of a band two measurements must both cover for a verdict about the
+ * band: at least `min_octave_fraction` of its width in octaves, with at least
+ * `min_points` points of each in that part (docs/analysis-rules.md, "Band range").
+ */
+export const BAND_COVERAGE = { min_octave_fraction: 0.5, min_points: 2 } as const;
+
+/** How far inside a band's edge data may end and still span the band: one point of a 1/48-octave grid. */
+export const BAND_EDGE_TOLERANCE_OCTAVES = 1 / 48;
 
 // ============================================================================
 // Before/after comparison

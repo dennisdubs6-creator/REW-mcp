@@ -6,7 +6,7 @@
  */
 
 import type { FrequencyResponseData } from '../types/index.js';
-import type { FrequencyRange } from './rules.js';
+import { BAND_COVERAGE, type FrequencyRange } from './rules.js';
 
 export interface BandStats {
   /** Mean SPL of the points inside the band. */
@@ -42,6 +42,20 @@ export function bandStats(fr: FrequencyResponseData, [minHz, maxHz]: FrequencyRa
 /** Range (max − min SPL) of `fr` in a band; 0 when the band holds no points. */
 export function bandRangeDb(fr: FrequencyResponseData, range: FrequencyRange): number {
   return bandStats(fr, range).range_db;
+}
+
+/**
+ * The part of a band both measurements cover, on which they can be compared
+ * like for like; null when it is too little to speak for the band
+ * (`BAND_COVERAGE`), or when either has too few points in it.
+ */
+export function sharedBand(a: FrequencyResponseData, b: FrequencyResponseData, [minHz, maxHz]: FrequencyRange): FrequencyRange | null {
+  if (a.frequencies_hz.length === 0 || b.frequencies_hz.length === 0) return null;
+  const from = Math.max(minHz, a.frequencies_hz[0], b.frequencies_hz[0]);
+  const to = Math.min(maxHz, a.frequencies_hz[a.frequencies_hz.length - 1], b.frequencies_hz[b.frequencies_hz.length - 1]);
+  if (to <= from || Math.log(to / from) / Math.log(maxHz / minHz) < BAND_COVERAGE.min_octave_fraction) return null;
+  const shared: FrequencyRange = [from, to];
+  return [a, b].every(fr => bandStats(fr, shared).count >= BAND_COVERAGE.min_points) ? shared : null;
 }
 
 /**

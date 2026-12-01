@@ -2,7 +2,7 @@
  * Unit tests for optimization validation
  *
  * Feature outcomes (improved / unchanged / worsened / moved) are tested at the
- * tool seam in src/ticket-06-validation-outcomes.test.ts. These cover the
+ * tool seam in src/behaviour-tests/advice/validation-outcomes.test.ts. These cover the
  * band-range categories and the metric names.
  */
 
@@ -100,7 +100,81 @@ describe('validateAdjustment - band-range categories', () => {
     );
 
     expect(result.metric_name).toContain('L/R symmetry');
-    expect(result.improvement_type).toBe('improved');
+  });
+});
+
+// ============================================================================
+// Bands without data
+// ============================================================================
+
+describe('validateAdjustment - bands without data', () => {
+  const sub: TargetIssue = { frequency_hz: 80, category: 'sub_integration' };
+
+  /** 1/24-octave data from `lowHz` to `highHz`, with a 12 dB null at 80 Hz when `nullDb` is given. */
+  function sweep(lowHz: number, highHz: number, nullDb = 0): StoredMeasurement {
+    const f: number[] = [];
+    for (let hz = lowHz; hz <= highHz * 1.0001; hz *= 2 ** (1 / 24)) f.push(hz);
+    const base = createMockMeasurement(0);
+    return {
+      ...base,
+      frequency_response: { frequencies_hz: f, spl_db: f.map(hz => 80 - nullDb * Math.exp(-((Math.log2(hz / 80) / 0.2) ** 2))) }
+    };
+  }
+
+  it.each([
+    ['sub_integration', '40-100 Hz']
+  ] as const)('%s: an after-measurement with no data in the band is not measurable, naming the band', (category, band) => {
+    const target: TargetIssue = { frequency_hz: 80, category };
+    for (const [pre, post] of [
+      [sweep(20, 20000, 12), sweep(210, 20000)],
+      [sweep(210, 20000), sweep(20, 20000, 12)],
+      [sweep(20, 20000, 12), { ...sweep(20, 20000), frequency_response: { frequencies_hz: [], spl_db: [] } }]
+    ]) {
+      const result = validateAdjustment(pre, post, target);
+      expect(result.improvement_type).toBe('not_measurable');
+      if (result.improvement_type !== 'not_measurable') throw new Error('expected not_measurable');
+      expect(result.reason).toContain(band);
+      expect(result.next_action).toContain(band);
+      expect(result.next_action).not.toMatch(/ready|different adjustment/i);
+    }
+  });
+
+  it('does not judge the band on a sliver of it', () => {
+    expect(validateAdjustment(sweep(20, 20000, 12), sweep(90, 20000), sub).improvement_type).toBe('not_measurable');
+    expect(validateAdjustment(sweep(90, 20000, 12), sweep(90, 20000), sub).improvement_type).toBe('not_measurable');
+  });
+
+  it('is not measurable when the validated frequency lies in the part of the band one measurement lacks', () => {
+    const at45: TargetIssue = { frequency_hz: 45, category: 'sub_integration' };
+    expect(validateAdjustment(sweep(20, 20000, 12), sweep(55, 20000), at45).improvement_type).toBe('not_measurable');
+  });
+
+  it('compares the same part of the band on both sides, and says which', () => {
+    // A deep roll-off below 50 Hz that only the before-measurement covers is not an improvement
+    const pre = sweep(20, 20000);
+    pre.frequency_response.spl_db = pre.frequency_response.frequencies_hz.map(hz => (hz < 50 ? 60 : 80));
+    const result = validateAdjustment(pre, sweep(50.5, 20000), sub);
+    expect(result.improvement_type).toBe('unchanged');
+    expect(result.summary).toContain('51-100 Hz');
+  });
+});
+
+// ============================================================================
+// Left/right symmetry stands on one measurement
+// ============================================================================
+
+describe('validateAdjustment - lr_symmetry sends the user to a check of both channels', () => {
+  it.each([[4, 4], [4, 2], [2, 4]])('%d dB to %d dB is not measurable', (before, after) => {
+    const result = validateAdjustment(
+      createMockMeasurement(before, 100),
+      createMockMeasurement(after, 100),
+      { frequency_hz: 100, category: 'lr_symmetry' }
+    );
+    expect(result.improvement_type).toBe('not_measurable');
+    expect(JSON.stringify(result)).not.toMatch(/improved|worsened|Reverse the direction/);
+    expect(result.next_action).toMatch(/both channels/);
+    expect(result.next_action).toContain('rew_analyze_room');
+    expect(result.next_action).not.toMatch(/ready to address|different adjustment|opposite direction/i);
   });
 });
 

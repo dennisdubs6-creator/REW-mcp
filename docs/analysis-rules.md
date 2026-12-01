@@ -55,11 +55,15 @@ The modal and GLM tools report the same issue list restricted to their range.
 
 ### Band range
 
-"Range" is max − min SPL inside a band. Field names before 2.0.0 called it "variance" (`quick_stats.variance_20_200hz_db` is now `range_20_200hz_db`); it is not a statistical variance. Progress zones: smoothness good ≤ 3 dB, acceptable ≤ 5 dB; crossover good ≤ 4 dB, acceptable ≤ 6 dB.
+"Range" is max − min SPL inside a band. Field names before 2.0.0 called it "variance" (`quick_stats.variance_20_200hz_db` is now `range_20_200hz_db`); it is not a statistical variance. Progress zones: smoothness good ≤ 3 dB, acceptable ≤ 5 dB; crossover good ≤ 4 dB, acceptable ≤ 6 dB. These are the whole range, not ± about a mean: a response within ±2.9 dB has a 5.8 dB range and is past both smoothness zones.
+
+Two measurements are compared over a band only on the part of it both cover (`sharedBand` in `src/analysis/band-stats.ts`), and not at all when that part is under half the band's width in octaves or either has fewer than 2 points in it (`BAND_COVERAGE`). Half is a choice, not a measured figure: less than that says more about the missing part than about the band. It governs the `validate_adjustment` band-range categories (`not_measurable`, also when the validated frequency lies in the missing part) and the L/R symmetry bands.
+
+The progress sub-integration zone is stricter: the mains and sub measurements must both cover the whole crossover band, otherwise it is `not_measured` and the reason names what each covers. The sum of the two exists only where both have data, and its range over part of the band is not the band's.
 
 ### Left/right deviation
 
-One implementation: the right channel is interpolated (log-frequency) at each left-channel frequency. Max deviation (40–200 Hz) drives the progress L/R zone (good ≤ 1 dB, acceptable ≤ 2 dB) and the recommendation's L/R issue (> 2 dB; `significant` from 3 dB). Band level offset (|mean L − mean R|) drives the L/R symmetry rating (< 1 excellent, < 2 good, < 3 fair, otherwise poor).
+One implementation: the right channel is interpolated (log-frequency) at each left-channel frequency. Max deviation (40–200 Hz) drives the progress L/R zone (good ≤ 1 dB, acceptable ≤ 2 dB) and the recommendation's L/R issue (> 2 dB; `significant` from 3 dB). Band level offset (|mean L − mean R|) drives the L/R symmetry rating (< 1 excellent, < 2 good, < 3 fair, otherwise poor). A band the channels share too little of (`BAND_COVERAGE` above) is left out and listed in `bands_not_compared`; with none left the pair is `cannot_assess`, with no rating.
 
 A broadband level offset is separated from frequency-dependent asymmetry. The offset is the median of left − right over 60 Hz–20 kHz; from 1 dB (`LR_LEVEL_TRIM_MIN_DB`) it gets a level-trim recommendation (`settings`), never toe-in or reflection advice. Only what remains once the offset is taken out (each band's |mean L − mean R − offset|, `deviation_after_offset_db`; in `rew_optimize_room` the max |L − R − offset| over 40–200 Hz, issue from > 2 dB) is a placement question, and its candidate causes are worded as possibilities. `rew_analyze_room` reports both as `lr_symmetry.data.level_offset` and `lr_symmetry.data.frequency_dependent`.
 
@@ -77,7 +81,7 @@ A broadband level offset is separated from frequency-dependent asymmetry. The of
 - **Resolved.** An *improved* feature is resolved when it is now under the 3 dB detection threshold or at least one severity step lower (severity bands, section 1: minor 3, moderate 6, significant 10 dB). Validation reports an improvement that is not resolved as **slightly_improved** ("small improvement"): a null from 14.4 to 13.3 dB is still significant.
 - **Next step.** Only *improved* (resolved) says "Ready to address next issue". *Slightly improved* says to keep working on this issue: take the same adjustment further or try another, then validate again. *Moved* names the new frequency and advises re-measuring and reassessing (run `get_recommendation` on the new measurement). *Unchanged* suggests a different adjustment; *worsened*, the opposite direction.
 - `check_progress` `feature_changes` and the GLM comparison use the same pairing and outcomes; `slightly_improved` is a validation outcome only (their *improved* entries carry both before and after depths).
-- `target_category` is one of `peak`, `null`, `sbir`, `room_modes` (feature categories, compared as above; `room_modes` matches a peak or a null) or `sub_integration`, `lr_symmetry` (band-range categories); any other value is a validation error.
+- `target_category` is one of `peak`, `null`, `sbir`, `room_modes` (feature categories, compared as above; `room_modes` matches a peak or a null) or `sub_integration`, `lr_symmetry`; any other value is a validation error. `sub_integration` is compared as a band range. `lr_symmetry` is always `not_measurable`: one measurement before and one after do not show whether the channels match. Its `next_action` is to compare both channels (`rew_analyze_room` `lr_symmetry`), and the recommendation of one names that check.
 - Band-range categories compare the band range before and after under the same unchanged rule, with the largest measured standard deviation over the band's third-octave bands; they cannot be *moved*.
 - **Repeatability in the output.** `validate_adjustment` reports `unchanged_bound_db`, `repeatability` (`measured` or `assumed`) and `repeatability_std_dev_db`. With measured repeatability, an *unchanged* result carries the limitation `feature_within_repeatability` (as do *unchanged* `feature_changes` in `check_progress`). Without it, the output carries `repeatability_not_measured`, and every text that compares a change with repeatability says the 1 dB was assumed ("the assumed 1 dB measurement repeatability (not measured)").
 
@@ -125,7 +129,7 @@ Implemented in `src/analysis/signal-to-noise.ts`; reported as `signal_to_noise` 
 - **Bands.** Octave bands with nominal centres 31.5 Hz to 16 kHz, edges at the centre × 2^(±½), up to 90 % of Nyquist. Each band is the impulse response through the decay band filter (6th-order Butterworth, run over the time-reversed response).
 - **Signal.** The band's energy above the noise: the squared filtered response from its peak to where the decay meets the noise, less the noise energy, plus the extrapolated decay beyond that point.
 - **Noise.** The noise energy per sample times the impulse response's full length: the noise a frequency response computed from the whole response holds.
-- **Figure.** `snr_db = 10·log10(signal / noise)` per band. It is how far the band's frequency response stands above the noise in it. A longer impulse response holds more noise and reads lower; a frequency response REW computed from a shorter window holds less, so the figure errs low. On synthetic responses with noise 40 dB below the peak it is within 3 dB of the true band ratio from 63 Hz to 4 kHz (`src/ticket-cf-13-signal-to-noise-limits-claims.test.ts`).
+- **Figure.** `snr_db = 10·log10(signal / noise)` per band. It is how far the band's frequency response stands above the noise in it. A longer impulse response holds more noise and reads lower; a frequency response REW computed from a shorter window holds less, so the figure errs low. On synthetic responses with noise 40 dB below the peak it is within 3 dB of the true band ratio from 63 Hz to 4 kHz (`src/behaviour-tests/honesty/signal-to-noise-limits-claims.test.ts`).
 - **Not measurable.** A band is `not_measurable`, with the reason, when the filter cannot settle in the response, no noise floor is found, or the decay is still falling at the end (the noise is below what the response shows). In a narrow low band a noise-dominated tail can fluctuate enough to read as still decaying; the band then has no figure. No figure is ever substituted.
 - **Not measured.** Without an impulse response, or with no measurable band, `signal_to_noise` is `{ "status": "not_measured", "reason" }`: no number anywhere, never 0 dB.
 - **Nulls near the noise.** A stored measurement's frequency response is taken to be the same measurement as its impulse response (as `rew_api_get_measurement` returns them), so a band's energy-mean level in the frequency response stands for the band's energy. The noise level in the frequency response's dB scale is that level less the band's `snr_db`. A null whose bottom is less than 10 dB above it (`SNR_NULL_MARGIN_DB`, a default to revisit) is noise-limited: it carries `depth_is_lower_bound: true` and `noise_level_db`, its text reads "at least N dB", and the call lists `low_snr`. Noise fills a null in, so the true null may be deeper.
@@ -319,10 +323,10 @@ may be missing or read shallower than they are.
 | 32,768 linear-spaced points, 0.73 Hz to 24 kHz | `rew_analyze_room` in about 0.5 s (15 s before the flank median was bounded) |
 | Flat, ±1–2 dB/oct tilt, LR4/Butterworth high- and low-pass | no peaks or nulls |
 
-`src/ticket-05-true-depth-peaks-nulls.test.ts` asserts them at the tool seam
+`src/behaviour-tests/analysis/peak-and-null-depth.test.ts` asserts them at the tool seam
 (15 dB null within 1 dB, 10 dB Q 2 peak within 1 dB, ripple case within 4% and
 Q between 1.5 and 6, no features on the smooth responses);
-`src/ticket-cf-06-feature-frequency-and-baseline.test.ts` asserts the
+`src/behaviour-tests/analysis/peak-and-null-frequency.test.ts` asserts the
 neighbour, modal-sum, close-peak and timing rows (under 2 s).
 
 ### Peak Classification
@@ -422,7 +426,7 @@ A feature frequency is compared with the nearest candidate mode:
 Measured on synthetic rooms (a 1:1.4:1.9 room, 5 × 4 × 2.5 m, 7.3 × 5.2 ×
 2.9 m and a 3 m cube), an arbitrary frequency in 25–290 Hz is reported as a
 match about 3% of the time (the earlier ±5% all-mode-type rule matched 95–100%
-of frequencies in 80–300 Hz). `src/ticket-09-room-mode-matches.test.ts` asserts
+of frequencies in 80–300 Hz). `src/behaviour-tests/analysis/room-mode-matches.test.ts` asserts
 the rate stays at or below 10%.
 
 ### Mode shapes at the given positions
@@ -466,7 +470,7 @@ reported again. Measured on the four layouts of
 `.scratch/comparison-findings/spec.md` (5,000 log-uniform frequencies from
 40 Hz to the transition each), a random frequency is reported as a match 5–7%
 of the time for peaks and 1.5–3.7% for nulls, within the 10% bound
-(`src/ticket-cf-08-positions-weight-mode-matches.test.ts`). In the 5 × 4 ×
+(`src/behaviour-tests/causes/positions-weight-mode-matches.test.ts`). In the 5 × 4 ×
 2.5 m modal-sum fixture with its positions, the peaks on the length #2
 (68.6 Hz) and height #2 (137.2 Hz) axial modes are reported as matches; without
 positions none of its peaks is.
@@ -634,30 +638,9 @@ def detect_reflections(etc_time_ms: list, etc_level_db: list,
     return reflections
 ```
 
-### Surface Estimation
+### Reflecting Surface
 
-```python
-def estimate_surface(delay_ms: float) -> str:
-    """
-    Estimate likely reflecting surface based on delay time.
-    Assumes typical room dimensions and speaker/listener positions.
-    """
-    distance_m = delay_ms * 0.343 / 2  # Half of round trip
-    
-    # These are rough estimates - should be adjusted based on actual room
-    if distance_m < 0.5:
-        return "console/desk"
-    elif distance_m < 1.0:
-        return "floor_or_ceiling"
-    elif distance_m < 1.5:
-        return "side_wall"
-    elif distance_m < 2.5:
-        return "front_or_rear_wall"
-    else:
-        return "far_boundary"
-```
-
-This path-length estimate is used only without speaker and listener positions (`reflection_source_unconfirmed`). With them, `rew_analyze_impulse` matches each reflection's delay to the first-order delays the positions predict from the six boundaries, or from a scan's surfaces (section 0, "Speaker and listener positions"), within `GEOMETRY_DELAY_TOLERANCE_MS` (0.2 m / c, about 0.58 ms), lists every matching surface with its reflection point, and reports a reflection no surface predicts as unmatched.
+Without speaker and listener positions no surface is named (`reflection_source_unconfirmed`): extra path length alone does not tell a desk from a wall. With them, `rew_analyze_impulse` matches each reflection's delay to the first-order delays the positions predict from the six boundaries, or from a scan's surfaces (section 0, "Speaker and listener positions"), within `GEOMETRY_DELAY_TOLERANCE_MS` (0.2 m / c, about 0.58 ms), lists every matching surface with its reflection point, and reports a reflection no surface predicts as unmatched.
 
 ---
 

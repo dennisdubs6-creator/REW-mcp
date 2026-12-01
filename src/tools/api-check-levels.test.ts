@@ -519,4 +519,41 @@ describe('executeApiCheckLevels', () => {
       expect(result.message).toBe('Unknown error occurred');
     });
   });
+
+  describe('cleanup that fails', () => {
+    beforeEach(() => {
+      mockGetActiveApiClient.mockReturnValue(mockClient as any);
+      mockClient.startInputLevelMonitoring.mockResolvedValue(true);
+    });
+
+    it('keeps the error that stopped the check when stopping the monitoring fails too', async () => {
+      mockClient.startInputLevelMonitoring.mockRejectedValue(new REWApiError('No input device', 'INTERNAL_ERROR', 500));
+      mockClient.stopInputLevelMonitoring.mockRejectedValue(new Error('not monitoring'));
+
+      const result = await executeApiCheckLevels({});
+
+      expect(result.error_type).toBe('internal_error');
+      expect(result.message).toBe('No input device');
+    });
+
+    it('keeps the missing-levels error when stopping the monitoring fails too', async () => {
+      mockClient.getInputLevels.mockResolvedValue(null);
+      mockClient.stopInputLevelMonitoring.mockRejectedValue(new Error('not monitoring'));
+
+      const result = await executeApiCheckLevels({});
+
+      expect(result.error_type).toBe('api_error');
+      expect(result.message).toContain('Failed to read input levels');
+    });
+
+    it('still reports a failed stop when the levels were read', async () => {
+      mockClient.getInputLevels.mockResolvedValue({ unit: 'dBFS', rms_levels: [-12], peak_levels: [-6], time_span_seconds: 0.5 });
+      mockClient.stopInputLevelMonitoring.mockRejectedValue(new Error('still monitoring'));
+
+      const result = await executeApiCheckLevels({});
+
+      expect(result.status).toBe('error');
+      expect(result.message).toBe('still monitoring');
+    });
+  });
 });

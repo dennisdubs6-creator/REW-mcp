@@ -61,6 +61,8 @@ export interface TargetCompareToolResult extends GuardrailFields {
     band_name: string;
     range_hz: [number, number];
     average_deviation_db: number;
+    /** Largest absolute deviation in the band; what the assessment grades. */
+    max_deviation_db: number;
     assessment: string;
   }>;
   worst_deviations: Array<{
@@ -113,41 +115,37 @@ function targetChart(
   });
 }
 
+/** A band's average this far from target (dB) is a matter of its balance, not of single peaks and nulls. */
+const BAND_BALANCE_DB = 2;
+
 /**
  * Generate recommendations based on deviation analysis
  */
 function generateRecommendations(result: TargetDeviationResult): string[] {
   const recommendations: string[] = [];
-  const { deviation_statistics, by_band, worst_deviations } = result;
+  const { by_band, worst_deviations } = result;
   
-  // Overall level
-  if (Math.abs(deviation_statistics.average_deviation_db) > 2) {
-    recommendations.push(
-      `Average response is ${Math.abs(deviation_statistics.average_deviation_db).toFixed(1)} dB ` +
-      `${deviation_statistics.average_deviation_db > 0 ? 'above' : 'below'} target - ` +
-      `consider overall level adjustment`
-    );
-  }
-  
-  // Band-specific recommendations
+  // Band-specific recommendations: the band's balance when its average is off, otherwise swings either side
   for (const band of by_band) {
     if (band.assessment === 'poor' || band.assessment === 'needs_work') {
-      if (band.average_deviation_db > 0) {
+      const label = `${band.band_name} (${band.range_hz[0]}-${band.range_hz[1]} Hz)`;
+      const upTo = `deviates by up to ${band.max_deviation_db.toFixed(1)} dB from target`;
+      if (band.average_deviation_db > BAND_BALANCE_DB) {
         recommendations.push(
-          `${band.band_name} (${band.range_hz[0]}-${band.range_hz[1]} Hz) is ` +
-          `${band.average_deviation_db.toFixed(1)} dB above target - ` +
+          `${label} ${upTo} and is ${band.average_deviation_db.toFixed(1)} dB above target on average - ` +
           (band.range_hz[1] <= 200 
             ? 'consider bass trapping or repositioning' 
             : 'consider EQ cut or absorption')
         );
-      } else {
+      } else if (band.average_deviation_db < -BAND_BALANCE_DB) {
         recommendations.push(
-          `${band.band_name} (${band.range_hz[0]}-${band.range_hz[1]} Hz) is ` +
-          `${Math.abs(band.average_deviation_db).toFixed(1)} dB below target - ` +
+          `${label} ${upTo} and is ${Math.abs(band.average_deviation_db).toFixed(1)} dB below target on average - ` +
           (band.range_hz[1] <= 200 
             ? 'may indicate bass null (positioning issue)' 
-            : 'may need EQ boost or investigate cause')
+            : 'investigate the cause')
         );
+      } else {
+        recommendations.push(`${label} ${upTo}, with its average within ${BAND_BALANCE_DB} dB of it - its peaks and nulls, not its balance, set the grade`);
       }
     }
   }
@@ -291,6 +289,7 @@ export async function executeTargetCompare(input: TargetCompareInput): Promise<T
         band_name: b.band_name,
         range_hz: b.range_hz,
         average_deviation_db: b.average_deviation_db,
+        max_deviation_db: b.max_deviation_db,
         assessment: b.assessment
       })),
       worst_deviations: result.worst_deviations,

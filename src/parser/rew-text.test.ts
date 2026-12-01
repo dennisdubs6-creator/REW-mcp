@@ -198,4 +198,47 @@ Not a valid REW export`;
       );
     });
   });
+
+  describe('a frequency-response export that mentions an impulse response', () => {
+    const rows = (n = 300) => Array.from({ length: n }, (_, i) => `${(20 * Math.pow(1000, i / (n - 1))).toFixed(4)} 75.0 10.0`);
+
+    it.each([
+      ['space', '* Freq(Hz) SPL(dB) Phase(degrees)'],
+      ['tab', '* Freq(Hz)\tSPL(dB)\tPhase(degrees)'],
+      ['semicolon', '* Freq(Hz);SPL(dB);Phase(degrees)'],
+      ['comma, spaced units', '* Frequency (Hz), Magnitude (dB)'],
+      ['un-starred', 'Freq(Hz) SPL(dB)']
+    ])('is a frequency response by its column header (%s)', (_, columns) => {
+      const content = ['* Note: windowed impulse response 500 ms', columns, ...rows()].join('\n');
+
+      const result = parseREWExport(content);
+
+      expect(detectFormat(content)).toBe('frequency_response');
+      expect(result.frequency_response.frequencies_hz).toHaveLength(300);
+      expect(result.impulse_response).toBeUndefined();
+      expect(result.data_quality.confidence).toBe('high');
+    });
+
+    it('wherever the column header stands above the data', () => {
+      const notes = Array.from({ length: 40 }, (_, i) => `* Note ${i}: impulse response windowed`);
+      expect(detectFormat([...notes, '* Freq(Hz) SPL(dB)', ...rows()].join('\n'))).toBe('frequency_response');
+    });
+
+    it('an impulse-response export that mentions frequency and dB stays one', () => {
+      const content = `Impulse Response data saved by REW V5.19
+Measurement: Freq SPL check 80 dB
+1.0 // Peak value before normalisation
+1 // Peak index
+4 // Response length
+2.0833333333333333E-5 // Sample interval (seconds)
+0.0 // Start time (seconds)
+
+0.1
+1.0
+-0.5
+0.2`;
+      expect(detectFormat(content)).toBe('impulse_response');
+      expect(detectFormat('* Frequency response windowed, dB FS\n* Time(s) Value\n0.0 0.1\n0.000021 1.0\n0.000042 0.2')).toBe('impulse_response');
+    });
+  });
 });

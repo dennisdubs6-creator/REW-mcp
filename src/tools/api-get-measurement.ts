@@ -8,7 +8,7 @@
 
 import { z } from 'zod';
 import { getActiveApiClient } from './api-connect.js';
-import { MeasurementIdSchema } from '../api/schemas.js';
+import { MeasurementIdSchema, REW_UUID_PATTERN } from '../api/schemas.js';
 import { measurementStore } from '../store/measurement.js';
 import { calculateQuickStats } from '../analysis/peaks-nulls.js';
 import type { MeasurementData, REWApiClient } from '../api/rew-client.js';
@@ -55,7 +55,8 @@ export type ApiGetMeasurementInput = z.infer<typeof ApiGetMeasurementInputSchema
 
 export interface ApiGetMeasurementResult {
   measurement_id?: string;
-  measurement_uuid: string;
+  /** REW's UUID of the measurement, also when it was fetched by index; absent when REW gave none. */
+  measurement_uuid?: string;
   measurement_name: string;
   summary: {
     data_type: 'frequency_response' | 'impulse_response' | 'combined';
@@ -65,6 +66,8 @@ export interface ApiGetMeasurementResult {
     has_impulse_data: boolean;
     overall_level_db: number;
   };
+  /** The smoothing asked of REW, and the one REW said it applied (absent when it did not say). */
+  smoothing: { requested: ApiGetMeasurementInput['smoothing']; reported_by_rew?: string };
   /** What REW recorded with the measurement: its title, date, notes, mic calibration and timing reference. */
   rew_record: RewRecord;
   /** The same checks an ingested file gets, and medium at most without a mic calibration file; not a fixed `high`. */
@@ -137,6 +140,25 @@ function withCaptureChecks(quality: DataQuality, record: RewRecord, noImpulseRes
   return { confidence, warnings };
 }
 
+/** One of REW's smoothing choices at the start of `text`, in lower case; undefined for anything else. */
+function smoothingChoice(text: string): string | undefined {
+  return /^(?:1\/\d+|var|psy|erb|none)(?![\w/])/i.exec(text.trim())?.[0].toLowerCase();
+}
+
+/** The data quality with a warning when REW's answer names another smoothing than the one asked for. */
+function withSmoothingCheck(quality: DataQuality, requested: ApiGetMeasurementInput['smoothing'], reported: string | undefined): DataQuality {
+  const applied = reported === undefined ? undefined : smoothingChoice(reported);
+  if (applied === undefined || applied === requested) return quality;
+  return {
+    ...quality,
+    warnings: [...quality.warnings, {
+      type: 'smoothing_not_as_requested',
+      message: `REW was asked for smoothing ${requested} and answered with ${reported}. Smoothing lowers peaks and fills nulls in.`,
+      severity: 'warning'
+    }]
+  };
+}
+
 /**
  * Execute API get measurement tool
  */
@@ -159,19 +181,13 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
     // Get measurement info
     const measurementData = await client.getMeasurement(validated.measurement_uuid);
 
-    // Get frequency response
-    const smoothingMap: Record<string, string | undefined> = {
-      'none': undefined,
-      '1/48': '1/48',
-      '1/24': '1/24',
-      '1/12': '1/12',
-      '1/6': '1/6',
-      '1/3': '1/3',
-      '1/1': '1/1'
-    };
+    // REW's own UUID: an index moves to another measurement when REW's list changes
+    const rewUuid = [measurementData.uuid, validated.measurement_uuid].find(id => REW_UUID_PATTERN.test(id));
+    const rewId = rewUuid ?? validated.measurement_uuid;
 
-    const frequencyResponse = await client.getFrequencyResponse(validated.measurement_uuid, {
-      smoothing: smoothingMap[validated.smoothing]
+    // Get frequency response; left out, REW would apply the measurement's current smoothing
+    const frequencyResponse = await client.getFrequencyResponse(rewId, {
+      smoothing: validated.smoothing === 'none' ? 'None' : validated.smoothing
     });
 
     if (frequencyResponse.frequencies_hz.length === 0) {
@@ -184,7 +200,7 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
     }
 
     // Get impulse response if requested
-    const ir = validated.include_ir ? await fetchImpulseResponse(client, validated.measurement_uuid) : { status: 'not_requested' as const };
+    const ir = validated.include_ir ? await fetchImpulseResponse(client, rewId) : { status: 'not_requested' as const };
     const impulseResponse = ir.status === 'fetched' ? ir.impulse_response : undefined;
 
     // Calculate quick stats
@@ -198,7 +214,11 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
     );
     const { data_quality: checkedQuality, points_per_octave } = withResolutionCheck(checked, frequencyResponse);
     const rewRecord = rewRecordOf(measurementData);
-    const data_quality = withCaptureChecks(checkedQuality, rewRecord, ir.status === 'unavailable' ? ir.reason : undefined);
+    const data_quality = withSmoothingCheck(
+      withCaptureChecks(checkedQuality, rewRecord, ir.status === 'unavailable' ? ir.reason : undefined),
+      validated.smoothing,
+      frequencyResponse.smoothing
+    );
     const signal_to_noise: SignalToNoise = impulseResponse
       ? impulseSignalToNoise(impulseResponse)
       : ir.status === 'unavailable'
@@ -247,7 +267,7 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
           measurement_name: measurementData.name
         },
         rew_record: rewRecord,
-        rew_uuid: validated.measurement_uuid,
+        ...(rewUuid !== undefined && { rew_uuid: rewUuid }),
         ...(rewSnr !== undefined && { rew_signal_to_noise_db: rewSnr })
       };
 
@@ -257,7 +277,7 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
     // Build result
     const result: ApiGetMeasurementResult = {
       measurement_id,
-      measurement_uuid: validated.measurement_uuid,
+      ...(rewUuid !== undefined && { measurement_uuid: rewUuid }),
       measurement_name: measurementData.name,
       summary: {
         data_type,
@@ -271,6 +291,10 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
         overall_level_db: frequencyResponse.spl_db.reduce((a, b) => a + b, 0) / frequencyResponse.spl_db.length
       },
       quick_stats,
+      smoothing: {
+        requested: validated.smoothing,
+        ...(frequencyResponse.smoothing !== undefined && { reported_by_rew: frequencyResponse.smoothing })
+      },
       rew_record: rewRecord,
       data_quality,
       signal_to_noise,

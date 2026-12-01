@@ -44,6 +44,11 @@ export interface ApiConnectResult {
 
 // Store active client connection
 let activeClient: REWApiClient | null = null;
+/** Where {@link activeClient} is connected, and which attempt connected it. */
+let activeUrl: string | undefined;
+let activeAttempt = 0;
+/** Attempts so far; a higher number is a newer call. */
+let attempts = 0;
 
 /**
  * Get the active API client (for use by other tools)
@@ -54,19 +59,19 @@ export function getActiveApiClient(): REWApiClient | null {
 
 /**
  * Execute API connect tool
+ *
+ * The new client stays local until it has connected, so a failed attempt
+ * leaves a working connection alone, and it does not replace the client of a
+ * newer attempt. A failed attempt at the connected REW itself ends that
+ * connection: it no longer answers.
  */
 export async function executeApiConnect(input: ApiConnectInput): Promise<ToolResponse<ApiConnectResult>> {
   try {
     // Validate input
     const validated = ApiConnectInputSchema.parse(input);
 
-    // Disconnect existing client if any
-    if (activeClient) {
-      activeClient.disconnect();
-    }
-
-    // Create new client
-    activeClient = createREWApiClient({
+    const attempt = ++attempts;
+    const candidate = createREWApiClient({
       host: validated.host,
       port: validated.port,
       timeout: validated.timeout_ms
@@ -75,18 +80,23 @@ export async function executeApiConnect(input: ApiConnectInput): Promise<ToolRes
     const testedUrl = `http://${urlHost(validated.host)}:${validated.port}`;
 
     // First run a health check to get diagnostics
-    const healthCheck = await activeClient.healthCheck();
+    const healthCheck = await candidate.healthCheck();
 
     // Attempt full connection
-    const connectionStatus = await activeClient.connect();
+    const connectionStatus = await candidate.connect();
 
     if (!connectionStatus.connected) {
-      activeClient = null;
-
+      // The REW that was connected is the one that did not answer, unless a newer attempt reached it since
+      if (activeUrl === testedUrl && attempt > activeAttempt) {
+        activeClient?.disconnect();
+        activeClient = null;
+        activeUrl = undefined;
+      }
+      const failure = connectionStatus.error_message || 'Failed to connect to REW API';
       return {
         status: 'error',
         error_type: 'connection_error',
-        message: connectionStatus.error_message || 'Failed to connect to REW API',
+        message: activeClient ? `${failure.replace(/\.?$/, '.')} The earlier connection to ${activeUrl} was left as it was.` : failure,
         suggestion: 'Start REW with its API enabled (Preferences → API → Start, or launch REW with -api), then connect again',
         details: {
           diagnostics: {
@@ -97,6 +107,24 @@ export async function executeApiConnect(input: ApiConnectInput): Promise<ToolRes
           }
         }
       };
+    }
+
+    if (attempt > activeAttempt) {
+      activeClient?.disconnect();
+      activeClient = candidate;
+      activeUrl = testedUrl;
+      activeAttempt = attempt;
+    } else {
+      // A newer attempt connected first; its client stays
+      candidate.disconnect();
+      if (activeUrl !== testedUrl) {
+        return {
+          status: 'error',
+          error_type: 'superseded',
+          message: `A newer rew_api_connect call connected to ${activeUrl} while this one was connecting to ${testedUrl}, so that connection is kept and this one was dropped.`,
+          suggestion: `Nothing to do to use ${activeUrl}; call rew_api_connect again to switch to ${testedUrl}`
+        };
+      }
     }
 
     const connectResult = {

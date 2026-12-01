@@ -1,7 +1,7 @@
 ---
 name: analyze
 description: Analyze existing room measurements with prioritized recommendations. Works with both live REW data and imported text exports.
-allowed-tools: ["mcp"]
+allowed-tools: ["mcp", "Read"]
 argument-hint: "[measurement_file_path] (optional — uses live REW data if not specified)"
 ---
 

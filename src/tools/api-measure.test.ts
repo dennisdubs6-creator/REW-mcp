@@ -273,6 +273,16 @@ describe('executeApiMeasure', () => {
       expect(result.data?.message).toContain('completed');
     });
 
+    it('says a sweep that timed out may still be playing, and what it played', async () => {
+      mockClient.executeMeasureCommand.mockResolvedValue({ success: false, status: 408, message: 'Request timeout' });
+
+      const result = await executeApiMeasure({ action: 'sweep' });
+
+      expect(result.data?.success).toBe(false);
+      expect(result.data?.message).toMatch(/may still be playing.*check REW before measuring again/);
+      expect(result.data?.playback).toBeDefined();
+    });
+
     it('should detect Pro license requirement on 403 status', async () => {
       mockClient.executeMeasureCommand.mockResolvedValue({
         success: false,

@@ -4,8 +4,8 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.x     | :white_check_mark: |
-| < 1.0   | :x:                |
+| 2.x     | :white_check_mark: |
+| < 2.0   | :x:                |
 
 ## Reporting a Vulnerability
 
@@ -61,7 +61,7 @@ Off unless you start it: `rew-mcp web`, or `REW_WEB_PORT` in the MCP server's en
 - Before any sound starts, the tool reads back the level REW will use (`GET /measure/level` or `GET /generator/level`) and refuses to play if it is above the cap, cannot be read, or is not in dBFS. A level set in REW by hand is caught the same way.
 - The tools that can play sound are `rew_api_measure` (`sweep` and `spl`), `rew_api_generator` (`start`), `rew_api_calibrate_spl` (`start`), `rew_api_measure_workflow` (`check_levels`, `calibrate_level`, `measure`, `measure_sequence`) and `rew_api_measurement_session` (`measure`). Each result states the level, output and duration played.
 - Every tool carries MCP annotations. The tools that play sound are `readOnlyHint: false` and `openWorldHint: true`, so a client that asks before running a non-read-only tool asks before each of them. That prompt is the only confirmation: the server does not ask on its own.
-- The cap is in dBFS, a digital level. How loud that is in the room depends on your interface, amplifier and monitor gain; turn the monitor volume down before the first sweep. REW's own protection limits (`splLimitAbort`, `clippingAbort`, `dBSPLLimit`) are not set by the server.
+- The cap is in dBFS, a digital level. How loud that is in the room depends on your interface, amplifier and monitor gain; turn the monitor volume down before the first sweep. The server never sets REW's own protection limits (`splLimitAbort`, `clippingAbort`, `dBSPLLimit`) on its own, but a tool call can: `rew_api_measure` `protection` sends the `protection_options` it is given to REW without checking them, so it can loosen or turn off these limits as well as set them. The level cap above does not depend on them.
 
 ## Security Best Practices
 
