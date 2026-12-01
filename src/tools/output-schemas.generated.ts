@@ -6325,6 +6325,10 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
             "average_deviation_db": {
               "type": "number"
             },
+            "max_deviation_db": {
+              "type": "number",
+              "description": "Largest absolute deviation in the band; what the assessment grades."
+            },
             "assessment": {
               "type": "string"
             }
@@ -6333,6 +6337,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
             "band_name",
             "range_hz",
             "average_deviation_db",
+            "max_deviation_db",
             "assessment"
           ]
         }
