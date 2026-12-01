@@ -102,7 +102,7 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
     }
 
     // Only frequency responses can be averaged; what has none is left out, with its weight
-    const hasResponse = (m: StoredMeasurement) => m.frequency_response.frequencies_hz.length > 0;
+    const hasResponse = (m: StoredMeasurement): boolean => m.frequency_response.frequencies_hz.length > 0;
     const measurements = found.filter(hasResponse);
     if (measurements.length < 2) {
       return {

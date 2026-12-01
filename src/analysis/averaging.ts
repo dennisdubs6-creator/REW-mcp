@@ -167,7 +167,7 @@ export function interpolateSPL(
   if (n === 0 || targetFreq <= 0) return null;
 
   const phaseAt = (i: number): number | null => (Number.isFinite(phase_degrees[i]) ? phase_degrees[i] : null);
-  const sampleAt = (i: number) => ({ spl: spl_db[i], phase: phaseAt(i) });
+  const sampleAt = (i: number): { spl: number; phase: number | null } => ({ spl: spl_db[i], phase: phaseAt(i) });
 
   const first = frequencies_hz[0];
   const last = frequencies_hz[n - 1];
