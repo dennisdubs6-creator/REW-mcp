@@ -60,8 +60,10 @@ describe('generatePlacementRecommendation', () => {
     const issue = createMockIssue('sbir', 'SBIR null at 125 Hz (Q: 8)', 'significant');
     const result = generatePlacementRecommendation(issue);
 
-    // 1125 / (4 * 125) = 2.25 ft (rounds to 2.3)
-    expect(result.action).toContain('2.3');
+    // 343 / (4 * 125) = 0.686 m = 2.25 ft; no unit given, so both are shown
+    expect(result.action).toContain('0.69 m (2.3 ft)');
+    expect(generatePlacementRecommendation(issue, 'm').action).toContain('estimated 0.69 m distance');
+    expect(generatePlacementRecommendation(issue, 'ft').action).toContain('estimated 2.3 ft distance');
     expect(result.action).toContain('125 Hz');
     expect(result.reason).toContain('quarter-wavelength');
   });
@@ -232,19 +234,23 @@ describe('generateSubRecommendation', () => {
 // ============================================================================
 
 describe('generateListeningPositionRecommendation', () => {
+  // Metres: a 20 x 15 x 9 ft room
   const roomDimensions: RoomDimensions = {
-    length: 20,
-    width: 15,
-    height: 9
+    length: 6.096,
+    width: 4.572,
+    height: 2.7432
   };
 
   it('should use 38% rule when dimensions provided', () => {
     const issue = createMockIssue('room_modes', 'Room mode at 50 Hz', 'moderate');
-    const result = generateListeningPositionRecommendation(issue, roomDimensions);
 
-    // 20 * 0.38 = 7.6 ft
-    expect(result.action).toContain('38%');
-    expect(result.action).toContain('7.6 ft');
+    // 6.096 m * 0.38 = 2.32 m = 7.6 ft
+    const inFeet = generateListeningPositionRecommendation(issue, roomDimensions, 'ft');
+    expect(inFeet.action).toContain('38%');
+    expect(inFeet.action).toContain('approximately 7.6 ft from front wall');
+
+    const inMetres = generateListeningPositionRecommendation(issue, roomDimensions, 'm');
+    expect(inMetres.action).toContain('approximately 2.32 m from front wall');
   });
 
   it('should explain 38% rule in reason when dimensions provided', () => {

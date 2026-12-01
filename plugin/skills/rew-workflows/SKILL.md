@@ -139,7 +139,7 @@ Stop conditions: smoothness reaches "good" zone, user is satisfied, or diminishi
 
 Prompts provide pre-built conversational workflows. Invoke them to activate structured multi-step guidance with built-in checkpoints.
 
-- **`rew_calibration_full`** -- Complete end-to-end calibration workflow. Optional args: `target_spl_db` (default 85), `room_dimensions` (format "LxWxH" in feet). Covers gain staging through optimization.
+- **`rew_calibration_full`** -- Complete end-to-end calibration workflow. Optional args: `target_spl_db` (default 85), `room_dimensions` (format "LxWxH" followed by the unit, e.g. "4.2x3.6x2.4 m" or "14x12x8 ft"). Covers gain staging through optimization.
 - **`rew_gain_staging`** -- Standalone SPL calibration using pink noise and SPL meter. Optional arg: `target_spl_db`. Does not require or create a measurement session.
 - **`rew_measurement_workflow`** -- Session-aware L/R/Sub measurement sequence. Required arg: `session_id`. Embeds session state as a resource. Tracks remaining measurements and provides step-by-step guidance.
 - **`rew_optimization_workflow`** -- Iterative placement optimization with measurement validation. Required arg: `session_id` (must have completed measurements). Embeds session state. Enforces scientific method: one recommendation, measure, validate, repeat.

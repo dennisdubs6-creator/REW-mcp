@@ -25,7 +25,9 @@ import {
   evaluateSuccessCriteria,
   type SuccessCriteriaResult
 } from '../optimization/success-criteria.js';
-import type { ToolResponse, RoomDimensions } from '../types/index.js';
+import type { ToolResponse } from '../types/index.js';
+import { roomDimensionsInMetres } from '../analysis/units.js';
+import { RoomDimensionsInputSchema } from './room-dimensions.js';
 import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
 import type { PlacementRecommendation } from '../optimization/types.js';
 
@@ -58,12 +60,8 @@ export const OptimizeRoomInputSchema = z.object({
     .describe('Right channel measurement for L/R analysis'),
   sub_measurement_id: z.string().optional()
     .describe('Subwoofer measurement for integration analysis'),
-  room_dimensions: z.object({
-    length: z.number().positive(),
-    width: z.number().positive(),
-    height: z.number().positive()
-  }).optional()
-    .describe('Room dimensions (in feet) for listening position recommendations')
+  room_dimensions: RoomDimensionsInputSchema.optional()
+    .describe("Room dimensions for listening position recommendations. State the unit explicitly: unit 'm' or 'ft'.")
 });
 
 export type OptimizeRoomInput = z.infer<typeof OptimizeRoomInputSchema>;
@@ -275,6 +273,9 @@ async function getRecommendation(
   // Select top issue (highest priority)
   const topIssue = prioritized[0];
 
+  // Distances in prose follow the unit the caller used for the room
+  const unit = input.room_dimensions?.unit;
+
   // Generate appropriate recommendation based on element
   let recommendation: PlacementRecommendation;
 
@@ -285,16 +286,17 @@ async function getRecommendation(
       phase_difference_deg: topIssue.issue.match(/(\d+)°/)?.[1] ? parseFloat(topIssue.issue.match(/(\d+)°/)![1]) : 0
     } : undefined;
 
-    recommendation = generateSubRecommendation(topIssue, phaseInfo);
+    recommendation = generateSubRecommendation(topIssue, phaseInfo, unit);
   } else if (topIssue.category === 'room_modes' || topIssue.issue.toLowerCase().includes('position')) {
     // Generate listening position recommendation
     recommendation = generateListeningPositionRecommendation(
       topIssue,
-      input.room_dimensions as RoomDimensions | undefined
+      input.room_dimensions ? roomDimensionsInMetres(input.room_dimensions) : undefined,
+      unit
     );
   } else {
     // Generate standard placement recommendation
-    recommendation = generatePlacementRecommendation(topIssue);
+    recommendation = generatePlacementRecommendation(topIssue, unit);
   }
 
   tuiEventBus.emit('optimization:recommendation', recommendation);

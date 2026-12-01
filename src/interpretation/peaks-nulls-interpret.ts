@@ -12,13 +12,16 @@ import type {
   Severity
 } from '../types/index.js';
 import type { InterpretedResult, Recommendation, Fixability } from './types.js';
+import { SPEED_OF_SOUND_M_S, formatDistance, type LengthUnit } from '../analysis/units.js';
 
-const SPEED_OF_SOUND_FT_S = 1125; // ft/s
+// Typical speaker-to-boundary distances for SBIR (1-4 ft)
+const SBIR_MIN_DISTANCE_M = 0.3048;
+const SBIR_MAX_DISTANCE_M = 1.2192;
 
 export interface SBIRClassification {
   is_sbir: boolean;
   confidence: ConfidenceLevel;
-  estimated_boundary_distance_ft?: number;
+  estimated_boundary_distance_m?: number;
   boundary_type?: 'rear_wall' | 'front_wall' | 'side_wall' | 'floor' | 'ceiling' | 'unknown';
   explanation: string;
 }
@@ -36,11 +39,14 @@ export interface PeaksNullsData {
  * Detection criteria:
  * - Frequency range: 60-300 Hz (below = room modes, above = unlikely)
  * - Q factor: > 5 (narrow null from single reflection)
- * - Distance range: 1-4 ft (typical speaker-to-boundary distance)
+ * - Distance range: 0.30-1.22 m / 1-4 ft (typical speaker-to-boundary distance)
  *
- * Uses quarter-wavelength formula: distance_ft = 1125 / (4 * frequency_hz)
+ * Uses quarter-wavelength formula: distance_m = 343 / (4 * frequency_hz)
+ *
+ * `unit` only chooses how the distance is worded; the returned
+ * `estimated_boundary_distance_m` is always metres.
  */
-export function classifySBIR(null_: DetectedNull): SBIRClassification {
+export function classifySBIR(null_: DetectedNull, unit?: LengthUnit): SBIRClassification {
   // Check frequency range
   if (null_.frequency_hz < 60) {
     return {
@@ -70,19 +76,19 @@ export function classifySBIR(null_: DetectedNull): SBIRClassification {
   // Calculate quarter-wavelength distance
   // At the null frequency, the reflected path is 1/4 wavelength longer than direct path
   // This corresponds to the distance from speaker to boundary
-  const quarterWavelength = SPEED_OF_SOUND_FT_S / (4 * null_.frequency_hz);
+  const quarterWavelength = SPEED_OF_SOUND_M_S / (4 * null_.frequency_hz);
 
-  // SBIR typically occurs when speaker is 1-4 ft from boundary
-  const is_sbir = quarterWavelength >= 1 && quarterWavelength <= 4;
+  // SBIR typically occurs when speaker is 0.30-1.22 m (1-4 ft) from boundary
+  const is_sbir = quarterWavelength >= SBIR_MIN_DISTANCE_M && quarterWavelength <= SBIR_MAX_DISTANCE_M;
 
   return {
     is_sbir,
     confidence: 'high',
-    estimated_boundary_distance_ft: quarterWavelength,
+    estimated_boundary_distance_m: quarterWavelength,
     boundary_type: 'unknown', // Would need position data to determine which boundary
     explanation: is_sbir
-      ? `Narrow null at ${null_.frequency_hz.toFixed(0)} Hz suggests speaker is approximately ${quarterWavelength.toFixed(1)} ft from a boundary`
-      : `Calculated distance (${quarterWavelength.toFixed(1)} ft) is outside typical SBIR range (1-4 ft)`
+      ? `Narrow null at ${null_.frequency_hz.toFixed(0)} Hz suggests speaker is approximately ${formatDistance(quarterWavelength, unit)} from a boundary`
+      : `Calculated distance (${formatDistance(quarterWavelength, unit)}) is outside typical SBIR range (${formatDistance(SBIR_MIN_DISTANCE_M, unit)} to ${formatDistance(SBIR_MAX_DISTANCE_M, unit)})`
   };
 }
 
@@ -91,12 +97,13 @@ export function classifySBIR(null_: DetectedNull): SBIRClassification {
  */
 export function interpretPeaksNulls(
   peaks: DetectedPeak[],
-  nulls: DetectedNull[]
+  nulls: DetectedNull[],
+  unit?: LengthUnit
 ): InterpretedResult<PeaksNullsData> {
   // Classify nulls for SBIR
   const sbirNulls = nulls
     .map(null_ => {
-      const sbir_classification = classifySBIR(null_);
+      const sbir_classification = classifySBIR(null_, unit);
       return { ...null_, sbir_classification };
     })
     .filter(n => n.sbir_classification.is_sbir);
@@ -108,10 +115,10 @@ export function interpretPeaksNulls(
   };
 
   // Generate summary
-  const summary = generateSummary(data);
+  const summary = generateSummary(data, unit);
 
   // Generate recommendations
-  const recommendations = generateRecommendations(data);
+  const recommendations = generateRecommendations(data, unit);
 
   // Determine overall severity
   const severity = calculateSeverity(data);
@@ -131,7 +138,7 @@ export function interpretPeaksNulls(
 /**
  * Generate plain language summary
  */
-function generateSummary(data: PeaksNullsData): string {
+function generateSummary(data: PeaksNullsData, unit?: LengthUnit): string {
   const { peaks, nulls, sbir_nulls } = data;
 
   const significantPeaks = peaks.filter(p => p.severity === 'significant');
@@ -155,9 +162,9 @@ function generateSummary(data: PeaksNullsData): string {
 
   if (sbir_nulls.length > 0) {
     summary += `Detected ${sbir_nulls.length} SBIR (boundary interference) nulls. `;
-    const distances = sbir_nulls.map(n => n.sbir_classification.estimated_boundary_distance_ft!);
+    const distances = sbir_nulls.map(n => n.sbir_classification.estimated_boundary_distance_m!);
     const avgDistance = distances.reduce((a, b) => a + b, 0) / distances.length;
-    summary += `Average estimated boundary distance: ${avgDistance.toFixed(1)} ft. `;
+    summary += `Average estimated boundary distance: ${formatDistance(avgDistance, unit)}. `;
   }
 
   if (peaks.length === 0 && nulls.length === 0) {
@@ -170,17 +177,17 @@ function generateSummary(data: PeaksNullsData): string {
 /**
  * Generate recommendations based on peaks and nulls
  */
-function generateRecommendations(data: PeaksNullsData): Recommendation[] {
+function generateRecommendations(data: PeaksNullsData, unit?: LengthUnit): Recommendation[] {
   const recommendations: Recommendation[] = [];
   const { peaks, nulls, sbir_nulls } = data;
 
   // Recommend SBIR fixes (highest priority - placement fixes)
   if (sbir_nulls.length > 0) {
     const primarySBIR = sbir_nulls[0];
-    const distance = primarySBIR.sbir_classification.estimated_boundary_distance_ft!;
+    const distance = primarySBIR.sbir_classification.estimated_boundary_distance_m!;
 
     recommendations.push({
-      action: `Move speaker away from boundary at ~${distance.toFixed(1)} ft distance (currently causing ${primarySBIR.frequency_hz.toFixed(0)} Hz null)`,
+      action: `Move speaker away from boundary at ~${formatDistance(distance, unit)} distance (currently causing ${primarySBIR.frequency_hz.toFixed(0)} Hz null)`,
       expected_impact: `Can reduce SBIR null by 3-10 dB - nulls cannot be boosted, only avoided through repositioning`,
       priority: recommendations.length + 1,
       fixability: 'placement' as Fixability,
