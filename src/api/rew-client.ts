@@ -436,6 +436,18 @@ export function sweepDeadlineMs(timing: SweepTiming, requestTimeoutMs: number): 
 }
 
 /**
+ * The REWs whose generator this process told to play and has not told to
+ * stop, by address, with the client that did: a later client for the same
+ * address may be the one that stops it.
+ */
+const playingGenerators = new Map<string, REWApiClient>();
+
+/** Stop every generator this process left playing. Never rejects. */
+export async function stopPlayingGenerators(): Promise<void> {
+  await Promise.allSettled([...playingGenerators.values()].map(client => client.executeGeneratorCommand('Stop')));
+}
+
+/**
  * REW API Client Class
  */
 export class REWApiClient {
@@ -1517,8 +1529,14 @@ export class REWApiClient {
    * Returns 202 for async commands
    */
   async executeGeneratorCommand(command: string): Promise<boolean> {
+    const wasPlaying = playingGenerators.has(this.baseUrl);
+    // Before REW answers: a Play whose answer is lost may well be playing
+    if (command === 'Play') playingGenerators.set(this.baseUrl, this);
     const response = await this.request('POST', '/generator/command', { command, parameters: [] });
+    const refused = response.status >= 400 && response.status < 500 && response.status !== 408;
+    if (command === 'Play' && refused && !wasPlaying) playingGenerators.delete(this.baseUrl);
     this.ensureOk(response, `Generator command "${command}"`);
+    if (command === 'Stop') playingGenerators.delete(this.baseUrl);
     return true;
   }
 

@@ -203,6 +203,69 @@ describe('the server process while sound plays', () => {
     }
   }, TIMEOUT_MS);
 
+  /** A connected server that was asked to `start` noise, with REW's answer to it in. */
+  async function playing(rew: Awaited<ReturnType<typeof fakeRew>>, ...calls: [string, object][]): Promise<Started> {
+    const server = await start();
+    const { stdin } = server.child;
+    stdin.write(`${INITIALIZE}\n${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+    let id = 2;
+    for (const [name, args] of [['rew_api_connect', { port: rew.port }] as [string, object], ...calls]) {
+      stdin.write(call(id, name, args));
+      const deadline = Date.now() + TIMEOUT_MS / 2;
+      while (!server.stdout().includes(`"id":${id}`)) {
+        if (Date.now() > deadline) throw new Error(`No answer to ${name}: ${server.stdout()} ${server.stderr()}`);
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      id++;
+    }
+    return server;
+  }
+
+  it.each([
+    ['rew_api_generator', 'stdin'], ['rew_api_generator', 'SIGTERM'], ['rew_api_calibrate_spl', 'stdin'], ['rew_api_calibrate_spl', 'SIGTERM']
+  ] as const)('stops the noise %s started and left playing (%s)', async (tool, how) => {
+    const rew = await fakeRew(0);
+    try {
+      const server = await playing(rew, [tool, { action: 'start' }]);
+      expect(rew.generator).toEqual(['Play']);
+
+      if (how === 'stdin') server.child.stdin.end();
+      else server.child.kill(how);
+
+      expect(await server.exited).toBe(0);
+      expect(rew.generator).toEqual(['Play', 'Stop']);
+    } finally {
+      rew.server.closeAllConnections();
+      rew.server.close();
+    }
+  }, TIMEOUT_MS);
+
+  it('stops noise that was started on a connection since replaced', async () => {
+    const rew = await fakeRew(0);
+    try {
+      const server = await playing(rew, ['rew_api_generator', { action: 'start' }], ['rew_api_connect', { port: rew.port }]);
+      server.child.stdin.end();
+      expect(await server.exited).toBe(0);
+      expect(rew.generator).toEqual(['Play', 'Stop']);
+    } finally {
+      rew.server.closeAllConnections();
+      rew.server.close();
+    }
+  }, TIMEOUT_MS);
+
+  it('sends no second Stop for noise already stopped', async () => {
+    const rew = await fakeRew(0);
+    try {
+      const server = await playing(rew, ['rew_api_generator', { action: 'start' }], ['rew_api_generator', { action: 'stop' }]);
+      server.child.stdin.end();
+      expect(await server.exited).toBe(0);
+      expect(rew.generator).toEqual(['Play', 'Stop']);
+    } finally {
+      rew.server.closeAllConnections();
+      rew.server.close();
+    }
+  }, TIMEOUT_MS);
+
   it('leaves the generator alone when nothing of its own is playing', async () => {
     const rew = await fakeRew(0);
     try {

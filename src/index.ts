@@ -12,6 +12,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { createServer } from './server.js';
 import { startBridge, stopBridge } from './bridge/index.js';
 import { runCommand } from './cli/index.js';
+import { stopPlayingGenerators } from './api/rew-client.js';
 import { callsSettled, stopSound } from './tools/in-flight.js';
 import { WEB_PORT_ENV, startWebServer, webPortFromEnv, type WebServer } from './web/server.js';
 
@@ -49,6 +50,11 @@ async function main(): Promise<void> {
     await Promise.all([stopBridge(), webApp?.close()]);
   };
 
+  // The sound of running calls, and noise that was started and left playing
+  const stopAllSound = async (): Promise<void> => {
+    await Promise.all([stopSound(), stopPlayingGenerators()]);
+  };
+
   // The client is gone. Calls already read are finished, so they stop their
   // own sound and are answered. Nothing then keeps the process alive, so it
   // ends by itself.
@@ -66,7 +72,7 @@ async function main(): Promise<void> {
     ]);
     clearTimeout(overdue);
     exitAfterGrace();
-    await stopSound();
+    await stopAllSound();
   };
   process.stdin.once('end', () => void onClientGone());
   process.stdin.once('close', () => void onClientGone());
@@ -75,7 +81,7 @@ async function main(): Promise<void> {
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.on(signal, async (): Promise<void> => {
       exitAfterGrace();
-      await Promise.all([stopSound(), stopListening()]);
+      await Promise.all([stopAllSound(), stopListening()]);
       await server.close();
       process.exit(0);
     });
