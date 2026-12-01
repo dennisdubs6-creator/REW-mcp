@@ -6,8 +6,16 @@
  */
 
 import type { FrequencyResponseData, ImpulseResponseData, DataQuality, ConfidenceLevel, DataQualityWarning } from '../types/index.js';
+import { hasPhaseData } from './sub-integration.js';
 
 export type AveragingMethod = 'rms' | 'db' | 'vector' | 'rms_phase' | 'db_phase';
+
+/** The magnitude average that stands in for a phase-dependent one when an input has no phase. */
+const MAGNITUDE_FALLBACK: Partial<Record<AveragingMethod, AveragingMethod>> = {
+  vector: 'rms',
+  rms_phase: 'rms',
+  db_phase: 'db'
+};
 
 export interface AveragingOptions {
   method: AveragingMethod;
@@ -23,6 +31,7 @@ export interface MeasurementWithIR {
 
 export interface AveragingResult {
   averaged_frequency_response: FrequencyResponseData;
+  /** The method applied: a magnitude average when an input has no phase for the one asked for. */
   method_used: AveragingMethod;
   input_measurements: number;
   frequency_range_hz: [number, number];
@@ -113,6 +122,9 @@ function calculateAverageLevel(
   return 0;
 }
 
+/** How far (relative) a grid frequency may lie past a response's end and still be read from its last sample. */
+const GRID_TOLERANCE = 1e-6;
+
 /**
  * Find common frequency grid across measurements
  */
@@ -135,54 +147,45 @@ export function findCommonFrequencyGrid(
   if (minFreq > maxFreq) return [];
 
   // Use the first measurement's frequencies strictly within the common range (with tiny float epsilon)
-  return measurements[0].frequencies_hz.filter(f => f >= minFreq * (1 - 1e-6) && f <= maxFreq * (1 + 1e-6));
+  return measurements[0].frequencies_hz.filter(f => f >= minFreq * (1 - GRID_TOLERANCE) && f <= maxFreq * (1 + GRID_TOLERANCE));
 }
 
 /**
- * Interpolate SPL and phase at a specific frequency (with phase wrap-around handling)
+ * SPL and phase at a frequency: the sample there when there is one, otherwise
+ * interpolated between its two neighbours (found by binary search, so the
+ * frequencies must be ascending). Null outside the measured range, which
+ * reaches as far past its ends as `findCommonFrequencyGrid` does. The phase is
+ * null where the response has none: a missing phase is not 0 degrees.
  */
 export function interpolateSPL(
   fr: FrequencyResponseData,
   targetFreq: number
-): { spl: number; phase: number } | null {
+): { spl: number; phase: number | null } | null {
   const { frequencies_hz, spl_db, phase_degrees } = fr;
+  const n = frequencies_hz.length;
 
-  if (frequencies_hz.length === 0 || targetFreq <= 0) return null;
+  if (n === 0 || targetFreq <= 0) return null;
 
-  // Handle single point case - exact match with tolerance
-  if (frequencies_hz.length === 1) {
-    if (Math.abs(frequencies_hz[0] - targetFreq) / targetFreq < 0.01) {
-      return { spl: spl_db[0], phase: phase_degrees[0] || 0 };
-    }
-    return null;
+  const phaseAt = (i: number): number | null => (Number.isFinite(phase_degrees[i]) ? phase_degrees[i] : null);
+  const sampleAt = (i: number) => ({ spl: spl_db[i], phase: phaseAt(i) });
+
+  const first = frequencies_hz[0];
+  const last = frequencies_hz[n - 1];
+  if (targetFreq <= first) return targetFreq >= first * (1 - GRID_TOLERANCE) ? sampleAt(0) : null;
+  if (targetFreq >= last) return targetFreq <= last * (1 + GRID_TOLERANCE) ? sampleAt(n - 1) : null;
+
+  // Invariant: frequencies[lowIdx] <= target < frequencies[highIdx]
+  let lowIdx = 0;
+  let highIdx = n - 1;
+  while (highIdx - lowIdx > 1) {
+    const mid = (lowIdx + highIdx) >> 1;
+    if (frequencies_hz[mid] <= targetFreq) lowIdx = mid;
+    else highIdx = mid;
   }
-
-  // Check for exact match first (with small tolerance)
-  for (let i = 0; i < frequencies_hz.length; i++) {
-    if (Math.abs(frequencies_hz[i] - targetFreq) / targetFreq < 0.001) {
-      return { spl: spl_db[i], phase: phase_degrees[i] || 0 };
-    }
-  }
-
-  // Find surrounding indices
-  let lowIdx = -1;
-  let highIdx = -1;
-
-  for (let i = 0; i < frequencies_hz.length - 1; i++) {
-    if (frequencies_hz[i] <= targetFreq && frequencies_hz[i + 1] >= targetFreq) {
-      lowIdx = i;
-      highIdx = i + 1;
-      break;
-    }
-  }
-
-  if (lowIdx < 0 || highIdx < 0) return null;
 
   const fLow = frequencies_hz[lowIdx];
   const fHigh = frequencies_hz[highIdx];
-  if (Math.abs(fHigh - fLow) < 1e-12) {
-    return { spl: spl_db[lowIdx], phase: phase_degrees[lowIdx] || 0 };
-  }
+  if (fLow === targetFreq) return sampleAt(lowIdx);
 
   // Logarithmic interpolation for positive frequencies
   let ratio: number;
@@ -197,10 +200,11 @@ export function interpolateSPL(
 
   // Linear interpolation for SPL, unwrapped shortest-arc interpolation for phase
   const spl = spl_db[lowIdx] + ratio * (spl_db[highIdx] - spl_db[lowIdx]);
-  const phaseLow = phase_degrees[lowIdx] || 0;
-  const phaseHigh = phase_degrees[highIdx] || 0;
-  const phaseDelta = normalizePhaseDeg(phaseHigh - phaseLow);
-  const phase = normalizePhaseDeg(phaseLow + ratio * phaseDelta);
+  const phaseLow = phaseAt(lowIdx);
+  const phaseHigh = phaseAt(highIdx);
+  const phase = phaseLow === null || phaseHigh === null
+    ? null
+    : normalizePhaseDeg(phaseLow + ratio * normalizePhaseDeg(phaseHigh - phaseLow));
 
   return { spl, phase };
 }
@@ -243,6 +247,7 @@ export function alignSPL(
  * and converts back to dB"
  * 
  * Phase is not taken into account - measurements are treated as incoherent.
+ * The result's phase is the inputs' circular mean, or empty when one has none.
  */
 export function rmsAverage(
   measurements: FrequencyResponseData[],
@@ -264,6 +269,7 @@ export function rmsAverage(
   const outFreqs: number[] = [];
   const avgSpl: number[] = [];
   const avgPhase: number[] = [];
+  let phaseKnown = true;
 
   const normalizedWeights = normalizeWeights(measurements.length, weights);
 
@@ -278,9 +284,13 @@ export function rmsAverage(
       if (interpolated) {
         const weight = normalizedWeights[i];
         powerSum += weight * dbToPower(interpolated.spl);
-        const phaseRad = (interpolated.phase * Math.PI) / 180;
-        sinSum += weight * Math.sin(phaseRad);
-        cosSum += weight * Math.cos(phaseRad);
+        if (interpolated.phase === null) {
+          phaseKnown = false;
+        } else {
+          const phaseRad = (interpolated.phase * Math.PI) / 180;
+          sinSum += weight * Math.sin(phaseRad);
+          cosSum += weight * Math.cos(phaseRad);
+        }
         validCount += weight;
       }
     }
@@ -295,14 +305,15 @@ export function rmsAverage(
   return {
     frequencies_hz: outFreqs,
     spl_db: avgSpl,
-    phase_degrees: avgPhase
+    phase_degrees: phaseKnown ? avgPhase : []
   };
 }
 
 /**
  * dB Average
  *
- * Simple arithmetic average of dB values with circular phase mean.
+ * Simple arithmetic average of dB values with circular phase mean (empty when
+ * an input has no phase).
  * Useful for target curve derivation with smoothed data.
  */
 export function dbAverage(
@@ -325,6 +336,7 @@ export function dbAverage(
   const outFreqs: number[] = [];
   const avgSpl: number[] = [];
   const avgPhase: number[] = [];
+  let phaseKnown = true;
 
   const normalizedWeights = normalizeWeights(measurements.length, weights);
 
@@ -339,9 +351,13 @@ export function dbAverage(
       if (interpolated) {
         const weight = normalizedWeights[i];
         splSum += weight * interpolated.spl;
-        const phaseRad = (interpolated.phase * Math.PI) / 180;
-        sinSum += weight * Math.sin(phaseRad);
-        cosSum += weight * Math.cos(phaseRad);
+        if (interpolated.phase === null) {
+          phaseKnown = false;
+        } else {
+          const phaseRad = (interpolated.phase * Math.PI) / 180;
+          sinSum += weight * Math.sin(phaseRad);
+          cosSum += weight * Math.cos(phaseRad);
+        }
         validCount += weight;
       }
     }
@@ -356,7 +372,7 @@ export function dbAverage(
   return {
     frequencies_hz: outFreqs,
     spl_db: avgSpl,
-    phase_degrees: avgPhase
+    phase_degrees: phaseKnown ? avgPhase : []
   };
 }
 
@@ -367,7 +383,7 @@ export function dbAverage(
  * magnitude and phase"
  *
  * Note: "can exhibit magnitude dips due to phase cancellations"
- * Requires IR data per docs.
+ * Requires IR data per docs. Throws when a measurement has no phase values.
  */
 export function vectorAverage(
   measurements: FrequencyResponseData[],
@@ -400,6 +416,9 @@ export function vectorAverage(
     for (let i = 0; i < measurements.length; i++) {
       const interpolated = interpolateSPL(measurements[i], freq);
       if (interpolated) {
+        if (interpolated.phase === null) {
+          throw new Error('Vector averaging needs phase data for every measurement');
+        }
         const weight = normalizedWeights[i];
         const magnitude = dbToLinear(interpolated.spl);
         const phaseRad = (interpolated.phase * Math.PI) / 180;
@@ -448,8 +467,19 @@ export function rmsPhaseAverage(
   };
 }
 
+/** True when a response has a usable phase at every point. */
+function hasFullPhase(fr: FrequencyResponseData): boolean {
+  return hasPhaseData(fr) &&
+    fr.phase_degrees.length === fr.frequencies_hz.length &&
+    fr.phase_degrees.every(p => Number.isFinite(p));
+}
+
 /**
- * Main averaging function - applies specified method
+ * Main averaging function - applies specified method.
+ *
+ * When an input has no phase, the result has none either, and a
+ * phase-dependent method is replaced by its magnitude average (`method_used`
+ * and `warnings` say so).
  */
 export function averageMeasurements(
   measurements: FrequencyResponseData[],
@@ -515,33 +545,41 @@ export function averageMeasurements(
     effectiveWeights = undefined;
   }
 
+  // No phase-dependent result from an input without phase
+  const withoutPhase = measurements.filter(m => !hasFullPhase(m)).length;
+  let method = options.method;
+  if (withoutPhase > 0) {
+    measurementsToAverage = measurementsToAverage.map(m => ({ ...m, phase_degrees: [] }));
+    const count = `${withoutPhase} of ${measurements.length} measurements`;
+    const fallback = MAGNITUDE_FALLBACK[options.method];
+    if (fallback) {
+      method = fallback;
+      const message = `The ${options.method} method needs phase, which ${count} lack: ${fallback} magnitude averaging was used instead, and the average has no phase`;
+      warnings.push(message);
+      dataQualityWarnings.push({ type: 'missing_phase', message, severity: 'warning' });
+      confidence = 'medium';
+    } else if (withoutPhase < measurements.length) {
+      dataQualityWarnings.push({
+        type: 'missing_phase',
+        message: `${count} have no phase data, so the average has no phase`,
+        severity: 'info'
+      });
+    }
+  }
+
   // Apply averaging method
   let averaged: FrequencyResponseData;
 
-  switch (options.method) {
+  switch (method) {
     case 'rms':
       averaged = rmsAverage(measurementsToAverage, effectiveWeights);
       break;
     case 'db':
       averaged = dbAverage(measurementsToAverage, effectiveWeights);
       break;
-    case 'vector': {
-      // Check for phase data
-      const hasPhase = measurements.every(m =>
-        m.phase_degrees.some(p => p !== 0)
-      );
-      if (!hasPhase) {
-        warnings.push('Vector averaging requires phase data - some measurements lack phase information');
-        dataQualityWarnings.push({
-          type: 'missing_phase',
-          message: 'Vector averaging without full phase data may produce unexpected results',
-          severity: 'warning'
-        });
-        confidence = 'medium';
-      }
+    case 'vector':
       averaged = vectorAverage(measurementsToAverage, effectiveWeights);
       break;
-    }
     case 'rms_phase':
       averaged = rmsPhaseAverage(measurementsToAverage, effectiveWeights);
       break;
@@ -572,7 +610,7 @@ export function averageMeasurements(
 
   return {
     averaged_frequency_response: averaged,
-    method_used: options.method,
+    method_used: method,
     input_measurements: measurements.length,
     frequency_range_hz: averaged.frequencies_hz.length > 0
       ? [averaged.frequencies_hz[0], averaged.frequencies_hz[averaged.frequencies_hz.length - 1]]

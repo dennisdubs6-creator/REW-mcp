@@ -10,6 +10,12 @@ Implements REW's averaging methods for combining multiple measurements:
 - **Vector** (coherent) - Requires phase data, best for same-position measurements
 - **Hybrid** methods - rms_phase, db_phase
 
+Vector and the hybrid methods need phase in every input. When one has none
+(REW writes 0.0 for every point), the magnitude average is used instead (`rms`
+for `vector` and `rms_phase`, `db` for `db_phase`): `method_used` names it,
+`warnings` says why, and the average's confidence is at most `medium`. With any
+method, an average of inputs that do not all have phase has no phase.
+
 ## Input Schema
 
 ```json
@@ -76,7 +82,7 @@ Implements REW's averaging methods for combining multiple measurements:
 
 Returns averaged measurement with:
 - `averaged_measurement_id` - ID of the stored average, usable as `measurement_id` in the analysis tools; `null` when `store_result` is false
-- `method_used` - Averaging method applied
+- `method_used` - Averaging method applied; differs from `method` when an input has no phase (see above)
 - `input_measurements` - Number of measurements averaged
 - `frequency_range_hz` - Frequency range of the average
 - `spl_alignment_applied` - Whether SPL alignment was applied

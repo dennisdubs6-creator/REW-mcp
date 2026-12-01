@@ -149,7 +149,7 @@ export async function executeAveraging(input: AveragingInput): Promise<ToolRespo
         metadata: {
           speaker_id: metadata.speaker_id,
           condition: metadata.condition,
-          notes: metadata.notes || `Averaged from ${measurements.length} measurements using ${validated.method} method`
+          notes: metadata.notes || `Averaged from ${measurements.length} measurements using ${result.method_used} method`
         },
         timestamp: new Date().toISOString(),
         frequency_response: result.averaged_frequency_response,
