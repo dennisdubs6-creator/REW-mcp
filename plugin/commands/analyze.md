@@ -33,6 +33,7 @@ Call `rew_analyze_room` with the collected measurement IDs (store IDs from Branc
 - `measurement_id`: the primary measurement
 - `left_measurement_id` and `right_measurement_id`: if L and R measurements are available
 - `sub_measurement_id`: if a subwoofer measurement is available
+- `speaker_boundary_distances`: only if the user already knows them (front of the woofer to the wall behind the speaker, nearest side wall, floor, ceiling, with `unit`). Do not ask up front; ask when the results list a null as a possible boundary interference (SBIR), then run the analysis again with them.
 - `room_dimensions`: ask the user for room dimensions (length, width, height) and whether they are in metres or feet, if not previously provided. Pass them with an explicit `unit` (`"m"` or `"ft"`) -- the unit is required and never assumed. If the user declines, omit this parameter -- the analysis still works without it but skips room mode correlation.
 
 Present the analysis results:

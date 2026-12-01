@@ -22,12 +22,14 @@ Call `rew_optimize_room` with action `get_recommendation` and the current primar
 
 Present the recommendation to the user:
 - **What to change**: the specific action (e.g., "Move left monitor 6 inches away from side wall")
-- **Why**: the underlying issue (e.g., "SBIR null at 125 Hz caused by boundary reflection")
+- **Why**: the underlying issue (e.g., "Null at 125 Hz that matches the 0.7 m to the wall behind the speaker")
 - **Expected improvement**: quantified when possible (e.g., "Reduce null depth by 3-6 dB")
 - **Fixability**: whether this is a placement, settings, or treatment change
 - **Priority rank**: N of M total issues
 
-Tell the user to make this single physical change now. Wait for them to confirm they have done so.
+If the recommendation's `issue_category` is `sbir_candidate`, the null could be boundary interference or a room mode dip, and the response alone cannot tell which. Do not have the user move anything yet. Ask them to measure from the front of the speaker's woofer to the wall behind it, the nearest side wall, the floor and the ceiling, then call `get_recommendation` again with those as `speaker_boundary_distances` (with `unit`). The answer is then either `sbir`, naming the boundary to act on, or a plain `null`.
+
+Otherwise tell the user to make this single physical change now. Wait for them to confirm they have done so.
 
 ### 2. Re-Measure
 
@@ -46,14 +48,19 @@ After the user confirms the change, guide a re-measurement:
 Call `rew_optimize_room` with action `validate_adjustment`. Provide:
 - `measurement_id`: the REW UUID of the new (post-adjustment) measurement
 - `pre_measurement_id`: the REW UUID of the previous measurement of the same channel (before the adjustment)
-- `target_frequency_hz`: the frequency of the issue that was addressed
-- `target_category`: the category of the issue (peak, null, sub_integration, lr_symmetry)
+- `target_frequency_hz`: the recommendation's `issue_frequency_hz`
+- `target_category`: the recommendation's `issue_category` (peak, room_modes, null, sbir, sub_integration, lr_symmetry)
+
+A peak or null is compared within a third of an octave either side of that frequency, so one that only shifted is still seen.
 
 Present the validation result:
 - **Success**: 50%+ reduction in the issue. Congratulate the user and move to the next issue.
 - **Partial**: Some improvement but less than 50%. Suggest trying a larger adjustment or a different approach. Ask if the user wants to try again or move on.
 - **Unchanged**: Minimal change. The adjustment may not have been large enough, or this issue may not be addressable with this approach. Suggest an alternative.
 - **Worsened**: The change made things worse. Tell the user to revert to the previous position and try a different direction.
+- **Not validated**: This comparison cannot measure the issue (nothing of that kind at the target in the before measurement, the sweep does not cover the range, or L/R symmetry, which needs both speakers). Report the stated reason and follow `next_action`; do not present it as a result.
+
+`pre_frequency_hz` and `post_frequency_hz` say where the peak or null was measured before and after: report a shift even when the level is unchanged. If the result has `moved_to_hz`, nothing is left where the issue was and a new one sits nearby: it has probably moved, not gone. If it has `new_issues`, a peak or null within an octave is new or clearly stronger than before: the problem may have moved rather than gone. If the band as a whole got worse, the result is `worsened` even when the requested issue did not. Both sweeps must cover the same range around the target, without gaps or missing points; if they do not, the result is not validated and says so. A sweep that is simply louder or quieter overall is compared after that difference is taken out, and the summary says by how much. If the level differs nearly everywhere but not around the target, a level change and a real change cannot be told apart: the result is not validated and asks for a re-measurement at the same level.
 
 ### 4. Check Progress
 

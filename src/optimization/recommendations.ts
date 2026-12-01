@@ -7,7 +7,7 @@
 
 import type { PrioritizedIssue } from '../interpretation/types.js';
 import type { RoomDimensions } from '../types/index.js';
-import { SPEED_OF_SOUND_M_S, formatDistance, type LengthUnit } from '../analysis/units.js';
+import { formatDistance, type LengthUnit } from '../analysis/units.js';
 import type {
   PlacementRecommendation,
   SubRecommendationDetail,
@@ -36,6 +36,11 @@ export function determineElement(issue: PrioritizedIssue): OptimizationElement {
   // Sub integration: always subwoofer
   if (category === 'sub_integration') {
     return 'subwoofer';
+  }
+
+  // A plain peak: the advice is about speaker distance from boundaries
+  if (category === 'peak') {
+    return 'monitors';
   }
 
   // L/R symmetry: always monitors
@@ -71,17 +76,6 @@ function extractFrequency(issueText: string): number | null {
 function determineConfidence(issue: PrioritizedIssue, issueFreq: number | null): RecommendationConfidence {
   const category = issue.category.toLowerCase();
 
-  // SBIR with high Q: high confidence
-  if (category === 'sbir') {
-    const qMatch = issue.issue.match(/Q[:\s]*(\d+\.?\d*)/i);
-    if (qMatch) {
-      const q = parseFloat(qMatch[1]);
-      if (q > 10) return 'high';
-      if (q > 5) return 'medium';
-    }
-    return 'medium';
-  }
-
   // Room modes with specific frequency: medium confidence
   if (category === 'room_modes' && issueFreq) {
     return 'medium';
@@ -100,14 +94,14 @@ function determineConfidence(issue: PrioritizedIssue, issueFreq: number | null):
  * Generate placement recommendation from a prioritized issue.
  *
  * Uses physics-based reasoning to provide actionable guidance:
- * - SBIR: Quarter-wavelength formula for boundary distance
  * - Room modes: Position adjustment to avoid mode nulls
  * - Peaks: Boundary distance changes
  * - Nulls: Repositioning (not EQ - can't boost nulls)
  *
- * `unit` chooses how distances are worded (see formatDistance).
+ * Boundary interference (SBIR) is not worded here: see describeNull, which
+ * classifies a null and is shared by every tool that reports one.
  */
-export function generatePlacementRecommendation(issue: PrioritizedIssue, unit?: LengthUnit): PlacementRecommendation {
+export function generatePlacementRecommendation(issue: PrioritizedIssue): PlacementRecommendation {
   const element = determineElement(issue);
   const frequency = extractFrequency(issue.issue);
   const confidence = determineConfidence(issue, frequency);
@@ -118,15 +112,7 @@ export function generatePlacementRecommendation(issue: PrioritizedIssue, unit?: 
 
   const category = issue.category.toLowerCase();
 
-  if (category === 'sbir') {
-    // SBIR: Use quarter-wavelength physics
-    const freq = frequency || 125; // Default if not extracted
-    const distance = SPEED_OF_SOUND_M_S / (4 * freq);
-
-    action = `Move monitors away from boundary (estimated ${formatDistance(distance, unit)} distance causing ${freq} Hz null)`;
-    reason = `SBIR null at ${freq} Hz from quarter-wavelength cancellation - reflected wave interferes with direct sound`;
-    expectedImprovement = 'May reduce null by 3-10 dB (nulls cannot be boosted, only avoided through repositioning)';
-  } else if (category === 'room_modes') {
+  if (category === 'room_modes') {
     // Room modes: Position adjustment
     const freq = frequency || 50;
     if (freq < 80) {
@@ -205,6 +191,61 @@ export function generateSubRecommendation(
   return subRec;
 }
 
+type RoomAxis = 'Length' | 'Width' | 'Height';
+
+// Moving along a mode's own axis is the only move that changes how it is heard
+const AXIS_MOVES: Record<RoomAxis, { along: string; not: string }> = {
+  Length: { along: 'forward or back', not: 'Moving sideways' },
+  Width: { along: 'sideways, across the width of the room', not: 'Moving front to back' },
+  Height: { along: 'up or down', not: 'Moving across the floor' }
+};
+
+/**
+ * Recommendation for a peak on an axial room mode.
+ *
+ * The advice names the axis of the mode. The 38% starting point applies to the
+ * room's length alone. When modes of more than one axis fit the peak, which it
+ * is cannot be told from one measurement, so the advice is to test one axis at
+ * a time.
+ */
+export function generateRoomModeRecommendation(
+  issue: PrioritizedIssue,
+  axes: RoomAxis[],
+  roomDimensions?: RoomDimensions,
+  unit?: LengthUnit
+): PlacementRecommendation {
+  if (axes.length === 1 && axes[0] === 'Length') {
+    return generateListeningPositionRecommendation(issue, roomDimensions, unit);
+  }
+
+  const frequency = extractFrequency(issue.issue);
+  const names = axes.map(axis => axis.toLowerCase());
+  const base = {
+    element: 'listening_position' as const,
+    expected_improvement: 'May reduce the modal peak by 3-6 dB',
+    issue_frequency_hz: frequency || 0,
+    issue_severity: issue.severity,
+    issue_category: 'room_modes'
+  };
+
+  if (axes.length > 1) {
+    return {
+      ...base,
+      action: `Test one axis at a time, re-measuring after each: move the listening position ${axes.map(axis => AXIS_MOVES[axis].along).join('; then ')}. Start each test from the same position. A move that changes the peak shows that the mode along that axis contributes; more than one may`,
+      reason: `Peak at ${frequency ?? '?'} Hz fits a ${names.join(' mode and a ')} mode of the room, which fall at nearly the same frequency. One measurement cannot tell how much each contributes`,
+      confidence: 'low'
+    };
+  }
+
+  const move = AXIS_MOVES[axes[0]];
+  return {
+    ...base,
+    action: `Move the listening position ${move.along}, or the speakers along the same axis. ${move.not} does not change this peak`,
+    reason: `Peak at ${frequency ?? '?'} Hz sits on a ${names[0]} mode of the room - a standing wave between two opposite surfaces, heard more or less strongly depending on where along that axis the ears and the speakers are`,
+    confidence: 'medium'
+  };
+}
+
 /**
  * Generate listening position recommendation with room dimension awareness.
  *
@@ -221,7 +262,7 @@ export function generateListeningPositionRecommendation(
   roomDimensions?: RoomDimensions,
   unit?: LengthUnit
 ): PlacementRecommendation {
-  const baseRec = generatePlacementRecommendation(issue, unit);
+  const baseRec = generatePlacementRecommendation(issue);
   const frequency = extractFrequency(issue.issue);
 
   if (roomDimensions) {

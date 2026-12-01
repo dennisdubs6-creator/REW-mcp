@@ -2,7 +2,7 @@
  * Unit tests for recommendation generation
  *
  * Tests physics-based recommendations for all element types:
- * - generatePlacementRecommendation (SBIR, room modes, peaks, nulls)
+ * - generatePlacementRecommendation (room modes, peaks, nulls)
  * - generateSubRecommendation (phase, boundary, crossover context)
  * - generateListeningPositionRecommendation (38% rule, dimensions)
  * - determineElement (category-based routing)
@@ -41,51 +41,6 @@ function createMockIssue(
 // ============================================================================
 
 describe('generatePlacementRecommendation', () => {
-  it('should return high confidence for SBIR with Q>10', () => {
-    const issue = createMockIssue('sbir', 'SBIR null at 125 Hz (Q: 12)', 'significant');
-    const result = generatePlacementRecommendation(issue);
-
-    expect(result.confidence).toBe('high');
-    expect(result.element).toBe('monitors');
-  });
-
-  it('should return medium confidence for SBIR with Q=6', () => {
-    const issue = createMockIssue('sbir', 'SBIR null at 125 Hz (Q: 6)', 'moderate');
-    const result = generatePlacementRecommendation(issue);
-
-    expect(result.confidence).toBe('medium');
-  });
-
-  it('should calculate quarter-wavelength distance for SBIR', () => {
-    const issue = createMockIssue('sbir', 'SBIR null at 125 Hz (Q: 8)', 'significant');
-    const result = generatePlacementRecommendation(issue);
-
-    // 343 / (4 * 125) = 0.686 m = 2.25 ft; no unit given, so both are shown
-    expect(result.action).toContain('0.69 m (2.3 ft)');
-    expect(generatePlacementRecommendation(issue, 'm').action).toContain('estimated 0.69 m distance');
-    expect(generatePlacementRecommendation(issue, 'ft').action).toContain('estimated 2.3 ft distance');
-    expect(result.action).toContain('125 Hz');
-    expect(result.reason).toContain('quarter-wavelength');
-  });
-
-  it('should include physics context in reason field for SBIR', () => {
-    const issue = createMockIssue('sbir', 'SBIR null at 100 Hz (Q: 10)', 'significant');
-    const result = generatePlacementRecommendation(issue);
-
-    expect(result.reason).toContain('quarter-wavelength');
-    expect(result.reason).toContain('cancellation');
-    expect(result.reason).toContain('reflected wave');
-  });
-
-  it('should include expected improvement estimate for SBIR', () => {
-    const issue = createMockIssue('sbir', 'SBIR null at 125 Hz (Q: 10)', 'significant');
-    const result = generatePlacementRecommendation(issue);
-
-    expect(result.expected_improvement).toContain('3-10 dB');
-    expect(result.expected_improvement.toLowerCase()).toContain('null');
-    expect(result.expected_improvement.toLowerCase()).toContain('repositioning');
-  });
-
   it('should recommend subwoofer for room mode <80Hz', () => {
     const issue = createMockIssue('room_modes', 'Room mode at 63 Hz', 'moderate');
     const result = generatePlacementRecommendation(issue);
@@ -123,11 +78,11 @@ describe('generatePlacementRecommendation', () => {
   });
 
   it('should extract frequency from issue text', () => {
-    const issue = createMockIssue('sbir', 'SBIR null at 250 Hz (Q: 8)', 'moderate');
+    const issue = createMockIssue('peak', 'Peak at 250 Hz (7.0 dB)', 'moderate');
     const result = generatePlacementRecommendation(issue);
 
     expect(result.issue_frequency_hz).toBe(250);
-    expect(result.action).toContain('250 Hz');
+    expect(result.reason).toContain('250 Hz');
   });
 
   it('should handle issue without frequency', () => {

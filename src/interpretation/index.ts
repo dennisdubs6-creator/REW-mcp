@@ -18,9 +18,19 @@ export {
 export {
   interpretPeaksNulls,
   classifySBIR,
+  describeNull,
   type SBIRClassification,
+  type NullFinding,
+  type DiagnosisContext,
+  type BoundaryDistances,
   type PeaksNullsData
 } from './peaks-nulls-interpret.js';
+
+// Typed issues shared by rew_analyze_room and rew_optimize_room
+export {
+  buildResponseIssues,
+  type ResponseIssue
+} from './response-issues.js';
 
 // Sub integration interpretation
 export {

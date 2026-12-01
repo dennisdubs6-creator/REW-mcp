@@ -198,7 +198,7 @@ The `measurement_id` field is the primary measurement used for peaks/nulls analy
 Key output fields:
 - `overall_severity` -- significant / moderate / minor / negligible
 - `top_recommendations[]` -- up to 5, sorted by priority_score (higher is more actionable)
-- `analysis_sections.peaks_nulls` -- detected peaks, nulls, SBIR boundary interference
+- `analysis_sections.peaks_nulls` -- peaks and nulls from 20 to 300 Hz; `sbir_nulls` lists nulls that are confirmed boundary interference (a `speaker_boundary_distances` entry matches) or still a candidate (could equally be a room mode dip)
 - `analysis_sections.room_modes` -- only populated when `room_dimensions` provided
 - `analysis_sections.sub_integration` -- only populated when `sub_measurement_id` provided
 - `analysis_sections.lr_symmetry` -- only populated when both L and R measurement IDs provided
@@ -329,13 +329,16 @@ rew_optimize_room({
 })
 ```
 
-The `target_frequency_hz` and `target_category` must match the issue from the recommendation. Categories: `peak`, `null`, `sbir`, `sub_integration`, `lr_symmetry`.
+Pass the recommendation's `issue_frequency_hz` and `issue_category` as `target_frequency_hz` and `target_category`. Categories: `peak`, `room_modes`, `null`, `sbir`, `sbir_candidate`, `sub_integration`, `lr_symmetry`. A peak or null is compared within a third of an octave either side of the target.
 
 Result classification:
 - `success` -- 50%+ reduction in the issue. Proceed to next recommendation.
 - `partial` -- some improvement, less than 50%. Consider further adjustment or move on.
 - `unchanged` -- no meaningful change. Try a different direction or magnitude.
 - `worsened` -- the adjustment made things worse. Revert the change.
+- `not_validated` -- the comparison cannot measure this issue (nothing at the target before, range not covered, or `lr_symmetry`, which needs both speakers). Follow `next_action`.
+
+`pre_frequency_hz` and `post_frequency_hz` are where the issue was measured before and after. `moved_to_hz` means nothing is left where it was and a new issue sits nearby in the band (probably the same one, moved). `new_issues` lists peaks or nulls within an octave that are new or at least 3 dB stronger than before. Levels are measured against the typical level within an octave of the target in the before measurement. The before and after sweeps must cover the same range around the target, without gaps or missing points. A plain difference in sweep level (the same amount nearly everywhere, the band included) is taken out before comparing. If the level differs nearly everywhere but not in the band, or the typical level around the target still differs by more than 3 dB, the result is `not_validated`.
 
 ### Check Progress
 

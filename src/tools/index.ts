@@ -89,7 +89,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_analyze_room',
           title: 'Unified Room Analysis',
-          description: 'Comprehensive room analysis combining peaks/nulls, room modes, sub integration, and L/R symmetry. Returns top 5 prioritized recommendations based on fixability-first scoring (60% fixability + 40% severity). Automatically handles missing optional inputs. Measurement IDs may be store IDs or REW measurement UUIDs; a REW UUID is fetched from REW on first use (requires rew_api_connect).',
+          description: 'Comprehensive room analysis combining peaks/nulls, room modes, sub integration, and L/R symmetry. Returns top 5 prioritized recommendations based on fixability-first scoring (60% fixability + 40% severity). Automatically handles missing optional inputs. Peaks and nulls are diagnosed from 20 to 300 Hz. A null that could be boundary interference (SBIR) is reported as a candidate alongside the room mode explanation; pass speaker_boundary_distances to confirm it or rule it out. Measurement IDs may be store IDs or REW measurement UUIDs; a REW UUID is fetched from REW on first use (requires rew_api_connect).',
           inputSchema: zodToJsonSchema(AnalyzeRoomInputSchema)
         },
         {
@@ -168,7 +168,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_optimize_room',
           title: 'Room Optimization Guidance',
-          description: 'Get placement recommendations, validate adjustments, and track optimization progress. Actions: get_recommendation (next issue to fix), validate_adjustment (check if change helped), check_progress (overall status toward +-3dB target). One recommendation at a time for scientific approach. Measurement IDs may be store IDs or REW measurement UUIDs; a REW UUID is fetched from REW on first use (requires rew_api_connect).',
+          description: 'Get placement recommendations, validate adjustments, and track optimization progress. Actions: get_recommendation (next issue to fix), validate_adjustment (check if change helped), check_progress (overall status toward +-3dB target). One recommendation at a time for scientific approach. A null that could be boundary interference (SBIR) comes back as issue_category sbir_candidate with the distance to check; pass speaker_boundary_distances to settle it. validate_adjustment compares a peak or null within a third of an octave of target_frequency_hz, reports moved_to_hz and new_issues, and answers not_validated when it cannot measure the issue. Measurement IDs may be store IDs or REW measurement UUIDs; a REW UUID is fetched from REW on first use (requires rew_api_connect).',
           inputSchema: zodToJsonSchema(OptimizeRoomInputSchema)
         },
         {

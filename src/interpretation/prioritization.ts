@@ -52,7 +52,7 @@ const SEVERITY_WEIGHTS: Record<Severity, number> = {
  * const prioritized = prioritizeIssues(issues);
  * // SBIR issue ranks higher (placement=100 vs treatment=50)
  */
-export function prioritizeIssues(issues: IssueInput[]): PrioritizedIssue[] {
+export function prioritizeIssues<T extends IssueInput>(issues: T[]): Array<T & PrioritizedIssue> {
   const prioritized = issues.map((issue) => {
     // Combined score: fixability (60%) + severity (40%)
     const score =

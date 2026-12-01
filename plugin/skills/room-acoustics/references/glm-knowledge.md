@@ -73,7 +73,7 @@ The `rew_analyze_room` tool's GLM comparison section classifies corrections:
 Issues classified as "beyond GLM scope" in the analysis output:
 
 - **Deep nulls (>10 dB)** -- These are acoustic cancellations. GLM correctly leaves them alone rather than wasting headroom trying to boost into a null. The recommended action is repositioning (move the speaker or the listening position to shift the null frequency away from critical content).
-- **SBIR nulls** -- Identified by narrow Q factor and frequency consistent with a quarter-wavelength boundary distance. Moving the speaker relative to the boundary is the only real solution. See the treatment guide for placement strategies.
+- **SBIR nulls** -- Identified by a frequency whose quarter wavelength matches a measured speaker-to-boundary distance (width does not identify them). Moving the speaker relative to the boundary is the only real solution. See the treatment guide for placement strategies.
 - **Persistent room modes** -- The peak may be reduced, but the null side of the mode pattern remains. Bass trapping reduces mode energy overall; repositioning changes which modes are excited at the listening position.
 
 ### Overcorrection Indicators

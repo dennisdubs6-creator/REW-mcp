@@ -8,7 +8,12 @@ import { z } from 'zod';
 import { resolveMeasurement } from './resolve-measurement.js';
 import type { ToolResponse } from '../types/index.js';
 import { roomDimensionsInMetres } from '../analysis/units.js';
-import { RoomDimensionsInputSchema } from './room-dimensions.js';
+import {
+  RoomDimensionsInputSchema,
+  SpeakerBoundaryDistancesInputSchema,
+  DIAGNOSIS_BAND,
+  diagnosisContext
+} from './room-dimensions.js';
 import { tuiEventBus } from '../events/index.js';
 import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
 import { prioritizeIssues } from '../interpretation/prioritization.js';
@@ -45,7 +50,9 @@ export const AnalyzeRoomInputSchema = z.object({
   right_measurement_id: z.string().optional().describe('Right channel measurement for L/R symmetry'),
   sub_measurement_id: z.string().optional().describe('Subwoofer measurement for integration analysis'),
   room_dimensions: RoomDimensionsInputSchema.optional()
-    .describe("Room dimensions for theoretical mode correlation. State the unit explicitly: unit 'm' or 'ft'.")
+    .describe("Room dimensions for theoretical mode correlation. State the unit explicitly: unit 'm' or 'ft'."),
+  speaker_boundary_distances: SpeakerBoundaryDistancesInputSchema.optional()
+    .describe("Measured distances from the front of the woofer of the speaker in measurement_id to nearby boundaries (wall behind it, nearest side wall, floor, ceiling), with unit 'm' or 'ft'. Confirms or rules out boundary interference (SBIR) for a null; without them such a null is reported as a candidate only.")
 });
 
 export type AnalyzeRoomInput = z.infer<typeof AnalyzeRoomInputSchema>;
@@ -111,16 +118,16 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       };
     }
 
-    // Distances in prose follow the unit the caller used for the room
-    const unit = validated.room_dimensions?.unit;
+    // Measured boundary distances in metres, and the unit to word distances in
+    const context = diagnosisContext(validated);
 
     const analysisSections: AnalyzeRoomResult['analysis_sections'] = {};
     const allIssues: IssueInput[] = [];
 
-    // 1. Peaks and Nulls Analysis (always run on primary measurement)
-    const peaks = detectPeaks(primaryMeasurement.frequency_response);
-    const nulls = detectNulls(primaryMeasurement.frequency_response);
-    const peaksNullsInterpretation = interpretPeaksNulls(peaks, nulls, unit);
+    // 1. Peaks and Nulls Analysis (always run on primary measurement, 20-300 Hz)
+    const peaks = detectPeaks(primaryMeasurement.frequency_response, DIAGNOSIS_BAND);
+    const nulls = detectNulls(primaryMeasurement.frequency_response, DIAGNOSIS_BAND);
+    const peaksNullsInterpretation = interpretPeaksNulls(peaks, nulls, context);
 
     analysisSections.peaks_nulls = {
       summary: peaksNullsInterpretation.summary,
@@ -258,7 +265,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
         };
       }
 
-      const glmComparison = compareGLMCalibration(preMeasurement, primaryMeasurement, unit);
+      const glmComparison = compareGLMCalibration(preMeasurement, primaryMeasurement, context);
 
       analysisSections.glm_comparison = {
         summary: generateGLMSummary(glmComparison),
@@ -278,7 +285,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
 
     } else {
       // Post-only heuristic mode
-      const glmHeuristic = analyzePostOnly(primaryMeasurement, unit);
+      const glmHeuristic = analyzePostOnly(primaryMeasurement, context);
 
       analysisSections.glm_comparison = {
         summary: generateGLMSummary(glmHeuristic),
@@ -377,9 +384,14 @@ function generateOverallSummary(
 
   // Add key insights from each section
   if (sections.peaks_nulls) {
-    const sbirCount = sections.peaks_nulls.data.sbir_nulls.length;
-    if (sbirCount > 0) {
-      summary += `${sbirCount} SBIR boundary interference nulls detected - repositioning recommended. `;
+    const sbirNulls = sections.peaks_nulls.data.sbir_nulls;
+    const confirmedCount = sbirNulls.filter(n => n.sbir_classification.status === 'confirmed').length;
+    const candidateCount = sbirNulls.length - confirmedCount;
+    if (confirmedCount > 0) {
+      summary += `${confirmedCount} null(s) confirmed as SBIR boundary interference by a measured boundary distance - changing that distance is recommended. `;
+    }
+    if (candidateCount > 0) {
+      summary += `${candidateCount} null(s) may be SBIR boundary interference or room mode dips - measure the speaker-to-boundary distances before moving anything. `;
     }
   }
 

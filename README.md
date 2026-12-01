@@ -114,7 +114,8 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
         → measures Left, Right, Sub → analyzes the room → finds issues:
 
         1. 14 dB mode at 62 Hz (axial mode, fixable with bass trapping)
-        2. 8 dB SBIR null at 120 Hz (move speakers 15 cm from rear wall)
+        2. 8 dB null at 120 Hz (boundary interference if a wall is about 0.7 m
+           from the speaker - measure it; otherwise a room mode dip)
         3. 3 dB L/R asymmetry above 2 kHz (side wall reflection)
 
         → guides you through fixes one at a time
