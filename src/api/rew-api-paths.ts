@@ -3,7 +3,7 @@
  *
  * Generated from `GET /doc.json` of REW 5.40 Beta 153 API 0.9.9 (`info.version` 0.9.9, swagger 2.0).
  * Regenerate with a running REW: `node scripts/generate-rew-api-paths.mjs`.
- * Do not edit by hand. src/ticket-cf-03-client-matches-rew-api.test.ts fails
+ * Do not edit by hand. src/behaviour-tests/rew-connection/client-matches-rew-api.test.ts fails
  * when the client can send a method and path that is not listed here.
  */
 

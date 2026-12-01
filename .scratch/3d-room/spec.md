@@ -138,7 +138,7 @@ Guardrails
 ## Further Notes
 
 - Order: ticket 01, then 02. Ticket 02 reuses the input and the geometry module from 01.
-- Agents follow "How to work" in `.scratch/trustworthy-advice/agent-brief.md`, with tests in `src/ticket-3d-NN-*.test.ts`.
+- Agents follow "How to work" in `.scratch/trustworthy-advice/agent-brief.md`, with tests in `src/behaviour-tests/`.
 - Defaults chosen without the user's answer, to revisit if wrong:
   - no visual in this release;
   - every speaker id can be placed;
