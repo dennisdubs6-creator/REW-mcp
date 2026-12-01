@@ -7,7 +7,7 @@
 
 import type { PrioritizedIssue } from '../interpretation/types.js';
 import type { RoomDimensions } from '../types/index.js';
-import { SPEED_OF_SOUND_M_S, formatDistance, type LengthUnit } from '../analysis/units.js';
+import { formatDistance, type LengthUnit } from '../analysis/units.js';
 import type {
   PlacementRecommendation,
   SubRecommendationDetail,
@@ -71,17 +71,6 @@ function extractFrequency(issueText: string): number | null {
 function determineConfidence(issue: PrioritizedIssue, issueFreq: number | null): RecommendationConfidence {
   const category = issue.category.toLowerCase();
 
-  // SBIR with high Q: high confidence
-  if (category === 'sbir') {
-    const qMatch = issue.issue.match(/Q[:\s]*(\d+\.?\d*)/i);
-    if (qMatch) {
-      const q = parseFloat(qMatch[1]);
-      if (q > 10) return 'high';
-      if (q > 5) return 'medium';
-    }
-    return 'medium';
-  }
-
   // Room modes with specific frequency: medium confidence
   if (category === 'room_modes' && issueFreq) {
     return 'medium';
@@ -100,14 +89,14 @@ function determineConfidence(issue: PrioritizedIssue, issueFreq: number | null):
  * Generate placement recommendation from a prioritized issue.
  *
  * Uses physics-based reasoning to provide actionable guidance:
- * - SBIR: Quarter-wavelength formula for boundary distance
  * - Room modes: Position adjustment to avoid mode nulls
  * - Peaks: Boundary distance changes
  * - Nulls: Repositioning (not EQ - can't boost nulls)
  *
- * `unit` chooses how distances are worded (see formatDistance).
+ * Boundary interference (SBIR) is not worded here: see describeNull, which
+ * classifies a null and is shared by every tool that reports one.
  */
-export function generatePlacementRecommendation(issue: PrioritizedIssue, unit?: LengthUnit): PlacementRecommendation {
+export function generatePlacementRecommendation(issue: PrioritizedIssue): PlacementRecommendation {
   const element = determineElement(issue);
   const frequency = extractFrequency(issue.issue);
   const confidence = determineConfidence(issue, frequency);
@@ -118,15 +107,7 @@ export function generatePlacementRecommendation(issue: PrioritizedIssue, unit?: 
 
   const category = issue.category.toLowerCase();
 
-  if (category === 'sbir') {
-    // SBIR: Use quarter-wavelength physics
-    const freq = frequency || 125; // Default if not extracted
-    const distance = SPEED_OF_SOUND_M_S / (4 * freq);
-
-    action = `Move monitors away from boundary (estimated ${formatDistance(distance, unit)} distance causing ${freq} Hz null)`;
-    reason = `SBIR null at ${freq} Hz from quarter-wavelength cancellation - reflected wave interferes with direct sound`;
-    expectedImprovement = 'May reduce null by 3-10 dB (nulls cannot be boosted, only avoided through repositioning)';
-  } else if (category === 'room_modes') {
+  if (category === 'room_modes') {
     // Room modes: Position adjustment
     const freq = frequency || 50;
     if (freq < 80) {
@@ -221,7 +202,7 @@ export function generateListeningPositionRecommendation(
   roomDimensions?: RoomDimensions,
   unit?: LengthUnit
 ): PlacementRecommendation {
-  const baseRec = generatePlacementRecommendation(issue, unit);
+  const baseRec = generatePlacementRecommendation(issue);
   const frequency = extractFrequency(issue.issue);
 
   if (roomDimensions) {

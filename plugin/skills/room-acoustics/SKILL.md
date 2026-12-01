@@ -54,7 +54,7 @@ Common SBIR null frequencies by distance:
 
 ### How Distance Creates Nulls
 
-Each boundary (rear wall, side wall, ceiling, floor, desk surface) creates its own SBIR null at a frequency determined by the driver-to-boundary distance. Multiple boundaries create multiple nulls. The `rew_analyze_room` tool's peaks/nulls section classifies SBIR nulls using Q-factor analysis -- narrow, deep nulls with high Q (>5) at frequencies consistent with boundary distances are flagged as SBIR candidates.
+Each boundary (rear wall, side wall, ceiling, floor, desk surface) creates its own SBIR null at a frequency determined by the driver-to-boundary distance. Multiple boundaries create multiple nulls. A frequency response alone cannot tell an SBIR null from a room mode dip: both fall in the same range, and width does not separate them (the first null of a typical reflection is broad, Q 2-4; its odd multiples and many modal dips are narrow). The `rew_analyze_room` and `rew_optimize_room` tools therefore report a null at 60-300 Hz as an SBIR *candidate* and name the quarter-wavelength distance to look for. Pass measured `speaker_boundary_distances` and a match within 20% confirms it, naming the boundary.
 
 SBIR nulls are particularly problematic because:
 - They **cannot** be corrected by EQ or GLM. Boosting at a null frequency wastes amplifier headroom and heats the voice coil without producing useful output at the listening position.
@@ -140,7 +140,7 @@ When evaluating measurements against a target, use `rew_compare_to_target` with 
 | Symptom | Likely Cause | Tool to Investigate |
 |---------|-------------|-------------------|
 | Broad peak 30--80 Hz | Room mode (axial, length dimension) | `rew_analyze_room_modes` |
-| Narrow null 60--150 Hz | SBIR from rear wall | `rew_analyze_room` (peaks_nulls section) |
+| Null 60--300 Hz | SBIR or a room mode dip; a measured speaker-to-boundary distance settles it | `rew_analyze_room` (peaks_nulls section) with `speaker_boundary_distances` |
 | Null at ~143 Hz | Speaker 0.6 m from wall (SBIR) | `rew_analyze_room` |
 | Comb pattern 100--400 Hz | Desk reflection | `rew_analyze_impulse` |
 | Ringing at specific Hz | Room mode with long decay | `rew_analyze_decay` |

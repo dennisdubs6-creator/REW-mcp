@@ -1,0 +1,353 @@
+/**
+ * Golden tests for diagnosis and validation, on synthetic responses whose
+ * physics is known: what a boundary reflection, a set of room modes and a
+ * resonance actually look like at 20-300 Hz.
+ */
+
+import { describe, it, expect, beforeEach } from 'vitest';
+import { detectPeaks, detectNulls } from './analysis/peaks-nulls.js';
+import { validateAdjustment } from './optimization/validation.js';
+import { executeAnalyzeRoom } from './tools/analyze-room.js';
+import { executeOptimizeRoom, type GetRecommendationResult } from './tools/optimize-room.js';
+import { measurementStore } from './store/measurement.js';
+import type { FrequencyResponseData, StoredMeasurement } from './types/index.js';
+
+// ============================================================================
+// Synthetic responses
+// ============================================================================
+
+/** Log-spaced frequencies, as REW returns them (96 points per octave by default). */
+function frequencies(ppo = 96, from = 20, to = 400): number[] {
+  const out: number[] = [];
+  for (let i = 0; from * 2 ** (i / ppo) <= to; i++) out.push(from * 2 ** (i / ppo));
+  return out;
+}
+
+/**
+ * Direct sound plus one reflection off a boundary `distanceM` behind the
+ * speaker: the reflection travels 2 x distance further and arrives `strength`
+ * times as loud. First null at 343 / (4 x distance).
+ */
+function reflection(distanceM: number, strength: number, f: number[]): number[] {
+  return f.map(hz => {
+    const phase = 2 * Math.PI * hz * (2 * distanceM) / 343;
+    return 80 + 10 * Math.log10(1 + strength * strength + 2 * strength * Math.cos(phase));
+  });
+}
+
+/** Sound pressure of a set of room modes at one point: peaks at the modes, dips between them. */
+function roomModes(modes: Array<{ hz: number; q: number }>, f: number[]): number[] {
+  return f.map(hz => {
+    let re = 0;
+    let im = 0;
+    for (const mode of modes) {
+      const dr = 1 - (hz / mode.hz) ** 2;
+      const di = hz / (mode.hz * mode.q);
+      re += dr / (dr * dr + di * di);
+      im -= di / (dr * dr + di * di);
+    }
+    return 80 + 20 * Math.log10(Math.hypot(re, im));
+  });
+}
+
+/** A flat response with resonant bumps (positive gain) or notches (negative gain). */
+function bumps(features: Array<{ hz: number; gainDb: number; q: number }>, f: number[]): number[] {
+  return f.map(hz => 80 + features.reduce(
+    (sum, b) => sum + b.gainDb / (1 + (b.q * (hz / b.hz - b.hz / hz)) ** 2), 0));
+}
+
+function response(spl_db: number[], f: number[]): FrequencyResponseData {
+  return { frequencies_hz: f, spl_db, phase_degrees: f.map(() => 0) };
+}
+
+function store(id: string, spl_db: number[], f: number[]): StoredMeasurement {
+  const measurement: StoredMeasurement = {
+    id,
+    metadata: { speaker_id: 'L', condition: 'golden' },
+    timestamp: new Date().toISOString(),
+    frequency_response: response(spl_db, f),
+    quick_stats: {
+      bass_avg_db: 80,
+      midrange_avg_db: 80,
+      treble_avg_db: 80,
+      variance_20_200hz_db: 0,
+      variance_200_2000hz_db: 0,
+      variance_2000_20000hz_db: 0
+    },
+    data_quality: { confidence: 'high', warnings: [] },
+    parsed_file_metadata: {}
+  };
+  measurementStore.store(measurement);
+  return measurement;
+}
+
+const F = frequencies();
+
+// A wall 0.686 m behind the speaker, reflecting 70% of the pressure: null at 125 Hz
+const TYPICAL_REFLECTION = reflection(0.686, 0.7, F);
+
+// Modes at 43/100/150/215 Hz: the dip between 100 and 150 Hz is not a reflection
+const MODAL_ROOM = roomModes([{ hz: 43, q: 12 }, { hz: 100, q: 15 }, { hz: 150, q: 15 }, { hz: 215, q: 15 }], F);
+
+// ============================================================================
+// Detection
+// ============================================================================
+
+describe('golden: detection', () => {
+  it('finds the null of a typical boundary reflection, with the width physics predicts', () => {
+    for (const ppo of [96, 48]) {
+      const f = frequencies(ppo);
+      const nulls = detectNulls(response(reflection(0.686, 0.7, f), f), { threshold_db: -3, max_frequency_hz: 300 });
+
+      expect(nulls).toHaveLength(1);
+      expect(nulls[0].frequency_hz).toBeCloseTo(125, -1);
+      // 10.5 dB below the direct sound; about 8.5 dB below the surrounding octaves
+      expect(nulls[0].depth_db).toBeGreaterThan(7);
+      expect(nulls[0].depth_db).toBeLessThan(10.5);
+      // +3 dB above the floor of |1 + 0.7 e^jx| is 0.72 rad wide: Q = pi / 0.72 = 4.4
+      expect(nulls[0].q_factor).toBeGreaterThan(3.5);
+      expect(nulls[0].q_factor).toBeLessThan(5.5);
+    }
+  });
+
+  it('finds the comb of a reflection: a broad first null and a narrow third-order one', () => {
+    // 1.0 m: nulls at 343 / 4 = 85.75 Hz and three times that, 257.25 Hz
+    const nulls = detectNulls(response(reflection(1.0, 0.7, F), F), { threshold_db: -3, max_frequency_hz: 300 });
+
+    expect(nulls).toHaveLength(2);
+    expect(Math.abs(nulls[0].frequency_hz - 85.75)).toBeLessThan(1);
+    expect(Math.abs(nulls[1].frequency_hz - 257.25)).toBeLessThan(2);
+    expect(nulls[1].q_factor).toBeGreaterThan(2 * nulls[0].q_factor);
+  });
+
+  it('measures the Q of a resonant peak', () => {
+    const peaks = detectPeaks(response(bumps([{ hz: 63, gainDb: 12, q: 12 }], F), F), { threshold_db: 3 });
+
+    expect(peaks).toHaveLength(1);
+    expect(peaks[0].frequency_hz).toBeCloseTo(63, 0);
+    expect(peaks[0].q_factor).toBeGreaterThan(10);
+    expect(peaks[0].q_factor).toBeLessThan(14);
+  });
+
+  it('reports each mode and each dip of a modal response once', () => {
+    const band = { max_frequency_hz: 300 };
+    const peaks = detectPeaks(response(MODAL_ROOM, F), { threshold_db: 3, ...band });
+    const nulls = detectNulls(response(MODAL_ROOM, F), { threshold_db: -3, ...band });
+
+    expect(peaks.map(p => Math.round(p.frequency_hz / 5) * 5)).toEqual([40, 100, 150, 215]);
+    expect(nulls.map(n => Math.round(n.frequency_hz / 5) * 5)).toEqual([50, 115, 175]);
+  });
+
+  it('is not misled by the ripple of an unsmoothed measurement', () => {
+    // 1.5 dB of fast ripple on top of the reflection, as comb filtering from later reflections leaves
+    const rippled = TYPICAL_REFLECTION.map((db, i) => db + 1.5 * Math.sin(i * 1.9));
+    const nulls = detectNulls(response(rippled, F), { threshold_db: -3, max_frequency_hz: 300 });
+    const peaks = detectPeaks(response(rippled, F), { threshold_db: 3, max_frequency_hz: 300 });
+
+    expect(nulls).toHaveLength(1);
+    expect(nulls[0].frequency_hz).toBeCloseTo(125, -1);
+    expect(peaks).toHaveLength(0);
+  });
+
+  it('finds nothing in a flat response', () => {
+    const flat = response(F.map(() => 80), F);
+
+    expect(detectPeaks(flat, { threshold_db: 3 })).toHaveLength(0);
+    expect(detectNulls(flat, { threshold_db: -3 })).toHaveLength(0);
+  });
+});
+
+// ============================================================================
+// Diagnosis through the tools
+// ============================================================================
+
+describe('golden: diagnosis', () => {
+  beforeEach(() => {
+    measurementStore.clear();
+  });
+
+  const recommend = async (extra: Record<string, unknown> = {}): Promise<GetRecommendationResult> => {
+    const result = await executeOptimizeRoom({
+      action: 'get_recommendation',
+      measurement_id: 'm',
+      ...extra
+    } as Parameters<typeof executeOptimizeRoom>[0]);
+    expect(result.status).toBe('success');
+    return result.data as GetRecommendationResult;
+  };
+
+  it('reports a typical reflection null as an SBIR candidate and asks for the distance that settles it', async () => {
+    store('m', TYPICAL_REFLECTION, F);
+
+    const { recommendation } = await recommend({ room_dimensions: { length: 5, width: 4, height: 2.5, unit: 'm' } });
+
+    expect(recommendation.issue_category).toBe('sbir_candidate');
+    expect(recommendation.issue_frequency_hz).toBe(125);
+    expect(recommendation.confidence).toBe('low');
+    expect(recommendation.action).toContain('Before moving anything, measure');
+    // 343 / (4 x 125) = 0.69 m
+    expect(recommendation.action).toContain('If one is about 0.69 m');
+    expect(recommendation.reason).toContain('fits a room mode dip equally well');
+  });
+
+  it('confirms SBIR, and names the boundary, when a measured distance matches', async () => {
+    store('m', TYPICAL_REFLECTION, F);
+
+    const { recommendation } = await recommend({
+      speaker_boundary_distances: { wall_behind_speaker: 2.3, side_wall: 4.6, unit: 'ft' }
+    });
+
+    expect(recommendation.issue_category).toBe('sbir');
+    expect(recommendation.confidence).toBe('high');
+    expect(recommendation.element).toBe('monitors');
+    expect(recommendation.action).toContain('Change the distance between the speaker and the wall behind the speaker');
+    expect(recommendation.reason).toContain('the measured distance is 2.3 ft');
+  });
+
+  it('keeps both explanations for a room mode dip, which a response cannot tell from a reflection', async () => {
+    store('m', MODAL_ROOM, F);
+
+    const result = await executeAnalyzeRoom({ measurement_id: 'm' });
+    const sbirNulls = result.data!.analysis_sections.peaks_nulls!.data.sbir_nulls;
+    const dip = sbirNulls.find(n => Math.abs(n.frequency_hz - 115) < 5)!;
+
+    // In SBIR range, so SBIR stays possible - and so does the true cause
+    expect(dip.sbir_classification.status).toBe('candidate');
+    expect(dip.sbir_classification.alternatives).toEqual(['room mode dip']);
+    expect(sbirNulls.every(n => n.sbir_classification.status !== 'confirmed')).toBe(true);
+    expect(result.data!.overall_summary).toContain('may be SBIR boundary interference or room mode dips');
+    expect(result.data!.overall_summary).not.toContain('confirmed as SBIR');
+  });
+
+  it('never calls a peak SBIR, however sharp', async () => {
+    store('m', bumps([{ hz: 125, gainDb: 12, q: 12 }], F), F);
+
+    const { recommendation, total_issues } = await recommend();
+
+    expect(total_issues).toBe(1);
+    expect(recommendation.issue_category).toBe('peak');
+    expect(recommendation.action).not.toMatch(/null|SBIR/i);
+  });
+
+  it('gives a peak on a room mode the listening position advice, in the unit of the room', async () => {
+    // 5 m long room: first length mode at 343 / (2 x 5) = 34.3 Hz
+    store('m', bumps([{ hz: 34.3, gainDb: 12, q: 12 }], F), F);
+
+    const metres = await recommend({ room_dimensions: { length: 5, width: 4, height: 2.5, unit: 'm' } });
+    expect(metres.recommendation.issue_category).toBe('room_modes');
+    expect(metres.recommendation.element).toBe('listening_position');
+    // 38% of 5 m
+    expect(metres.recommendation.action).toContain('approximately 1.90 m from front wall');
+
+    const feet = await recommend({ room_dimensions: { length: 16.404, width: 13.123, height: 8.202, unit: 'ft' } });
+    expect(feet.recommendation.action).toContain('approximately 6.2 ft from front wall');
+
+    // Without the room there is no mode to match it to
+    expect((await recommend()).recommendation.issue_category).toBe('peak');
+  });
+
+  it('words a deep null the same way in the GLM section as in the peaks and nulls section', async () => {
+    // 85% reflection: deep enough (>10 dB) for the GLM section to list it
+    store('m', reflection(0.686, 0.85, F), F);
+
+    const result = await executeAnalyzeRoom({ measurement_id: 'm' });
+    const sections = result.data!.analysis_sections;
+    const peaksNullsAction = result.data!.top_recommendations.find(r => r.category === 'sbir_candidate')!.action;
+    const glmSolutions = sections.glm_comparison!.data.glm_persistent[0].recommended_solutions;
+
+    expect(glmSolutions[0].action).toBe(peaksNullsAction);
+    // A candidate is not high confidence, and the room mode route stays on the list
+    expect(glmSolutions[0].confidence).toBe('low');
+    expect(glmSolutions[1].action).toContain('room mode null');
+  });
+});
+
+// ============================================================================
+// Validation
+// ============================================================================
+
+describe('golden: validation', () => {
+  const measurement = (features: Array<{ hz: number; gainDb: number; q: number }>): StoredMeasurement =>
+    store('v', bumps(features, F), F);
+
+  const peak = (hz: number, gainDb = 12): { hz: number; gainDb: number; q: number } => ({ hz, gainDb, q: 10 });
+  const notch = (hz: number, gainDb = -12): { hz: number; gainDb: number; q: number } => ({ hz, gainDb, q: 10 });
+
+  it('does not call a peak fixed when it only moved', () => {
+    // Same height, 62 Hz -> 70 Hz. This used to score a 100% success.
+    const result = validateAdjustment(measurement([peak(62)]), measurement([peak(70)]), { frequency_hz: 62, category: 'peak' });
+
+    expect(result.improvement_type).toBe('unchanged');
+    expect(result.moved_to_hz).toBeCloseTo(70, 0);
+    expect(result.summary).toContain('moved from 62 Hz to 70 Hz');
+    expect(result.post_value_db).toBeCloseTo(result.pre_value_db, 0);
+  });
+
+  it('calls a peak that is gone a success', () => {
+    const result = validateAdjustment(measurement([peak(62)]), measurement([]), { frequency_hz: 62, category: 'peak' });
+
+    expect(result.improvement_type).toBe('success');
+    expect(result.post_value_db).toBe(0);
+    expect(result.moved_to_hz).toBeUndefined();
+    expect(result.new_issues).toBeUndefined();
+  });
+
+  it('calls a peak cut by more than half a success, one cut by less partial, one barely touched unchanged', () => {
+    const before = measurement([peak(62, 12)]);
+    const after = (gainDb: number): string =>
+      validateAdjustment(before, measurement([peak(62, gainDb)]), { frequency_hz: 62, category: 'peak' }).improvement_type;
+
+    expect(after(5)).toBe('success');
+    expect(after(7)).toBe('partial');
+    expect(after(11)).toBe('unchanged');
+  });
+
+  it('keeps the sign for nulls: gone is success, deeper is worsened, moved is not fixed', () => {
+    const before = measurement([notch(125)]);
+    const target = { frequency_hz: 125, category: 'sbir_candidate' };
+
+    expect(validateAdjustment(before, measurement([]), target).improvement_type).toBe('success');
+    expect(validateAdjustment(before, measurement([notch(125, -20)]), target).improvement_type).toBe('worsened');
+
+    const moved = validateAdjustment(before, measurement([notch(140)]), target);
+    expect(moved.improvement_type).toBe('unchanged');
+    expect(moved.moved_to_hz).toBeCloseTo(140, -1);
+  });
+
+  it('does not count a peak that jumped out of the band as a clean success', () => {
+    // 62 Hz -> 100 Hz is beyond a third of an octave
+    const result = validateAdjustment(measurement([peak(62)]), measurement([peak(100)]), { frequency_hz: 62, category: 'peak' });
+
+    expect(result.improvement_type).toBe('partial');
+    expect(result.new_issues).toHaveLength(1);
+    expect(result.new_issues![0].frequency_hz).toBeCloseTo(100, 0);
+    expect(result.next_action).toContain('may have moved rather than gone');
+  });
+
+  it('ignores a peak elsewhere that was already there before', () => {
+    const result = validateAdjustment(
+      measurement([peak(62), peak(100)]),
+      measurement([peak(100)]),
+      { frequency_hz: 62, category: 'peak' }
+    );
+
+    expect(result.improvement_type).toBe('success');
+    expect(result.new_issues).toBeUndefined();
+  });
+
+  it('says so when there was nothing at the target to validate', () => {
+    const result = validateAdjustment(measurement([peak(62)]), measurement([]), { frequency_hz: 150, category: 'peak' });
+
+    expect(result.improvement_type).toBe('not_validated');
+    expect(result.summary).toContain('no peak of 3 dB or more in 119-189 Hz');
+  });
+
+  it('says so when a measurement does not cover the band', () => {
+    const f = frequencies(96, 100, 400);
+    const narrow = store('narrow', bumps([], f), f);
+    const result = validateAdjustment(measurement([peak(62)]), narrow, { frequency_hz: 62, category: 'peak' });
+
+    expect(result.improvement_type).toBe('not_validated');
+    expect(result.summary).toContain('the after measurement has no data across 49-78 Hz');
+  });
+});

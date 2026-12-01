@@ -11,6 +11,8 @@ import { tuiEventBus } from '../events/index.js';
 import { detectPeaks, detectNulls } from '../analysis/peaks-nulls.js';
 import { analyzeSubIntegration } from '../analysis/sub-integration.js';
 import { prioritizeIssues } from '../interpretation/prioritization.js';
+import { buildResponseIssues, type ResponseIssue } from '../interpretation/response-issues.js';
+import { calculateTheoreticalModes } from '../analysis/room-modes.js';
 import {
   generatePlacementRecommendation,
   generateSubRecommendation,
@@ -27,8 +29,13 @@ import {
 } from '../optimization/success-criteria.js';
 import type { ToolResponse } from '../types/index.js';
 import { roomDimensionsInMetres } from '../analysis/units.js';
-import { RoomDimensionsInputSchema } from './room-dimensions.js';
-import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
+import {
+  RoomDimensionsInputSchema,
+  SpeakerBoundaryDistancesInputSchema,
+  DIAGNOSIS_BAND,
+  diagnosisContext
+} from './room-dimensions.js';
+import type { IssueInput } from '../interpretation/types.js';
 import type { PlacementRecommendation } from '../optimization/types.js';
 
 // ============================================================================
@@ -49,7 +56,7 @@ export const OptimizeRoomInputSchema = z.object({
   target_frequency_hz: z.number().optional()
     .describe('Frequency of issue being validated'),
   target_category: z.string().optional()
-    .describe('Category of issue being validated (peak, null, sub_integration, lr_symmetry)'),
+    .describe('Category of issue being validated, as reported by get_recommendation (peak, room_modes, null, sbir, sbir_candidate, sub_integration, lr_symmetry)'),
 
   // For recommendation and progress
   session_id: z.string().optional()
@@ -61,7 +68,9 @@ export const OptimizeRoomInputSchema = z.object({
   sub_measurement_id: z.string().optional()
     .describe('Subwoofer measurement for integration analysis'),
   room_dimensions: RoomDimensionsInputSchema.optional()
-    .describe("Room dimensions for listening position recommendations. State the unit explicitly: unit 'm' or 'ft'.")
+    .describe("Room dimensions for listening position recommendations. State the unit explicitly: unit 'm' or 'ft'."),
+  speaker_boundary_distances: SpeakerBoundaryDistancesInputSchema.optional()
+    .describe("Measured distances from the front of the woofer of the speaker in measurement_id to nearby boundaries (wall behind it, nearest side wall, floor, ceiling), with unit 'm' or 'ft'. Confirms or rules out boundary interference (SBIR) for a null; without them such a null is reported as a candidate only.")
 });
 
 export type OptimizeRoomInput = z.infer<typeof OptimizeRoomInputSchema>;
@@ -157,30 +166,17 @@ async function getRecommendation(
     };
   }
 
-  const allIssues: IssueInput[] = [];
+  // Measured boundary distances in metres, and the unit to word distances in
+  const context = diagnosisContext(input);
+  const roomDimensions = input.room_dimensions ? roomDimensionsInMetres(input.room_dimensions) : undefined;
 
-  // 1. Detect peaks and nulls
-  const peaks = detectPeaks(measurement.frequency_response, { threshold_db: 3 });
-  const nulls = detectNulls(measurement.frequency_response, { threshold_db: -3 });
+  // 1. Peaks and nulls (20-300 Hz), classified and worded as rew_analyze_room does
+  const peaks = detectPeaks(measurement.frequency_response, { ...DIAGNOSIS_BAND, threshold_db: 3 });
+  const nulls = detectNulls(measurement.frequency_response, { ...DIAGNOSIS_BAND, threshold_db: -3 });
 
-  // Convert peaks to issues
-  peaks.forEach(peak => {
-    allIssues.push({
-      issue: `Peak at ${peak.frequency_hz.toFixed(0)} Hz (${peak.deviation_db.toFixed(1)} dB)`,
-      severity: peak.deviation_db > 6 ? 'significant' : peak.deviation_db > 4 ? 'moderate' : 'minor',
-      fixability: 'placement',
-      category: peak.q_factor > 5 ? 'sbir' : 'peak'
-    });
-  });
-
-  // Convert nulls to issues
-  nulls.forEach(n => {
-    allIssues.push({
-      issue: `Null at ${n.frequency_hz.toFixed(0)} Hz (${n.depth_db.toFixed(1)} dB)`,
-      severity: Math.abs(n.depth_db) > 6 ? 'significant' : Math.abs(n.depth_db) > 4 ? 'moderate' : 'minor',
-      fixability: 'placement',
-      category: n.q_factor > 5 ? 'sbir' : 'null'
-    });
+  const allIssues: Array<IssueInput | ResponseIssue> = buildResponseIssues(peaks, nulls, {
+    ...context,
+    theoreticalModes: roomDimensions ? calculateTheoreticalModes(roomDimensions, DIAGNOSIS_BAND.max_frequency_hz) : undefined
   });
 
   // 2. L/R symmetry analysis (if provided)
@@ -268,18 +264,28 @@ async function getRecommendation(
   }
 
   // Prioritize issues (fixability-first scoring)
-  const prioritized: PrioritizedIssue[] = prioritizeIssues(allIssues);
+  const prioritized = prioritizeIssues(allIssues);
 
   // Select top issue (highest priority)
   const topIssue = prioritized[0];
 
-  // Distances in prose follow the unit the caller used for the room
-  const unit = input.room_dimensions?.unit;
-
   // Generate appropriate recommendation based on element
   let recommendation: PlacementRecommendation;
 
-  if (topIssue.category === 'sub_integration') {
+  if ('finding' in topIssue && topIssue.finding) {
+    // A null: what it is and what to do come from the shared finding
+    const { finding } = topIssue;
+    recommendation = {
+      element: finding.category === 'null' ? 'listening_position' : 'monitors',
+      action: finding.action,
+      reason: finding.reason,
+      confidence: finding.confidence,
+      expected_improvement: finding.expected_improvement,
+      issue_frequency_hz: Math.round(topIssue.frequency_hz),
+      issue_severity: topIssue.severity,
+      issue_category: finding.category
+    };
+  } else if (topIssue.category === 'sub_integration') {
     // Generate subwoofer recommendation with phase/boundary/crossover context
     const phaseInfo = input.sub_measurement_id ? {
       is_inverted: topIssue.issue.includes('Phase inversion'),
@@ -289,14 +295,10 @@ async function getRecommendation(
     recommendation = generateSubRecommendation(topIssue, phaseInfo);
   } else if (topIssue.category === 'room_modes' || topIssue.issue.toLowerCase().includes('position')) {
     // Generate listening position recommendation
-    recommendation = generateListeningPositionRecommendation(
-      topIssue,
-      input.room_dimensions ? roomDimensionsInMetres(input.room_dimensions) : undefined,
-      unit
-    );
+    recommendation = generateListeningPositionRecommendation(topIssue, roomDimensions, context.unit);
   } else {
     // Generate standard placement recommendation
-    recommendation = generatePlacementRecommendation(topIssue, unit);
+    recommendation = generatePlacementRecommendation(topIssue);
   }
 
   tuiEventBus.emit('optimization:recommendation', recommendation);

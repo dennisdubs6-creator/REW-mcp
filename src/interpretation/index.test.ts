@@ -127,32 +127,69 @@ describe('SBIR Classification', () => {
     glm_addressable: false
   });
 
-  it('should classify valid SBIR: 60-300 Hz, Q>5, 0.30-1.22 m (1-4 ft) distance', () => {
-    // 150 Hz, Q=10 -> distance = 343/(4*150) = 0.572 m (1.9 ft)
-    const null_ = createNull(150, 10, 12);
-    const result = classifySBIR(null_);
+  it('reports a null in range as a candidate on the response alone, never as SBIR', () => {
+    // 150 Hz -> quarter wavelength = 343/(4*150) = 0.572 m (1.9 ft)
+    const result = classifySBIR(createNull(150, 10, 12));
 
-    expect(result.is_sbir).toBe(true);
-    expect(result.confidence).toBe('high');
+    expect(result.status).toBe('candidate');
+    expect(result.confidence).toBe('low');
+    expect(result.alternatives).toEqual(['room mode dip']);
     expect(result.estimated_boundary_distance_m).toBeCloseTo(0.5717, 3);
+  });
+
+  it('does not decide by Q: the first null of a reflection is broad', () => {
+    expect(classifySBIR(createNull(150, 3, 12)).status).toBe('candidate');
+    expect(classifySBIR(createNull(150, 15, 12)).status).toBe('candidate');
   });
 
   it('should word the distance in the unit it is given, and in both when given none', () => {
     const null_ = createNull(150, 10, 12);
 
-    expect(classifySBIR(null_, 'm').explanation).toContain('approximately 0.57 m from a boundary');
-    expect(classifySBIR(null_, 'ft').explanation).toContain('approximately 1.9 ft from a boundary');
-    expect(classifySBIR(null_).explanation).toContain('approximately 0.57 m (1.9 ft) from a boundary');
+    expect(classifySBIR(null_, { unit: 'm' }).explanation).toContain('a boundary about 0.57 m from the speaker');
+    expect(classifySBIR(null_, { unit: 'ft' }).explanation).toContain('a boundary about 1.9 ft from the speaker');
+    expect(classifySBIR(null_).explanation).toContain('a boundary about 0.57 m (1.9 ft) from the speaker');
 
     // The data field is metres whatever the prose says
-    expect(classifySBIR(null_, 'ft').estimated_boundary_distance_m).toBeCloseTo(0.5717, 3);
+    expect(classifySBIR(null_, { unit: 'ft' }).estimated_boundary_distance_m).toBeCloseTo(0.5717, 3);
+  });
+
+  it('confirms SBIR when a measured boundary distance matches the quarter wavelength', () => {
+    const null_ = createNull(150, 10, 12);
+
+    // 0.60 m is 5% from 0.572 m
+    const close = classifySBIR(null_, { boundaryDistances: { wall_behind_speaker: 1.5, side_wall: 0.6 } });
+    expect(close.status).toBe('confirmed');
+    expect(close.matched_boundary).toBe('side_wall');
+    expect(close.confidence).toBe('high');
+    expect(close.alternatives).toEqual([]);
+
+    // 0.67 m is 17% from 0.572 m: inside the tolerance, less sure
+    const loose = classifySBIR(null_, { boundaryDistances: { wall_behind_speaker: 0.67 } });
+    expect(loose.status).toBe('confirmed');
+    expect(loose.confidence).toBe('medium');
+  });
+
+  it('stays a candidate when the distances supplied so far do not match', () => {
+    const result = classifySBIR(createNull(150, 10, 12), { boundaryDistances: { wall_behind_speaker: 0.2 } });
+
+    expect(result.status).toBe('candidate');
+    expect(result.explanation).toContain('Checked so far, no match: wall behind the speaker 0.20 m');
+  });
+
+  it('rules SBIR out only when all four distances are supplied and none matches', () => {
+    const result = classifySBIR(createNull(150, 10, 12), {
+      boundaryDistances: { wall_behind_speaker: 0.2, side_wall: 1.4, floor: 1.1, ceiling: 1.3 }
+    });
+
+    expect(result.status).toBe('ruled_out');
+    expect(result.alternatives).toEqual(['room mode dip']);
   });
 
   it('should reject frequency below 60 Hz (room mode range)', () => {
     const null_ = createNull(50, 10, 12);
     const result = classifySBIR(null_);
 
-    expect(result.is_sbir).toBe(false);
+    expect(result.status).toBe('not_applicable');
     expect(result.confidence).toBe('high');
     expect(result.explanation).toContain('too low');
     expect(result.explanation).toContain('room mode');
@@ -162,19 +199,9 @@ describe('SBIR Classification', () => {
     const null_ = createNull(350, 10, 12);
     const result = classifySBIR(null_);
 
-    expect(result.is_sbir).toBe(false);
+    expect(result.status).toBe('not_applicable');
     expect(result.confidence).toBe('high');
     expect(result.explanation).toContain('too high');
-  });
-
-  it('should reject Q factor < 5 (wide null)', () => {
-    const null_ = createNull(100, 3, 12);
-    const result = classifySBIR(null_);
-
-    expect(result.is_sbir).toBe(false);
-    expect(result.confidence).toBe('medium');
-    expect(result.explanation).toContain('Wide null');
-    expect(result.explanation).toContain('Q < 5');
   });
 
   it('should reject distance outside 0.30-1.22 m (1-4 ft) range', () => {
@@ -182,7 +209,7 @@ describe('SBIR Classification', () => {
     const null_ = createNull(60, 10, 12);
     const result = classifySBIR(null_);
 
-    expect(result.is_sbir).toBe(false);
+    expect(result.status).toBe('not_applicable');
     expect(result.explanation).toContain('outside typical SBIR range');
   });
 
@@ -476,9 +503,9 @@ describe('Peaks and Nulls Interpretation', () => {
   it('should count SBIR nulls separately from regular nulls', () => {
     const peaks: DetectedPeak[] = [];
     const nulls: DetectedNull[] = [
-      createNull(100, 12, 10),  // SBIR: 60-300 Hz, Q>5, distance 2.8 ft
-      createNull(150, 10, 8),   // SBIR: distance 1.875 ft
-      createNull(50, 15, 3),    // Not SBIR: below 60 Hz, Q<5
+      createNull(100, 12, 10),  // SBIR candidate: 60-300 Hz, quarter wavelength 0.86 m
+      createNull(150, 10, 8),   // SBIR candidate: quarter wavelength 0.57 m
+      createNull(50, 15, 3),    // Not SBIR: below 60 Hz
       createNull(400, 8, 10)    // Not SBIR: above 300 Hz
     ];
 
@@ -486,7 +513,8 @@ describe('Peaks and Nulls Interpretation', () => {
 
     expect(result.data.nulls.length).toBe(4);
     expect(result.data.sbir_nulls.length).toBe(2);
-    expect(result.summary).toContain('2 SBIR');
+    expect(result.data.sbir_nulls.every(n => n.sbir_classification.status === 'candidate')).toBe(true);
+    expect(result.summary).toContain('2 null(s) could be boundary interference (SBIR) or room mode dips');
   });
 
   it('should note GLM addressability for peaks', () => {
@@ -518,15 +546,21 @@ describe('Peaks and Nulls Interpretation', () => {
   it('should generate placement recommendations for SBIR nulls', () => {
     const peaks: DetectedPeak[] = [];
     const nulls: DetectedNull[] = [
-      createNull(100, 12, 10) // SBIR null
+      createNull(100, 12, 10) // quarter wavelength 0.86 m
     ];
 
-    const result = interpretPeaksNulls(peaks, nulls);
+    // Without a measured distance: the check that settles it, not a move
+    const candidate = interpretPeaksNulls(peaks, nulls).recommendations.filter(r => r.category === 'sbir_candidate');
+    expect(candidate.length).toBe(1);
+    expect(candidate[0].fixability).toBe('placement');
+    expect(candidate[0].action).toContain('Before moving anything, measure');
+    expect(candidate[0].action).toContain('0.86 m');
 
-    const sbirRecs = result.recommendations.filter(r => r.category === 'sbir');
-    expect(sbirRecs.length).toBeGreaterThan(0);
-    expect(sbirRecs[0].fixability).toBe('placement');
-    expect(sbirRecs[0].action).toContain('Move speaker');
+    // With a matching distance: the boundary to act on
+    const confirmed = interpretPeaksNulls(peaks, nulls, { unit: 'm', boundaryDistances: { wall_behind_speaker: 0.9 } })
+      .recommendations.filter(r => r.category === 'sbir');
+    expect(confirmed.length).toBe(1);
+    expect(confirmed[0].action).toContain('Change the distance between the speaker and the wall behind the speaker');
   });
 });
 

@@ -351,7 +351,7 @@ describe('validateAdjustment - category-specific', () => {
     expect(result.improvement_type).toBe('partial');
   });
 
-  it('should validate lr_symmetry category', () => {
+  it('should say lr_symmetry cannot be validated from one before/after pair', () => {
     const targetIssue: TargetIssue = {
       frequency_hz: 100,
       category: 'lr_symmetry'
@@ -362,7 +362,9 @@ describe('validateAdjustment - category-specific', () => {
 
     const result = validateAdjustment(preMeasurement, postMeasurement, targetIssue);
 
+    // One before/after pair holds one speaker, so symmetry is not measurable here
     expect(result.metric_name).toContain('L/R symmetry');
-    expect(result.improvement_type).toBe('success');
+    expect(result.improvement_type).toBe('not_validated');
+    expect(result.next_action).toContain('check_progress');
   });
 });

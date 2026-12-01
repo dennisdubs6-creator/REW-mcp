@@ -5,6 +5,23 @@
  */
 
 import type { DetectedPeak, DetectedNull, FrequencyResponseData, Severity } from '../types/index.js';
+import { smoothFractionalOctave } from './smoothing.js';
+
+/**
+ * Peaks and nulls are found on a 1/12 octave smoothed copy of the response.
+ * This is the one place analysis smooths: measurements are fetched and stored
+ * with as little smoothing as possible, and unsmoothed data has a local
+ * extreme at every ripple.
+ */
+const DETECTION_SMOOTHING_FRACTION = 12;
+
+/**
+ * A null's depth is measured against the octave either side of it. A boundary
+ * reflection's first null is a broad trough: an average over a narrow window
+ * sits inside the trough and reports almost no depth (2.8 dB for a null that
+ * is 10.5 dB below the direct sound).
+ */
+const NULL_BASELINE_OCTAVES = 1;
 
 /**
  * Calculate local average SPL around a frequency
@@ -34,31 +51,69 @@ function calculateLocalAverage(
 }
 
 /**
- * Estimate Q factor of a peak
+ * Estimate the Q factor of a peak or a null: centre frequency over the width
+ * 3 dB in from the extreme.
+ *
+ * A peak is measured down from its top. A null is measured up from its floor:
+ * measured from "3 dB below the floor" the level never crosses and the width
+ * comes out as the whole response.
  */
 function estimateQFactor(
   frequencies: number[],
   spl: number[],
-  peakIndex: number
+  index: number,
+  kind: 'peak' | 'null'
 ): number {
-  const peakFreq = frequencies[peakIndex];
-  const peakLevel = spl[peakIndex];
-  const halfPowerLevel = peakLevel - 3; // -3dB points
-  
-  // Find lower -3dB point
-  let lowerIndex = peakIndex;
-  while (lowerIndex > 0 && spl[lowerIndex] > halfPowerLevel) {
-    lowerIndex--;
+  const crossing = kind === 'peak' ? spl[index] - 3 : spl[index] + 3;
+  const inside = (level: number): boolean => kind === 'peak' ? level > crossing : level < crossing;
+
+  // Frequency where the response crosses the 3 dB level on one side, interpolated
+  // between the last point inside and the first point outside
+  const edge = (step: -1 | 1): number => {
+    let i = index;
+    while (i + step >= 0 && i + step < spl.length && inside(spl[i + step])) {
+      i += step;
+    }
+    const outside = i + step;
+    if (outside < 0 || outside >= spl.length) return frequencies[i];
+
+    const fraction = (crossing - spl[i]) / (spl[outside] - spl[i]);
+    return frequencies[i] + fraction * (frequencies[outside] - frequencies[i]);
+  };
+
+  const bandwidth = edge(1) - edge(-1);
+  return bandwidth > 0 ? frequencies[index] / bandwidth : 1;
+}
+
+/**
+ * Whether a point is the extreme of its neighbourhood: beyond both adjacent
+ * points and not beaten by anything within the detection smoothing window.
+ *
+ * Comparing adjacent points alone reports one physical peak or null several
+ * times when its top is nearly flat.
+ */
+function isLocalExtreme(
+  frequencies: number[],
+  spl: number[],
+  index: number,
+  kind: 'peak' | 'null'
+): boolean {
+  const beats = (a: number, b: number): boolean => kind === 'peak' ? a > b : a < b;
+
+  if (!beats(spl[index], spl[index - 1]) || !beats(spl[index], spl[index + 1])) return false;
+
+  const reach = Math.pow(2, 1 / DETECTION_SMOOTHING_FRACTION);
+  const minFreq = frequencies[index] / reach;
+  const maxFreq = frequencies[index] * reach;
+
+  for (let i = index - 2; i >= 0 && frequencies[i] >= minFreq; i--) {
+    if (!beats(spl[index], spl[i])) return false;
   }
-  
-  // Find upper -3dB point
-  let upperIndex = peakIndex;
-  while (upperIndex < spl.length - 1 && spl[upperIndex] > halfPowerLevel) {
-    upperIndex++;
+  // A tie with a later point goes to the earlier one, so exactly one is reported
+  for (let i = index + 2; i < spl.length && frequencies[i] <= maxFreq; i++) {
+    if (beats(spl[i], spl[index])) return false;
   }
-  
-  const bandwidth = frequencies[upperIndex] - frequencies[lowerIndex];
-  return bandwidth > 0 ? peakFreq / bandwidth : 1;
+  return true;
 }
 
 /**
@@ -106,7 +161,8 @@ export function detectPeaks(
   const maxFreq = options.max_frequency_hz ?? 20000;
   
   const peaks: DetectedPeak[] = [];
-  const { frequencies_hz, spl_db } = fr;
+  const { frequencies_hz } = fr;
+  const spl_db = smoothFractionalOctave(frequencies_hz, fr.spl_db, DETECTION_SMOOTHING_FRACTION);
   
   // Find local maxima
   for (let i = 1; i < spl_db.length - 1; i++) {
@@ -114,13 +170,13 @@ export function detectPeaks(
     if (freq < minFreq || freq > maxFreq) continue;
     
     // Check if it's a local maximum
-    if (spl_db[i] > spl_db[i - 1] && spl_db[i] > spl_db[i + 1]) {
+    if (isLocalExtreme(frequencies_hz, spl_db, i, 'peak')) {
       const localAvg = calculateLocalAverage(frequencies_hz, spl_db, i);
       const deviation = spl_db[i] - localAvg;
       
       // Only flag if above threshold
       if (deviation >= threshold) {
-        const qFactor = estimateQFactor(frequencies_hz, spl_db, i);
+        const qFactor = estimateQFactor(frequencies_hz, spl_db, i, 'peak');
         
         peaks.push({
           frequency_hz: freq,
@@ -153,7 +209,8 @@ export function detectNulls(
   const maxFreq = options.max_frequency_hz ?? 20000;
   
   const nulls: DetectedNull[] = [];
-  const { frequencies_hz, spl_db } = fr;
+  const { frequencies_hz } = fr;
+  const spl_db = smoothFractionalOctave(frequencies_hz, fr.spl_db, DETECTION_SMOOTHING_FRACTION);
   
   // Find local minima
   for (let i = 1; i < spl_db.length - 1; i++) {
@@ -161,21 +218,22 @@ export function detectNulls(
     if (freq < minFreq || freq > maxFreq) continue;
     
     // Check if it's a local minimum
-    if (spl_db[i] < spl_db[i - 1] && spl_db[i] < spl_db[i + 1]) {
-      const localAvg = calculateLocalAverage(frequencies_hz, spl_db, i);
+    if (isLocalExtreme(frequencies_hz, spl_db, i, 'null')) {
+      const localAvg = calculateLocalAverage(frequencies_hz, spl_db, i, NULL_BASELINE_OCTAVES);
       const depth = spl_db[i] - localAvg; // Negative value
       
       // Only flag if below threshold
       if (depth <= threshold) {
-        const qFactor = estimateQFactor(frequencies_hz, spl_db, i);
+        const qFactor = estimateQFactor(frequencies_hz, spl_db, i, 'null');
         const severity = classifySeverity(depth);
         
-        // Determine likely cause and resolution
+        // A room-mode dip and a boundary reflection look alike in a frequency
+        // response, so neither cause is asserted here
         let suggested_resolution: string;
-        if (freq < 200) {
+        if (freq < 60) {
           suggested_resolution = 'Likely room mode null - try speaker/listener repositioning';
-        } else if (qFactor > 5) {
-          suggested_resolution = 'Narrow null suggests SBIR (boundary interference) - adjust speaker distance from wall';
+        } else if (freq <= 300) {
+          suggested_resolution = 'Room mode dip or boundary interference (SBIR) - try speaker/listener repositioning and re-measure';
         } else {
           suggested_resolution = 'Consider acoustic treatment or repositioning';
         }

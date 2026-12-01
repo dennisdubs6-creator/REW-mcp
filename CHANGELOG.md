@@ -20,11 +20,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The frequency-response analysis tools (`rew_analyze_room`, `rew_optimize_room`, `rew_compare_measurements`, `rew_compare_to_target`, `rew_average_measurements`, `rew_analyze_room_modes`, `rew_interpret_with_glm_context`) accept a REW measurement UUID wherever they accept a store ID. The measurement is fetched from REW on first use with the least smoothing REW offers (1/48 octave at 96 points per octave), whatever smoothing is selected in REW.
 
+- `speaker_boundary_distances` on `rew_analyze_room` and `rew_optimize_room`: measured distances from the speaker to the wall behind it, the side wall, floor and ceiling. A null whose quarter wavelength matches one is confirmed as boundary interference (SBIR), naming the boundary.
+- `validate_adjustment` can answer `not_validated`, and reports `band_hz`, `moved_to_hz` and `new_issues` for peaks and nulls.
+
+### Changed
+
+- **Breaking:** a null is no longer declared SBIR from the frequency response alone. `sbir_classification` has `status` (`confirmed`, `candidate`, `ruled_out`, `not_applicable`) and `alternatives` instead of `is_sbir`; `rew_optimize_room` reports `sbir_candidate` until a measured boundary distance confirms it, and the advice for a candidate is the check that settles it rather than a move.
+- Peaks and nulls are detected on a 1/12 octave smoothed copy of the response, each reported once, and `rew_analyze_room` / `rew_optimize_room` diagnose them from 20 to 300 Hz only.
+- A null's depth is measured against the octave either side of it (was 0.3 octave).
+
 ### Fixed
 
 - `rew_analyze_room` documented `room_dimensions` in feet but calculated in metres, so theoretical room modes were off by a factor of 3.28. Dimensions are now converted to metres before any calculation.
 - The plugin's workflow hook matched the old dotted tool names (`rew.analyze_room`) and never fired; it now matches the underscore names.
 - `/rew:analyze` no longer sends measurements fetched from the REW API to the text-export parser.
+- The Q of a null was measured from 3 dB below its floor, where the response never crosses, so it came out near zero and no null could be classified. It is now measured 3 dB up from the floor.
+- A typical boundary-reflection null (10.5 dB below the direct sound) measured 2.8 dB deep and was not reported at all.
+- `rew_optimize_room` labelled any sharp peak as an SBIR null.
+- `validate_adjustment` scored a peak or null that had only moved by more than 5 Hz as a 100% success. It now compares a fixed band around the target and says when the issue moved.
+- `validate_adjustment` reported a single trace's bass variance as "L/R symmetry".
+- The room dimensions given to `rew_optimize_room` were never used: a peak on a theoretical room mode is now a `room_modes` issue and gets the listening position advice.
 - Analysis after a capture failed with "measurement not found": sessions and `rew_api_list_measurements` hand out REW UUIDs, and the analysis tools only knew store IDs.
 - `/rew:optimize` no longer needs a measurement session, and re-measures with `rew_api_measure_workflow` (a session takes each channel only once).
 

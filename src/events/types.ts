@@ -261,7 +261,7 @@ export interface OptimizationRecommendationPayload {
 
 // 15. Optimization: validated
 export interface OptimizationValidatedPayload {
-  improvement_type: 'success' | 'partial' | 'unchanged' | 'worsened';
+  improvement_type: 'success' | 'partial' | 'unchanged' | 'worsened' | 'not_validated';
   metric_name: string;
   pre_value_db: number;
   post_value_db: number;
