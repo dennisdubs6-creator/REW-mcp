@@ -317,7 +317,7 @@ Also returns `priority_rank` (always 1 -- it is the top priority) and `total_iss
 
 ### Validate After Adjustment
 
-After user makes the physical change and a new measurement is taken:
+After user makes the physical change and a new measurement is taken with `rew_api_measure_workflow` (`measure`, or `read_manual_measurement` without REW Pro), pass the new REW UUID and the previous one for that channel:
 
 ```
 rew_optimize_room({
@@ -411,10 +411,12 @@ When working with measurements already in REW:
 rew_api_list_measurements({})
 ```
 
-Returns array of measurement summaries with UUIDs. Then fetch specific ones:
+Returns array of measurement summaries with UUIDs. Pass those UUIDs straight to the frequency-response analysis tools; each is fetched from REW the first time it is used, with the least smoothing REW offers.
+
+Fetch explicitly only when an impulse response is needed (`rew_analyze_decay`, `rew_analyze_impulse`), and use the store `measurement_id` the call returns:
 
 ```
-rew_api_get_measurement({ uuid: "<measurement_uuid>" })
+rew_api_get_measurement({ measurement_uuid: "<measurement_uuid>", include_ir: true })
 ```
 
 ### Import Into REW

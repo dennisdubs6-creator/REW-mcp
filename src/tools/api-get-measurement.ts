@@ -132,6 +132,7 @@ export async function executeApiGetMeasurement(input: ApiGetMeasurementInput): P
 
       const storedMeasurement: StoredMeasurement = {
         id: measurement_id,
+        rew_uuid: validated.measurement_uuid,
         metadata: {
           speaker_id: metadata.speaker_id,
           condition: metadata.condition,

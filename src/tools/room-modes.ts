@@ -5,7 +5,7 @@
  */
 
 import { z } from 'zod';
-import { measurementStore } from '../store/measurement.js';
+import { resolveMeasurement, MEASUREMENT_ID_HINT } from './resolve-measurement.js';
 import {
   detectPeaks,
   detectNulls,
@@ -67,13 +67,13 @@ export async function executeRoomModes(input: RoomModesInput): Promise<ToolRespo
     const validated = RoomModesInputSchema.parse(input);
     
     // Get measurement
-    const measurement = measurementStore.get(validated.measurement_id);
+    const measurement = await resolveMeasurement(validated.measurement_id);
     if (!measurement) {
       return {
         status: 'error',
         error_type: 'measurement_not_found',
         message: `Measurement with ID '${validated.measurement_id}' not found`,
-        suggestion: 'Use rew_ingest_measurement first, or list measurements with the resources API'
+        suggestion: MEASUREMENT_ID_HINT
       };
     }
     

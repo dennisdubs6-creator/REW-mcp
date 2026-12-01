@@ -16,11 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `room_dimensions` on `rew_analyze_room` and `rew_optimize_room` now requires `unit: "m"` or `unit: "ft"`. There is no default; a call without a unit is rejected.
 - **Breaking:** the SBIR boundary distance is returned as `estimated_boundary_distance_m` in metres (was `estimated_boundary_distance_ft`). Distances in prose use the unit of the supplied room dimensions, or show both metres and feet when none was supplied.
 
+### Added
+
+- The frequency-response analysis tools (`rew_analyze_room`, `rew_optimize_room`, `rew_compare_measurements`, `rew_compare_to_target`, `rew_average_measurements`, `rew_analyze_room_modes`, `rew_interpret_with_glm_context`) accept a REW measurement UUID wherever they accept a store ID. The measurement is fetched from REW on first use with the least smoothing REW offers (1/48 octave at 96 points per octave), whatever smoothing is selected in REW.
+
 ### Fixed
 
 - `rew_analyze_room` documented `room_dimensions` in feet but calculated in metres, so theoretical room modes were off by a factor of 3.28. Dimensions are now converted to metres before any calculation.
 - The plugin's workflow hook matched the old dotted tool names (`rew.analyze_room`) and never fired; it now matches the underscore names.
 - `/rew:analyze` no longer sends measurements fetched from the REW API to the text-export parser.
+- Analysis after a capture failed with "measurement not found": sessions and `rew_api_list_measurements` hand out REW UUIDs, and the analysis tools only knew store IDs.
+- `/rew:optimize` no longer needs a measurement session, and re-measures with `rew_api_measure_workflow` (a session takes each channel only once).
 
 ## [1.0.0] - 2026-01-22
 

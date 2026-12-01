@@ -6,7 +6,7 @@
  */
 
 import { z } from 'zod';
-import { measurementStore } from '../store/measurement.js';
+import { resolveMeasurement, MEASUREMENT_ID_HINT } from './resolve-measurement.js';
 import { tuiEventBus } from '../events/index.js';
 import { detectPeaks, detectNulls } from '../analysis/peaks-nulls.js';
 import { analyzeSubIntegration } from '../analysis/sub-integration.js';
@@ -148,12 +148,12 @@ async function getRecommendation(
   input: OptimizeRoomInput
 ): Promise<ToolResponse<GetRecommendationResult>> {
   // Get primary measurement
-  const measurement = measurementStore.get(input.measurement_id);
+  const measurement = await resolveMeasurement(input.measurement_id);
   if (!measurement) {
     return {
       status: 'error',
       error_type: 'measurement_not_found',
-      message: `Measurement '${input.measurement_id}' not found. Use rew_api_measurement_session get_status to list available measurements.`
+      message: `Measurement '${input.measurement_id}' not found. ${MEASUREMENT_ID_HINT}`
     };
   }
 
@@ -185,8 +185,8 @@ async function getRecommendation(
 
   // 2. L/R symmetry analysis (if provided)
   if (input.left_measurement_id && input.right_measurement_id) {
-    const leftMeasurement = measurementStore.get(input.left_measurement_id);
-    const rightMeasurement = measurementStore.get(input.right_measurement_id);
+    const leftMeasurement = await resolveMeasurement(input.left_measurement_id);
+    const rightMeasurement = await resolveMeasurement(input.right_measurement_id);
 
     if (!leftMeasurement || !rightMeasurement) {
       return {
@@ -210,7 +210,7 @@ async function getRecommendation(
 
   // 3. Sub integration analysis (if provided)
   if (input.sub_measurement_id) {
-    const subMeasurement = measurementStore.get(input.sub_measurement_id);
+    const subMeasurement = await resolveMeasurement(input.sub_measurement_id);
     if (!subMeasurement) {
       return {
         status: 'error',
@@ -346,8 +346,8 @@ async function validateAdjustmentAction(
   }
 
   // Get measurements
-  const preMeasurement = measurementStore.get(input.pre_measurement_id);
-  const postMeasurement = measurementStore.get(input.measurement_id);
+  const preMeasurement = await resolveMeasurement(input.pre_measurement_id);
+  const postMeasurement = await resolveMeasurement(input.measurement_id);
 
   if (!preMeasurement) {
     return {
@@ -403,7 +403,7 @@ async function checkProgressAction(
   input: OptimizeRoomInput
 ): Promise<ToolResponse<CheckProgressResult>> {
   // Get primary measurement
-  const measurement = measurementStore.get(input.measurement_id);
+  const measurement = await resolveMeasurement(input.measurement_id);
   if (!measurement) {
     return {
       status: 'error',
@@ -414,15 +414,15 @@ async function checkProgressAction(
 
   // Get optional measurements
   const leftMeasurement = input.left_measurement_id
-    ? measurementStore.get(input.left_measurement_id)
+    ? await resolveMeasurement(input.left_measurement_id)
     : undefined;
 
   const rightMeasurement = input.right_measurement_id
-    ? measurementStore.get(input.right_measurement_id)
+    ? await resolveMeasurement(input.right_measurement_id)
     : undefined;
 
   const subMeasurement = input.sub_measurement_id
-    ? measurementStore.get(input.sub_measurement_id)
+    ? await resolveMeasurement(input.sub_measurement_id)
     : undefined;
 
   // Evaluate success criteria

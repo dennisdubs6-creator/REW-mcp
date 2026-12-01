@@ -5,8 +5,8 @@
  */
 
 import { z } from 'zod';
-import { measurementStore } from '../store/measurement.js';
-import type { ToolResponse, FrequencyBandAnalysis, ComparisonType, AssessmentVerdict, ConfidenceLevel } from '../types/index.js';
+import { resolveMeasurement, MEASUREMENT_ID_HINT } from './resolve-measurement.js';
+import type { ToolResponse, FrequencyBandAnalysis, ComparisonType, AssessmentVerdict, ConfidenceLevel, StoredMeasurement } from '../types/index.js';
 import { tuiEventBus } from '../events/index.js';
 
 // Input schema
@@ -129,7 +129,10 @@ export async function executeCompare(input: CompareInput): Promise<ToolResponse<
     const validated = CompareInputSchema.parse(input);
     
     // Get all measurements
-    const measurements = validated.measurement_ids.map(id => measurementStore.get(id));
+    const measurements: Array<StoredMeasurement | undefined> = [];
+    for (const id of validated.measurement_ids) {
+      measurements.push(await resolveMeasurement(id));
+    }
     
     // Check all exist
     const missingIds = validated.measurement_ids.filter((_id, i) => !measurements[i]);
@@ -138,7 +141,7 @@ export async function executeCompare(input: CompareInput): Promise<ToolResponse<
         status: 'error',
         error_type: 'measurement_not_found',
         message: `Measurements not found: ${missingIds.join(', ')}`,
-        suggestion: 'Ensure all measurements have been ingested first'
+        suggestion: MEASUREMENT_ID_HINT
       };
     }
     

@@ -58,7 +58,7 @@ If the user does not have a subwoofer, skip the sub measurement. Ask before assu
 
 ## Step 6: Analyze Room
 
-Call `rew_analyze_room` with the measurement IDs from the session. Provide:
+Call `rew_analyze_room` with the REW UUIDs the session recorded for each channel (the `uuid` of each entry in the session's `measurements`). The analysis tools take REW UUIDs directly. Provide:
 - `measurement_id`: the primary (combined or left) measurement
 - `left_measurement_id` and `right_measurement_id` for L/R symmetry analysis
 - `sub_measurement_id` if a sub was measured

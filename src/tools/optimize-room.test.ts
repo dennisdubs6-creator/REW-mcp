@@ -119,7 +119,7 @@ describe('executeOptimizeRoom - get_recommendation', () => {
     expect(result.status).toBe('error');
     expect(result.error_type).toBe('measurement_not_found');
     expect(result.message).toContain('not found');
-    expect(result.message).toContain('get_status');
+    expect(result.message).toContain('rew_api_list_measurements');
   });
 
   it('should return no issues message when response is optimal', async () => {
@@ -554,6 +554,6 @@ describe('executeOptimizeRoom - error handling', () => {
 
     expect(result.status).toBe('error');
     expect(result.error_type).toBe('measurement_not_found');
-    expect(result.message).toContain('get_status');
+    expect(result.message).toContain('rew_api_list_measurements');
   });
 });
