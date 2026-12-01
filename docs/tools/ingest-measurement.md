@@ -66,11 +66,11 @@ Parses and stores REW measurement data for subsequent analysis.
             "description": "Type of data in the measurement"
           },
           "frequency_range_hz": {
-            "type": "array",
+            "type": ["array", "null"],
             "items": { "type": "number" },
             "minItems": 2,
             "maxItems": 2,
-            "description": "Frequency range as [min, max]"
+            "description": "Frequency range as [min, max]; null without a frequency response"
           },
           "data_points": {
             "type": "integer",
@@ -89,8 +89,8 @@ Parses and stores REW measurement data for subsequent analysis.
             "description": "Whether impulse response data is included"
           },
           "overall_level_db": {
-            "type": "number",
-            "description": "Average SPL level"
+            "type": ["number", "null"],
+            "description": "Average SPL level; null without a frequency response"
           },
           "impulse_response": {
             "type": "object",
@@ -113,7 +113,7 @@ Parses and stores REW measurement data for subsequent analysis.
       },
       "quick_stats": {
         "type": "object",
-        "description": "Band averages; the variance_* keys hold the band range (max - min SPL), not a statistical variance",
+        "description": "Band averages; the range_* keys hold the band range (max - min SPL). Without a frequency response: { status: \"not_measured\", reason } instead",
         "properties": {
           "bass_avg_db": { "type": "number" },
           "midrange_avg_db": { "type": "number" },
@@ -292,7 +292,9 @@ Impulse-response exports can carry `assumed_sample_rate`,
 20-200 Hz, 200-2000 Hz and 2-20 kHz. Despite their names, the
 `range_20_200hz_db`, `range_200_2000hz_db` and
 `range_2000_20000hz_db` keys hold the band range (max − min SPL) of the
-same bands. An impulse-response-only export has all quick stats at 0.
+same bands. An impulse-response-only export measured no level: `quick_stats` is
+`{ "status": "not_measured", "reason" }`, and `summary.frequency_range_hz` and
+`summary.overall_level_db` are `null`.
 
 ### Step 5: Store Measurement
 

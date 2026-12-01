@@ -27,6 +27,13 @@ export const IngestInputSchema = z.object({
 
 export type IngestInput = z.infer<typeof IngestInputSchema>;
 
+/** The quick stats of an impulse-only import. */
+const NO_FREQUENCY_RESPONSE = {
+  status: 'not_measured' as const,
+  reason: 'The export has no frequency response, only an impulse response, so no level was measured. ' +
+    'Ingest the frequency-response export (File → Export → Export measurement as text) for levels.'
+};
+
 /**
  * Execute ingest measurement tool
  */
@@ -47,24 +54,13 @@ export async function executeIngest(input: IngestInput): Promise<ToolResponse<In
     // Generate ID and create stored measurement
     const id = measurementStore.generateId(validated.metadata);
     
-    // Calculate quick stats (if we have frequency response)
-    let quick_stats;
-    if (parsed.frequency_response.frequencies_hz.length > 0) {
-      quick_stats = calculateQuickStats(parsed.frequency_response);
-    } else {
-      // No frequency response, provide defaults
-      quick_stats = {
-        bass_avg_db: 0,
-        midrange_avg_db: 0,
-        treble_avg_db: 0,
-        range_20_200hz_db: 0,
-        range_200_2000hz_db: 0,
-        range_2000_20000hz_db: 0
-      };
-    }
-    
-    // Resolution is computed once here and carried on the measurement for every analysis.
     const hasFR = parsed.frequency_response.frequencies_hz.length > 0;
+
+    // All zero without a frequency response: the stored record needs figures, the result reports none
+    const stats = calculateQuickStats(parsed.frequency_response);
+    const quick_stats: IngestResult['quick_stats'] = hasFR ? stats : NO_FREQUENCY_RESPONSE;
+
+    // Resolution is computed once here and carried on the measurement for every analysis.
     const { data_quality, points_per_octave } = withResolutionCheck(parsed.data_quality, parsed.frequency_response);
 
     const measurement: StoredMeasurement = {
@@ -75,7 +71,7 @@ export async function executeIngest(input: IngestInput): Promise<ToolResponse<In
         ? { ...parsed.frequency_response, points_per_octave }
         : parsed.frequency_response,
       impulse_response: parsed.impulse_response,
-      quick_stats,
+      quick_stats: stats,
       data_quality,
       parsed_file_metadata: parsed.parsed_metadata
     };
@@ -95,19 +91,19 @@ export async function executeIngest(input: IngestInput): Promise<ToolResponse<In
       measurement_id: id,
       summary: {
         data_type,
-        frequency_range_hz: (hasFR && parsed.frequency_response.frequencies_hz.length > 0)
+        frequency_range_hz: hasFR
           ? [
               parsed.frequency_response.frequencies_hz[0],
               parsed.frequency_response.frequencies_hz[parsed.frequency_response.frequencies_hz.length - 1]
             ]
-          : [0, 0],
+          : null,
         data_points: parsed.frequency_response.frequencies_hz.length,
         points_per_octave,
         has_phase_data: parsed.frequency_response.phase_degrees.some(p => p !== 0),
         has_impulse_data: hasIR,
         overall_level_db: hasFR
           ? parsed.frequency_response.spl_db.reduce((a, b) => a + b, 0) / parsed.frequency_response.spl_db.length
-          : 0,
+          : null,
         ...(parsed.impulse_response && { impulse_response: summarizeImpulseResponse(parsed.impulse_response) })
       },
       quick_stats,
