@@ -36,7 +36,7 @@ REW MCP Server lets an LLM control Room EQ Wizard, analyze your measurements, an
 - **Placement optimization** — One change at a time, measure after each, and a verdict per feature: improved, unchanged (under 1 dB, or twice the measured repeatability), worsened, or moved
 - **Works with free REW** — You press Measure in REW; the server finds the sweep, asks which speaker played, and checks it. REW Pro is needed only for sweeps the assistant starts itself
 - **Web app** — The same measurements in your browser: the response drawn, the room, the checkup's findings and the check of a change, on your computer only. See [web app](docs/web-app.md)
-- **31 MCP tools** — Offline analysis plus control of REW's API: measurements, signal generator, SPL meter, RTA, EQ, and more
+- **32 MCP tools** — Offline analysis plus control of REW's API: measurements, signal generator, SPL meter, RTA, EQ, and more
 
 ---
 
