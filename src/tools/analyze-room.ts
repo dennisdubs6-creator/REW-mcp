@@ -6,7 +6,9 @@
 
 import { z } from 'zod';
 import { measurementStore } from '../store/measurement.js';
-import type { ToolResponse, RoomDimensions } from '../types/index.js';
+import type { ToolResponse } from '../types/index.js';
+import { roomDimensionsInMetres } from '../analysis/units.js';
+import { RoomDimensionsInputSchema } from './room-dimensions.js';
 import { tuiEventBus } from '../events/index.js';
 import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
 import { prioritizeIssues } from '../interpretation/prioritization.js';
@@ -42,11 +44,8 @@ export const AnalyzeRoomInputSchema = z.object({
   left_measurement_id: z.string().optional().describe('Left channel measurement for L/R symmetry'),
   right_measurement_id: z.string().optional().describe('Right channel measurement for L/R symmetry'),
   sub_measurement_id: z.string().optional().describe('Subwoofer measurement for integration analysis'),
-  room_dimensions: z.object({
-    length: z.number().positive(),
-    width: z.number().positive(),
-    height: z.number().positive()
-  }).optional().describe('Room dimensions (in feet) for theoretical mode correlation')
+  room_dimensions: RoomDimensionsInputSchema.optional()
+    .describe("Room dimensions for theoretical mode correlation. State the unit explicitly: unit 'm' or 'ft'.")
 });
 
 export type AnalyzeRoomInput = z.infer<typeof AnalyzeRoomInputSchema>;
@@ -112,13 +111,16 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
       };
     }
 
+    // Distances in prose follow the unit the caller used for the room
+    const unit = validated.room_dimensions?.unit;
+
     const analysisSections: AnalyzeRoomResult['analysis_sections'] = {};
     const allIssues: IssueInput[] = [];
 
     // 1. Peaks and Nulls Analysis (always run on primary measurement)
     const peaks = detectPeaks(primaryMeasurement.frequency_response);
     const nulls = detectNulls(primaryMeasurement.frequency_response);
-    const peaksNullsInterpretation = interpretPeaksNulls(peaks, nulls);
+    const peaksNullsInterpretation = interpretPeaksNulls(peaks, nulls, unit);
 
     analysisSections.peaks_nulls = {
       summary: peaksNullsInterpretation.summary,
@@ -139,9 +141,10 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
 
     // 2. Room Modes Analysis (if dimensions provided)
     if (validated.room_dimensions) {
+      // The mode maths works in metres, whatever unit the caller used
       const roomModesInterpretation = interpretRoomModes(
         peaks,
-        validated.room_dimensions as RoomDimensions
+        roomDimensionsInMetres(validated.room_dimensions)
       );
 
       analysisSections.room_modes = {
@@ -255,7 +258,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
         };
       }
 
-      const glmComparison = compareGLMCalibration(preMeasurement, primaryMeasurement);
+      const glmComparison = compareGLMCalibration(preMeasurement, primaryMeasurement, unit);
 
       analysisSections.glm_comparison = {
         summary: generateGLMSummary(glmComparison),
@@ -275,7 +278,7 @@ export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolR
 
     } else {
       // Post-only heuristic mode
-      const glmHeuristic = analyzePostOnly(primaryMeasurement);
+      const glmHeuristic = analyzePostOnly(primaryMeasurement, unit);
 
       analysisSections.glm_comparison = {
         summary: generateGLMSummary(glmHeuristic),

@@ -127,14 +127,25 @@ describe('SBIR Classification', () => {
     glm_addressable: false
   });
 
-  it('should classify valid SBIR: 60-300 Hz, Q>5, 1-4 ft distance', () => {
-    // 150 Hz, Q=10 -> distance = 1125/(4*150) = 1.875 ft
+  it('should classify valid SBIR: 60-300 Hz, Q>5, 0.30-1.22 m (1-4 ft) distance', () => {
+    // 150 Hz, Q=10 -> distance = 343/(4*150) = 0.572 m (1.9 ft)
     const null_ = createNull(150, 10, 12);
     const result = classifySBIR(null_);
 
     expect(result.is_sbir).toBe(true);
     expect(result.confidence).toBe('high');
-    expect(result.estimated_boundary_distance_ft).toBeCloseTo(1.875, 2);
+    expect(result.estimated_boundary_distance_m).toBeCloseTo(0.5717, 3);
+  });
+
+  it('should word the distance in the unit it is given, and in both when given none', () => {
+    const null_ = createNull(150, 10, 12);
+
+    expect(classifySBIR(null_, 'm').explanation).toContain('approximately 0.57 m from a boundary');
+    expect(classifySBIR(null_, 'ft').explanation).toContain('approximately 1.9 ft from a boundary');
+    expect(classifySBIR(null_).explanation).toContain('approximately 0.57 m (1.9 ft) from a boundary');
+
+    // The data field is metres whatever the prose says
+    expect(classifySBIR(null_, 'ft').estimated_boundary_distance_m).toBeCloseTo(0.5717, 3);
   });
 
   it('should reject frequency below 60 Hz (room mode range)', () => {
@@ -166,8 +177,8 @@ describe('SBIR Classification', () => {
     expect(result.explanation).toContain('Q < 5');
   });
 
-  it('should reject distance outside 1-4 ft range', () => {
-    // 60 Hz, Q=10 -> distance = 1125/(4*60) = 4.69 ft (too far)
+  it('should reject distance outside 0.30-1.22 m (1-4 ft) range', () => {
+    // 60 Hz, Q=10 -> distance = 343/(4*60) = 1.43 m / 4.69 ft (too far)
     const null_ = createNull(60, 10, 12);
     const result = classifySBIR(null_);
 
@@ -176,11 +187,11 @@ describe('SBIR Classification', () => {
   });
 
   it('should calculate quarter-wavelength distance correctly', () => {
-    // 100 Hz, Q=10 -> distance = 1125/(4*100) = 2.8125 ft
+    // 100 Hz, Q=10 -> distance = 343/(4*100) = 0.8575 m
     const null_ = createNull(100, 10, 12);
     const result = classifySBIR(null_);
 
-    expect(result.estimated_boundary_distance_ft).toBeCloseTo(2.8125, 3);
+    expect(result.estimated_boundary_distance_m).toBeCloseTo(0.8575, 4);
   });
 });
 

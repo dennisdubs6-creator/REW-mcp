@@ -220,11 +220,28 @@ describe('executeOptimizeRoom - get_recommendation', () => {
       room_dimensions: {
         length: 20,
         width: 15,
-        height: 9
+        height: 9,
+        unit: 'ft'
       }
     });
 
     expect(result.status).toBe('success');
+  });
+
+  it('should reject room_dimensions without a unit', async () => {
+    const measurement = createMockMeasurement(8, 'test-1', 50);
+    mockMeasurementStoreGet.mockReturnValue(measurement);
+
+    const result = await executeOptimizeRoom({
+      action: 'get_recommendation',
+      measurement_id: 'test-1',
+      // @ts-expect-error unit is required
+      room_dimensions: { length: 20, width: 15, height: 9 }
+    });
+
+    expect(result.status).toBe('error');
+    expect(result.error_type).toBe('validation_error');
+    expect(result.message).toContain('room_dimensions.unit');
   });
 });
 

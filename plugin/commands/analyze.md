@@ -24,8 +24,8 @@ If no argument is provided:
 2. Call `rew_api_list_measurements` to enumerate available measurements.
 3. Present the measurement list to the user with names, dates, and indices.
 4. Ask the user to select which measurement(s) to analyze. Accept one primary measurement and optionally L/R/Sub designations.
-5. For each selected measurement, call `rew_api_get_measurement` using the measurement UUID to fetch the data.
-6. Call `rew_ingest_measurement` for each fetched measurement to store it for analysis. Use the measurement name from REW to infer speaker ID and condition.
+5. For each selected measurement, call `rew_api_get_measurement` with the measurement UUID. Set `metadata.speaker_id` from the measurement name in REW, and `metadata.condition` to a short label of letters, digits and underscores only (or omit it). The call stores the measurement (`store_measurement` defaults to true).
+6. Note the `measurement_id` each call returns. The analysis tools take this ID, not the REW UUID. Do not call `rew_ingest_measurement` here: it parses REW text exports, not API data.
 7. Proceed to the Analysis section below.
 
 ## Analysis
@@ -34,7 +34,7 @@ Call `rew_analyze_room` with the collected measurement IDs:
 - `measurement_id`: the primary measurement
 - `left_measurement_id` and `right_measurement_id`: if L and R measurements are available
 - `sub_measurement_id`: if a subwoofer measurement is available
-- `room_dimensions`: ask the user for room dimensions (length, width, height in feet) if not previously provided. If the user declines, omit this parameter -- the analysis still works without it but skips room mode correlation.
+- `room_dimensions`: ask the user for room dimensions (length, width, height) and whether they are in metres or feet, if not previously provided. Pass them with an explicit `unit` (`"m"` or `"ft"`) -- the unit is required and never assumed. If the user declines, omit this parameter -- the analysis still works without it but skips room mode correlation.
 
 Present the analysis results:
 

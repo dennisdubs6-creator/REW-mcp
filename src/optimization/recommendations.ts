@@ -7,6 +7,7 @@
 
 import type { PrioritizedIssue } from '../interpretation/types.js';
 import type { RoomDimensions } from '../types/index.js';
+import { SPEED_OF_SOUND_M_S, formatDistance, type LengthUnit } from '../analysis/units.js';
 import type {
   PlacementRecommendation,
   SubRecommendationDetail,
@@ -103,8 +104,10 @@ function determineConfidence(issue: PrioritizedIssue, issueFreq: number | null):
  * - Room modes: Position adjustment to avoid mode nulls
  * - Peaks: Boundary distance changes
  * - Nulls: Repositioning (not EQ - can't boost nulls)
+ *
+ * `unit` chooses how distances are worded (see formatDistance).
  */
-export function generatePlacementRecommendation(issue: PrioritizedIssue): PlacementRecommendation {
+export function generatePlacementRecommendation(issue: PrioritizedIssue, unit?: LengthUnit): PlacementRecommendation {
   const element = determineElement(issue);
   const frequency = extractFrequency(issue.issue);
   const confidence = determineConfidence(issue, frequency);
@@ -118,10 +121,9 @@ export function generatePlacementRecommendation(issue: PrioritizedIssue): Placem
   if (category === 'sbir') {
     // SBIR: Use quarter-wavelength physics
     const freq = frequency || 125; // Default if not extracted
-    const SPEED_OF_SOUND_FT_S = 1125;
-    const distance = SPEED_OF_SOUND_FT_S / (4 * freq);
+    const distance = SPEED_OF_SOUND_M_S / (4 * freq);
 
-    action = `Move monitors away from boundary (estimated ${distance.toFixed(1)} ft distance causing ${freq} Hz null)`;
+    action = `Move monitors away from boundary (estimated ${formatDistance(distance, unit)} distance causing ${freq} Hz null)`;
     reason = `SBIR null at ${freq} Hz from quarter-wavelength cancellation - reflected wave interferes with direct sound`;
     expectedImprovement = 'May reduce null by 3-10 dB (nulls cannot be boosted, only avoided through repositioning)';
   } else if (category === 'room_modes') {
@@ -211,19 +213,22 @@ export function generateSubRecommendation(
  * - Avoids common modal nulls at 1/4, 1/2, 3/4 room positions
  *
  * Without dimensions: Generic guidance to move forward/backward.
+ *
+ * `roomDimensions` is in metres; `unit` chooses how the distance is worded.
  */
 export function generateListeningPositionRecommendation(
   issue: PrioritizedIssue,
-  roomDimensions?: RoomDimensions
+  roomDimensions?: RoomDimensions,
+  unit?: LengthUnit
 ): PlacementRecommendation {
-  const baseRec = generatePlacementRecommendation(issue);
+  const baseRec = generatePlacementRecommendation(issue, unit);
   const frequency = extractFrequency(issue.issue);
 
   if (roomDimensions) {
     // Use 38% rule for optimal position
     const optimalDistance = roomDimensions.length * 0.38;
 
-    baseRec.action = `Move listening position to ~38% of room length (approximately ${optimalDistance.toFixed(1)} ft from front wall)`;
+    baseRec.action = `Move listening position to ~38% of room length (approximately ${formatDistance(optimalDistance, unit)} from front wall)`;
     baseRec.reason = `38% rule minimizes modal excitation - avoids common null zones at 1/4, 1/2, and 3/4 room length. ${frequency ? `Current issue at ${frequency} Hz` : 'Room mode issue'} suggests suboptimal positioning.`;
     baseRec.expected_improvement = 'May reduce modal issues by 3-6 dB through optimal positioning';
     baseRec.confidence = 'medium';

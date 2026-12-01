@@ -177,6 +177,7 @@ export interface TheoreticalMode {
   matched_peak_hz?: number;
 }
 
+/** Room dimensions in metres. */
 export interface RoomDimensions {
   length: number;
   width: number;

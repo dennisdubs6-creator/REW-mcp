@@ -7,6 +7,7 @@
 
 import { detectPeaks, detectNulls } from '../analysis/peaks-nulls.js';
 import { classifySBIR } from './peaks-nulls-interpret.js';
+import { formatDistance, type LengthUnit } from '../analysis/units.js';
 import type {
   StoredMeasurement,
   ConfidenceLevel,
@@ -58,7 +59,8 @@ interface IssueComparison {
  */
 export function compareGLMCalibration(
   preMeasurement: StoredMeasurement,
-  postMeasurement: StoredMeasurement
+  postMeasurement: StoredMeasurement,
+  unit?: LengthUnit
 ): GLMComparisonResult {
   // Detect peaks and nulls in both measurements
   const prePeaks = detectPeaks(preMeasurement.frequency_response, { threshold_db: 3, max_frequency_hz: 500 });
@@ -127,7 +129,7 @@ export function compareGLMCalibration(
 
     // Deep nulls should remain (expected)
     if (depth > 10) {
-      glm_persistent.push(createGLMBeyondScope(match.post ?? match.pre));
+      glm_persistent.push(createGLMBeyondScope(match.post ?? match.pre, unit));
       glm_observations.push({
         observation: `Deep null at ${match.pre.frequency_hz.toFixed(0)} Hz unchanged`,
         explanation: 'GLM applies cuts only, never boosts. Deep nulls cannot be filled.',
@@ -143,7 +145,7 @@ export function compareGLMCalibration(
 
   for (const newNull of newNulls) {
     if (newNull.depth_db > 10) {
-      glm_persistent.push(createGLMBeyondScope(newNull));
+      glm_persistent.push(createGLMBeyondScope(newNull, unit));
     }
   }
 
@@ -275,17 +277,17 @@ function createGLMSuccess(
 /**
  * Create GLMBeyondScope object from deep null.
  */
-function createGLMBeyondScope(null_: DetectedNull): GLMBeyondScope {
-  const sbirClassification = classifySBIR(null_);
+function createGLMBeyondScope(null_: DetectedNull, unit?: LengthUnit): GLMBeyondScope {
+  const sbirClassification = classifySBIR(null_, unit);
   const isSBIR = sbirClassification.is_sbir;
 
   const recommended_solutions: GLMBeyondScope['recommended_solutions'] = [];
 
   if (isSBIR) {
-    const distance = sbirClassification.estimated_boundary_distance_ft ?? 0;
+    const distance = sbirClassification.estimated_boundary_distance_m ?? 0;
     recommended_solutions.push({
       type: 'placement',
-      action: `Move speaker away from boundary at ~${distance.toFixed(1)} ft distance`,
+      action: `Move speaker away from boundary at ~${formatDistance(distance, unit)} distance`,
       expected_improvement: 'Can reduce SBIR null by 3-10 dB',
       confidence: 'high',
       reversible: true,
@@ -338,7 +340,7 @@ function createGLMBeyondScope(null_: DetectedNull): GLMBeyondScope {
  * - Flat bass regions = likely GLM success
  * - Narrow peaks remaining = GLM may not have addressed
  */
-export function analyzePostOnly(postMeasurement: StoredMeasurement): GLMComparisonResult {
+export function analyzePostOnly(postMeasurement: StoredMeasurement, unit?: LengthUnit): GLMComparisonResult {
   const peaks = detectPeaks(postMeasurement.frequency_response, { threshold_db: 3, max_frequency_hz: 500 });
   const nulls = detectNulls(postMeasurement.frequency_response, { threshold_db: -3, max_frequency_hz: 500 });
 
@@ -349,7 +351,7 @@ export function analyzePostOnly(postMeasurement: StoredMeasurement): GLMComparis
   const deepNulls = nulls.filter(n => n.depth_db > 10);
 
   for (const null_ of deepNulls) {
-    glm_persistent.push(createGLMBeyondScope(null_));
+    glm_persistent.push(createGLMBeyondScope(null_, unit));
   }
 
   // Check bass variance (heuristic for GLM success)

@@ -189,7 +189,7 @@ rew_analyze_room({
   left_measurement_id: "<left_uuid>",
   right_measurement_id: "<right_uuid>",
   sub_measurement_id: "<sub_uuid>",
-  room_dimensions: { length: 12, width: 10, height: 8 }
+  room_dimensions: { length: 12, width: 10, height: 8, unit: "ft" }
 })
 ```
 
@@ -233,7 +233,7 @@ Use these only when investigating a specific issue identified by `analyze_room`:
 ```
 rew_analyze_room_modes({
   measurement_id: "<uuid>",
-  room_dimensions: { length: 12, width: 10, height: 8 }
+  room_dimensions_m: { length: 3.7, width: 3.0, height: 2.4 }
 })
 ```
 
@@ -302,7 +302,7 @@ rew_optimize_room({
   left_measurement_id: "<left_uuid>",
   right_measurement_id: "<right_uuid>",
   sub_measurement_id: "<sub_uuid>",
-  room_dimensions: { length: 12, width: 10, height: 8 }
+  room_dimensions: { length: 12, width: 10, height: 8, unit: "ft" }
 })
 ```
 

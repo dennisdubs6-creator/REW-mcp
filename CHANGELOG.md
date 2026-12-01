@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated the public docs to match the current tool and resource surface.
 - Migrated ESLint to flat config format (ESLint v10 compatibility).
 - Fixed lint errors across codebase.
+- **Breaking:** `room_dimensions` on `rew_analyze_room` and `rew_optimize_room` now requires `unit: "m"` or `unit: "ft"`. There is no default; a call without a unit is rejected.
+- **Breaking:** the SBIR boundary distance is returned as `estimated_boundary_distance_m` in metres (was `estimated_boundary_distance_ft`). Distances in prose use the unit of the supplied room dimensions, or show both metres and feet when none was supplied.
+
+### Fixed
+
+- `rew_analyze_room` documented `room_dimensions` in feet but calculated in metres, so theoretical room modes were off by a factor of 3.28. Dimensions are now converted to metres before any calculation.
+- The plugin's workflow hook matched the old dotted tool names (`rew.analyze_room`) and never fired; it now matches the underscore names.
+- `/rew:analyze` no longer sends measurements fetched from the REW API to the text-export parser.
 
 ## [1.0.0] - 2026-01-22
 
