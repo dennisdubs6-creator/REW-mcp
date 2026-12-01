@@ -103,7 +103,7 @@ Always call stop, even if calibration was not fully achieved. This stops the pin
 
 ## Measurement Session Chain
 
-The session tool enforces left -> right -> sub ordering via state machine validation.
+A session has one slot per channel: `left`, `right`, `sub`, `combined`. Measure them in any order and measure any of them again; the latest measurement of a channel is its current one and earlier ones stay in the history. Left plus right completes a session. Sub and combined are optional.
 
 ### Start Session
 
@@ -114,11 +114,11 @@ rew_api_measurement_session({
 })
 ```
 
-Returns `session_id` (UUID). Store this for all subsequent calls. The response includes `sequence_step: "ready"` and guidance for the first measurement.
+Returns `session_id` (UUID). Store this for all subsequent calls.
 
-### Measure Left
+### Measure a Channel
 
-Confirm with user: left speaker is active, mic is at listening position pointing at left speaker.
+Confirm with user: the speaker for this channel is the one playing, mic is at listening position.
 
 ```
 rew_api_measurement_session({
@@ -128,37 +128,32 @@ rew_api_measurement_session({
 })
 ```
 
-Returns `sequence_step: "left"`, `next_step: "right"`, and the measurement UUID in `measurements` array.
+Every result reports where the session stands:
+- `current_measurements` -- the latest measurement per channel, each with its REW `uuid`
+- `measurements` -- the full history, oldest first
+- `missing_channels` -- what a complete session still needs (`left`, `right`)
+- `awaiting_manual_sweep` -- channels waiting for a sweep the user runs by hand
+- `sequence_step` -- `idle`, `measuring_left`, `measuring_right`, `measuring_sub` or `complete`
 
-On 403 error: REW Pro license required. Cannot proceed with automated measurements. Inform user and suggest manual measurement in REW.
+Repeat for `right`, and for `sub` if there is a subwoofer. Ask before assuming there is none.
 
-### Measure Right
+### Without REW Pro: Adopt a Manual Sweep
 
-Confirm with user: right speaker is now active, mic remains at listening position.
-
-```
-rew_api_measurement_session({
-  action: "measure",
-  session_id: "<uuid>",
-  channel: "right"
-})
-```
-
-Returns `sequence_step: "right"`, `next_step: "sub"`.
-
-### Measure Sub
-
-Confirm with user: subwoofer is active.
+Without a Pro licence REW refuses the API sweep. `measure` then succeeds with the channel listed under `awaiting_manual_sweep` and instructions in `message`. Relay them, wait for the user to run exactly one sweep in REW, then:
 
 ```
 rew_api_measurement_session({
-  action: "measure",
+  action: "adopt",
   session_id: "<uuid>",
-  channel: "sub"
+  channel: "left"
 })
 ```
 
-Returns `sequence_step: "complete"`, `next_step: null`. All measurements captured.
+`adopt` takes the one measurement that appeared in REW since `measure` was called. If none has appeared it says so (wait, then call it again). If several have, it lists them: ask the user which is the sweep and pass its `measurement_uuid`. `adopt` with a `measurement_uuid` also works without a `measure` call first, to bring a measurement that is already in REW into the session.
+
+### Re-Measure
+
+Call `measure` (or `adopt`) for the same channel again. The new measurement becomes current; use the previous entry for that channel in `measurements` as the "before" when validating an adjustment.
 
 ### Check Status (anytime)
 
@@ -169,13 +164,9 @@ rew_api_measurement_session({
 })
 ```
 
-Returns full session state including all measurements with UUIDs, current step, and guidance. Use this to recover context after interruption.
+Returns full session state including all measurements with UUIDs and guidance. Use this to recover context after interruption.
 
 Without `session_id`, lists all active sessions.
-
-### Sequence Errors
-
-If calling `measure` with a channel out of order (e.g., "right" before "left"), the tool returns a `sequence_error` with the expected next step. Follow the enforced order.
 
 ## Analysis Chain
 

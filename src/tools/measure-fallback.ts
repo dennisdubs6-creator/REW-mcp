@@ -25,7 +25,7 @@ export interface ManualMeasureSettings {
  * The message is deliberately step-by-step so the assistant can relay it and
  * then resume once the user confirms the measurement exists.
  */
-export function manualMeasureGuidance(settings?: ManualMeasureSettings, readbackAction?: 'read_manual_measurement'): string {
+export function manualMeasureGuidance(settings?: ManualMeasureSettings, readbackAction?: 'read_manual_measurement' | 'session_adopt'): string {
   const parts: string[] = [];
   if (settings?.level_dbfs !== undefined) parts.push(`level ${settings.level_dbfs} dBFS`);
   if (settings?.start_freq_hz !== undefined && settings?.end_freq_hz !== undefined) {
@@ -40,8 +40,10 @@ export function manualMeasureGuidance(settings?: ManualMeasureSettings, readback
     'Please take the measurement manually in REW: open the Measure dialog, ' +
     'configure it as advised, and start the sweep.' +
     settingsText +
-    (readbackAction
+    (readbackAction === 'read_manual_measurement'
       ? ' Run exactly one sweep. After it appears in REW, continue by calling rew_api_measure_workflow with action read_manual_measurement and the baseline_measurement_ids returned here. Do not start a second sweep to verify the first.'
-      : ' When the measurement appears in REW, continue with rew_api_list_measurements and explicitly select the new UUID.')
+      : readbackAction === 'session_adopt'
+        ? ' Run exactly one sweep. After it appears in REW, continue by calling rew_api_measurement_session with action adopt, the same session_id and the same channel. Do not start a second sweep to verify the first.'
+        : ' When the measurement appears in REW, continue with rew_api_list_measurements and explicitly select the new UUID.')
   );
 }

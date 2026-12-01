@@ -6,7 +6,7 @@
  */
 
 import type { PromptMessage } from '@modelcontextprotocol/sdk/types.js';
-import { getSession } from '../session/index.js';
+import { getSession, currentMeasurements, SESSION_CHANNELS } from '../session/index.js';
 
 /**
  * Prompt definition for MCP ListPrompts
@@ -61,9 +61,16 @@ export function getOptimizationWorkflowMessages(
     notes: session.notes,
   };
 
-  const measurementsList = session.measurements
-    .map(m => `- ${m.channel}: ${m.name}`)
-    .join('\n');
+  // The latest take of each channel is the one to analyse; earlier takes are history
+  const current = currentMeasurements(session.measurements);
+  const currentChannels = SESSION_CHANNELS.filter(channel => current[channel]);
+  const earlierTakes = session.measurements.length - currentChannels.length;
+  const measurementsList = currentChannels
+    .map(channel => `- ${channel}: ${current[channel]!.name} (REW UUID ${current[channel]!.uuid ?? 'unknown'})`)
+    .join('\n') +
+    (earlierTakes > 0
+      ? `\n(${earlierTakes} earlier take(s) of these channels are in the session history above; analyse the ones listed here.)`
+      : '');
 
   return [
     {

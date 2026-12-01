@@ -5,7 +5,7 @@
  * All events flow through a typed event bus using these definitions.
  */
 
-import type { SequenceStep, SessionMeasurement } from '../session/index.js';
+import type { SequenceStep, SessionChannel, SessionMeasurement } from '../session/index.js';
 import type { REWApiErrorCode } from '../api/rew-api-error.js';
 
 // ---------------------------------------------------------------------------
@@ -70,6 +70,8 @@ export interface WorkflowStepChangedPayload {
   current_step: SequenceStep;
   next_step: SequenceStep | null;
   guidance: string;
+  /** Channels that have a current measurement */
+  measured_channels: SessionChannel[];
   measurement_just_completed?: SessionMeasurement;
 }
 

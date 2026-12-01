@@ -59,11 +59,11 @@ export function getMeasurementWorkflowMessages(
   const remainingSteps = [];
   if (!completedChannels.includes('left')) remainingSteps.push('Left Speaker');
   if (!completedChannels.includes('right')) remainingSteps.push('Right Speaker');
-  if (!completedChannels.includes('sub')) remainingSteps.push('Subwoofer');
 
-  const progressContext = remainingSteps.length > 0
+  const progressContext = (remainingSteps.length > 0
     ? `Remaining measurements: ${remainingSteps.join(', ')}`
-    : 'All measurements complete';
+    : 'Left and right are measured: the sequence is complete') +
+    (completedChannels.includes('sub') ? '' : '. Subwoofer: optional, only if there is one');
 
   return [
     {
@@ -98,13 +98,14 @@ Current session state is embedded above. Use measurement session tool to:
 
 ## MEASUREMENT SEQUENCE
 
-Standard order: Left Speaker -> Right Speaker -> Subwoofer
+Usual order: Left Speaker -> Right Speaker -> Subwoofer (if there is one). The session takes the channels in any order, and any channel can be measured again; the latest measurement of a channel is its current one.
 
 For each measurement:
 1. Confirm speaker selection with me (which speaker to measure)
 2. Confirm mic position (at listening position, pointing at speaker)
 3. Execute measurement via session tool (measure action)
-4. Verify measurement captured (check session state)
+4. If the result lists the channel under awaiting_manual_sweep, REW has no Pro licence: relay the instructions, wait for me to run exactly one sweep in REW, then call the session tool's adopt action for that channel
+5. Verify measurement captured (check session state)
 
 ## WORKFLOW GUIDANCE
 
@@ -131,7 +132,7 @@ If measurement fails:
 - Check REW connection and microphone selection
 - Verify signal is reaching mic (check input levels)
 - Retry measurement for that channel
-- Don't skip - each channel is needed for analysis
+- Left and right are both needed for analysis; ask me before skipping the subwoofer
 
 ## START
 

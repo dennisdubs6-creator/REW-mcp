@@ -531,7 +531,8 @@ function measurementIdentity(value: unknown): { uuid: string; name?: string } | 
   return { uuid: value.uuid, name: typeof title === 'string' ? title : typeof name === 'string' ? name : undefined };
 }
 
-async function measurementIdentities(client: REWClientLike): Promise<Array<{ uuid: string; name?: string }>> {
+/** Every measurement REW holds, by UUID. A new sweep is found as the UUID that was not there before. */
+export async function measurementIdentities(client: REWClientLike): Promise<Array<{ uuid: string; name?: string }>> {
   const entries = await client.listMeasurements({ requireVerifiedIds: true });
   const identities = entries.map(measurementIdentity);
   if (identities.some(item => !item)) {

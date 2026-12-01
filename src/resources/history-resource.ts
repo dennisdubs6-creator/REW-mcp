@@ -5,7 +5,7 @@
  * URI scheme: history://{session_id}
  */
 
-import { getSession, type SessionState } from '../session/index.js';
+import { getSession, type SessionChannel, type SessionState } from '../session/index.js';
 import { measurementStore } from '../store/measurement.js';
 
 /**
@@ -13,7 +13,7 @@ import { measurementStore } from '../store/measurement.js';
  */
 export interface MeasurementSummary {
   measurement_id?: string;
-  channel: 'left' | 'right' | 'sub';
+  channel: SessionChannel;
   timestamp: number;
   summary: {
     variance_40_200hz?: number;
