@@ -143,7 +143,7 @@ Every analysis result must include a confidence indicator. Every advice-producin
 | `causes_not_confirmed` | Every candidate cause of a peak or null is graded only `possible` |
 | `mode_correlation_not_informative` | Room modes are so dense near a feature that a match is likely by chance |
 | `q_undetermined` | A feature's Q could not be measured |
-| `not_analysed` | A section was skipped because its input was not given (L/R symmetry, sub integration), or room positions were given but not for the measured speaker (or the measurement is `Combined`) |
+| `not_analysed` | A section was skipped because its input was not given (L/R symmetry, sub integration), the left and right measurements share too little data in some or all bands, or room positions were given but not for the measured speaker (or the measurement is `Combined`) |
 | `geometry_predicted` | Boundary nulls or reflection surfaces were predicted from the given speaker and listener positions: a rigid rectangular room, first-order reflections, point sources, positions ±0.1 m; furniture, openings and wall flexing not modelled. With a room scan, reflections are predicted from its surfaces instead and the text says so |
 | `no_phase_data` | Sub phase, polarity and delay cannot be assessed |
 | `sub_delay_ambiguous` | The sub delay could be off by whole cycles |
@@ -157,7 +157,7 @@ Every analysis result must include a confidence indicator. Every advice-producin
 | `decay_not_measurable`, `decay_low_confidence`, `decay_band_scatter`, `noise_floor_not_found` | Decay times missing, resting on T20 (less than 35 dB usable decay), in a band too narrow for one IR to read within 10 % (ISO 3382-2 Annex A), or no noise floor found |
 | `no_frequency_response` | Decay could not be checked against response peaks |
 | `glm_post_only` | GLM interpreted from the post-GLM measurement alone |
-| `band_limited_reflection_search`, `reflection_source_unconfirmed` | Early arrivals of a band-limited IR cannot be separated; reflecting surfaces are guessed from path length (no speaker and listener positions, or none for the measured speaker) |
+| `band_limited_reflection_search`, `reflection_source_unconfirmed` | Early arrivals of a band-limited IR cannot be separated; no reflecting surface is named, since path length alone cannot tell them apart (no speaker and listener positions, or none for the measured speaker) |
 | `proxy_metric` | A band-range validation stands in for an analysis it does not run |
 | `partial_comparison`, `partial_range`, `alignment_fallback` | Only part of what was asked was compared or covered; the target alignment band held no data |
 | `feature_within_repeatability` | A before/after change is under the larger of 1 dB and twice the measured repeatability at its frequency, so it is counted as unchanged (`rew_optimize_room` `validate_adjustment` and `check_progress`) |

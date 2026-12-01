@@ -83,7 +83,7 @@ rew_api_calibrate_spl({
 
 Read the `calibration_status` fields:
 - `within_tolerance: true` -- target achieved, proceed to stop
-- `adjustment_db > 0` -- too quiet, tell user to increase volume by that amount
+- `adjustment_db > 0` -- too quiet, tell user to increase volume by that amount, 10 dB at most before the next check
 - `adjustment_db < 0` -- too loud, tell user to decrease volume by that amount
 
 After user adjusts, call `check` again. Repeat until `within_tolerance` is true. Typical convergence: 2-4 iterations.
@@ -130,7 +130,7 @@ rew_api_measurement_session({
 
 Returns `sequence_step: "measuring_left"`, `next_step: "measuring_right"`, and the new measurement in the `measurements` array (`uuid`, `name`, `channel`, `timestamp`). The `uuid` is REW's measurement UUID; the data stays in REW until it is fetched (see Analysis Chain).
 
-On 403 error: REW Pro license required. Cannot proceed with automated measurements. Inform user and suggest manual measurement in REW.
+On 403 error: REW Pro license required. Go on with `rew_api_capture` and the same `session_id`: the user presses Measure in REW.
 
 ### Measure Right
 
@@ -353,7 +353,7 @@ rew_optimize_room({
 })
 ```
 
-The `target_frequency_hz` and `target_category` must match the issue from the recommendation (pass its `issue_category`). `target_category` is one of `peak`, `null`, `sbir`, `room_modes`, `sub_integration`, `lr_symmetry`; any other value is a `validation_error`.
+The `target_frequency_hz` and `target_category` must match the issue from the recommendation (pass its `issue_category`). `target_category` is one of `peak`, `null`, `sbir`, `room_modes`, `sub_integration`, `lr_symmetry`; any other value is a `validation_error`. For `lr_symmetry`, follow the result's `next_action`: it compares one measurement's bass range, which a level trim does not change, so a left/right change is confirmed by running `rew_analyze_room` with both channels again.
 
 Result classification (`improvement_type`) compares the same feature before and after (matched within 1/3 octave; when none is detected nearby, the after-level is read from the new measurement at the original frequency, never assumed to be 0 dB):
 - `improved` -- the feature is at least 1 dB smaller and resolved (under the detection threshold or a severity step lower). Proceed to next recommendation.
@@ -400,7 +400,7 @@ When `should_stop` is true, every measured criterion is in the "good" zone. Furt
 [User makes adjustment]
   |
   v
-[api_measurement_session: measure] -> capture new data
+[api_capture, or with REW Pro api_measurement_session: measure] -> capture new data
   |
   v
 [api_get_measurement: measurement_uuid] -> load it into the server
@@ -487,7 +487,7 @@ Recovery:
 Symptom: `measure` action returns error.
 
 Recovery by error type:
-- `license_error` (403): REW Pro required. Cannot work around. Inform user.
+- `license_error` (403): REW Pro required for sweeps the server starts. Use `rew_api_capture` instead: the user presses Measure in REW.
 - `api_error`: check REW is not busy (close any modal dialogs). Retry once.
 - `connection_error`: re-connect (see above).
 - Measurement captured but data looks wrong (flat line, noise floor only): check mic connection, input device selection, and input levels.

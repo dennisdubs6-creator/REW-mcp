@@ -107,6 +107,14 @@ describe('calibration-full prompt', () => {
       expect(text).toContain('session');
     });
 
+    it('measures and checks without REW Pro', () => {
+      const text = getCalibrationFullMessages({})[0].content.text;
+
+      for (const tool of ['rew_api_capture', 'rew_checkup', 'rew_room_scan', 'rew_notebook']) {
+        expect(text).toContain(tool);
+      }
+    });
+
     it('mentions scientific method', () => {
       const result = getCalibrationFullMessages({});
       const text = result[0].content.text;

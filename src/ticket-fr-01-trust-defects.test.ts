@@ -50,6 +50,8 @@ const mockRew = setupServer(
   http.get(`${REW}/audio/java/output-device`, () => HttpResponse.json({ device: 'Test Interface' })),
   http.get(`${REW}/audio/java/output-channel`, () => HttpResponse.json({ channel: 'L' })),
   http.get(`${REW}/measure/sweep/configuration`, () => HttpResponse.json({ startFrequency: 0, endFrequency: 20000, length: '256k' })),
+  http.get(`${REW}/measure/sweep/repetitions`, () => HttpResponse.json(1)),
+  http.get(`${REW}/measure/start-delay`, () => HttpResponse.json(0)),
   http.get(`${REW}/audio/samplerate`, () => HttpResponse.json({ value: 48000, unit: 'Hz' })),
   http.post(`${REW}/measure/command`, () => {
     listed.push(...sweepAdds);

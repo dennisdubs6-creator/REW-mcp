@@ -51,7 +51,7 @@ Based on the gathered information, determine which state the user is in and what
 
 ### State: Optimization In Progress
 - An optimization workflow is active.
-- Show the current recommendation and progress toward the +/-3 dB target.
+- Show the current recommendation and progress toward the smoothness target (a range, max - min, of 3 dB or less over 40-200 Hz).
 - Next step: "Continue with `/rew-mcp-toolkit:optimize` to get the next recommendation."
 
 ## Step 4: Present Summary

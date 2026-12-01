@@ -33,6 +33,7 @@ export interface BandDeviation {
   band_name: string;
   range_hz: [number, number];
   average_deviation_db: number;
+  /** Largest absolute deviation in the band; what the assessment grades. */
   max_deviation_db: number;
   assessment: 'excellent' | 'good' | 'acceptable' | 'needs_work' | 'poor';
 }
@@ -343,7 +344,11 @@ function findWorstDeviations(
 }
 
 /**
- * Assess deviation quality
+ * Grade a largest deviation from target, for one band or the whole range.
+ *
+ * The largest deviation, not the mean: swings either side of the target cancel
+ * in a mean. And not the RMS over the points: that depends on how the points
+ * are spaced (a linear grid holds few bass points, a log grid many).
  */
 function assessDeviation(deviationDb: number): 'excellent' | 'good' | 'acceptable' | 'needs_work' | 'poor' {
   const absDeviation = Math.abs(deviationDb);
@@ -351,23 +356,6 @@ function assessDeviation(deviationDb: number): 'excellent' | 'good' | 'acceptabl
   if (absDeviation <= 4) return 'good';
   if (absDeviation <= 6) return 'acceptable';
   if (absDeviation <= 10) return 'needs_work';
-  return 'poor';
-}
-
-/**
- * Calculate overall grade based on statistics
- */
-function calculateOverallGrade(
-  stats: TargetDeviationStatistics
-): 'excellent' | 'good' | 'acceptable' | 'needs_work' | 'poor' {
-  const { rms_deviation_db, max_positive_deviation_db, max_negative_deviation_db } = stats;
-  
-  const maxDeviation = Math.max(Math.abs(max_positive_deviation_db), Math.abs(max_negative_deviation_db));
-  
-  if (rms_deviation_db <= 2 && maxDeviation <= 4) return 'excellent';
-  if (rms_deviation_db <= 3 && maxDeviation <= 6) return 'good';
-  if (rms_deviation_db <= 5 && maxDeviation <= 10) return 'acceptable';
-  if (rms_deviation_db <= 8 && maxDeviation <= 15) return 'needs_work';
   return 'poor';
 }
 
@@ -476,7 +464,7 @@ export function calculateTargetDeviation(
         range_hz: band.range,
         average_deviation_db: Math.round(avgBandDev * 10) / 10,
         max_deviation_db: Math.round(maxBandDev * 10) / 10,
-        assessment: assessDeviation(avgBandDev)
+        assessment: assessDeviation(Math.round(maxBandDev * 10) / 10)
       };
     })
     .filter((b): b is BandDeviation => b !== null);
@@ -500,7 +488,7 @@ export function calculateTargetDeviation(
     deviation_statistics: stats,
     by_band: bandDeviations,
     worst_deviations: worstDeviations,
-    overall_grade: calculateOverallGrade(stats)
+    overall_grade: assessDeviation(Math.max(Math.abs(stats.max_positive_deviation_db), Math.abs(stats.max_negative_deviation_db)))
   };
 }
 

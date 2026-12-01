@@ -43,7 +43,8 @@ export function getCalibrationFullMessages(
   const dimensionsContext = roomDimensions
     ? `Room dimensions provided: ${roomDimensions} (use for room mode analysis). Pass them to the analysis tools as ` +
       `room_dimensions { length, width, height, unit } with unit 'm' or 'ft' as given; if no unit is stated, ask me before using them.`
-    : 'Room dimensions not provided (ask user if needed for room mode analysis, including whether they are in metres or feet)';
+    : 'Room dimensions not provided (try a saved layout first: rew_notebook list_rooms; else offer rew_room_scan, a phone scan and three clicks; ' +
+      'else ask user if needed for room mode analysis, including whether they are in metres or feet)';
 
   return [
     {
@@ -77,17 +78,22 @@ Target SPL: ${targetSpl} dB (broadcast reference standard)
 
 ### Autonomous Operation
 Between checkpoints, work autonomously:
-- Execute measurements when I confirm ready
+- Execute measurements when I confirm ready (see Measuring)
 - Analyze results and correlate findings
 - Generate recommendations based on data
 - Track progress through session state
 
+### Measuring
+- Without REW Pro (or if I am not sure I have it): rew_api_capture arm, ask me to press Measure in REW, rew_api_capture wait, then ask me which speaker I heard and confirm with my answer
+- With REW Pro: the measurement session tool can start the sweeps (measure action)
+- When every speaker is measured, start the analysis with rew_checkup (session_id), then use the detailed tools it names
+
 ### Session Management
-- Use the measurement session tool to track workflow state
-- Create session at start, update after each measurement
+- Use one measurement session for the whole workflow: rew_api_capture arm or the session tool creates it, and both use it
 - Access session state via session:// resources for context
-- Session measurements are REW UUIDs: load each into the server with rew_api_get_measurement (measurement_uuid) before analysis; the analysis tools then accept that UUID or the returned measurement_id
+- Session measurements are REW UUIDs: load each one rew_api_capture did not already load into the server with rew_api_get_measurement (measurement_uuid) before analysis; the analysis tools then accept that UUID or the returned measurement_id
 - Keep track of recommendations from the optimization tool results (the recommendations:// resource is not implemented and returns empty placeholders)
+- If I want to continue later, offer the room notebook (rew_notebook)
 
 ### Scientific Method
 - Make ONE recommendation at a time

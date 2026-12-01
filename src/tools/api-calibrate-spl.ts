@@ -10,6 +10,7 @@ import { getActiveApiClient } from './api-connect.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
 import { tuiEventBus } from '../events/index.js';
+import { splReadingError } from './api-spl-meter.js';
 import {
   LevelCapError,
   assertLevelWithinCap,
@@ -22,6 +23,9 @@ import {
 
 /** The pink-noise level calibration plays at, in dBFS. */
 export const CALIBRATION_LEVEL_DBFS = -20;
+
+/** The most one check advises raising the volume, dB: a reading that is wrong must not cost a speaker. */
+const MAX_RAISE_PER_STEP_DB = 10;
 
 // Input schema
 export const ApiCalibrateSPLInputSchema = z.object({
@@ -196,20 +200,26 @@ export async function executeApiCalibrateSPL(input: ApiCalibrateSPLInput): Promi
         // Step 1: Read SPL meter
         const levels = await client.getSPLMeterLevels(validated.meter_id);
 
-        if (!levels) {
+        const unread = splReadingError(
+          levels,
+          validated.meter_id,
+          `Start calibration with action: start (it plays pink noise and starts SPL meter ${validated.meter_id}), wait a few seconds, then check again`
+        );
+        if (unread) return unread;
+
+        // Without the pink noise the reading is the room, not the monitors' level
+        let playing: boolean | undefined;
+        try {
+          playing = (await client.getGeneratorStatus()).playing;
+        } catch {
+          playing = undefined;
+        }
+        if (playing === false) {
           return {
-            status: 'success',
-            data: {
-              action: 'check',
-              success: false,
-              message: 'Failed to read SPL meter. Ensure calibration was started with action: start.',
-              calibration_status: {
-                target_spl: validated.target_spl,
-                within_tolerance: false,
-                tolerance_db: validated.tolerance_db,
-                weighting: validated.weighting
-              }
-            }
+            status: 'error',
+            error_type: 'no_test_signal',
+            message: `REW's generator is not playing, so the ${levels.spl.toFixed(1)} dB reading is not the monitors' level and gives no advice on their volume.`,
+            suggestion: 'Start calibration with action: start, wait a few seconds, then check again'
           };
         }
 
@@ -224,10 +234,17 @@ export async function executeApiCalibrateSPL(input: ApiCalibrateSPLInput): Promi
         let guidance: string;
         if (withinTolerance) {
           guidance = `Target achieved! Current level is within tolerance (${currentSPL.toFixed(1)} dB${levels.weighting}). Use action: stop to end calibration.`;
+        } else if (adjustment > MAX_RAISE_PER_STEP_DB) {
+          guidance = `Too quiet: ${adjustment.toFixed(1)} dB below the target. Increase monitor volume by ${MAX_RAISE_PER_STEP_DB} dB at most, then check again. ` +
+            'If the reading does not follow the volume, check the routing and the microphone before raising it further.';
         } else if (adjustment > 0) {
           guidance = `Too quiet. Increase monitor volume by approximately ${Math.abs(adjustment).toFixed(1)} dB, then check again.`;
         } else {
           guidance = `Too loud. Decrease monitor volume by approximately ${Math.abs(adjustment).toFixed(1)} dB, then check again.`;
+        }
+
+        if (playing === undefined) {
+          guidance += ' REW did not say whether its generator is playing: make sure the pink noise is audible before changing the volume.';
         }
 
         const calibrationStatus = {

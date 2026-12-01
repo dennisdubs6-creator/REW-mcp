@@ -12,10 +12,12 @@ import {
   calculateTopt,
   calculateRT60Full,
   analyzeDecayCurve,
+  calculateClarityMetrics,
   getTargetRT60,
   assessRT60Quality
 } from './decay.js';
 import type { ImpulseResponseData } from '../types/index.js';
+import { createSeededRandom } from '../test-support/prng.js';
 
 // Helper to create test impulse response
 function createTestIR(
@@ -215,6 +217,82 @@ describe('Decay Analysis', () => {
         expect(curve.noise_floor.level_db).toBeLessThan(-68);
       }
       expect(curve.schroeder.energy_db[curve.schroeder.energy_db.length - 1]).toBeCloseTo(-curve.usable_decay_db, 6);
+    });
+  });
+
+  describe('calculateClarityMetrics', () => {
+    const FS = 48000;
+    /** A noise-like decay over 4 s after a unit direct sound, with a stationary noise floor (dB re the direct sound). */
+    function room(t60Seconds: number, noiseDb: number | null, seconds = 4): ImpulseResponseData {
+      const { gaussian } = createSeededRandom(7);
+      const k = Math.log(1000) / (t60Seconds * FS);
+      const noise = noiseDb === null ? 0 : Math.pow(10, noiseDb / 20);
+      const samples = Array.from({ length: seconds * FS }, (_, i) => {
+        const decay = i === 0 ? 1 : 0.3 * gaussian() * Math.exp(-k * i);
+        return decay + noise * gaussian();
+      });
+      return { samples, sample_rate_hz: FS, peak_index: 0, start_time_s: 0, duration_s: seconds };
+    }
+    /** Early to late energy of the noise-free room, dB. */
+    function trueClarity(ir: ImpulseResponseData, ms: number): number {
+      const boundary = Math.floor((ms / 1000) * FS);
+      let early = 0;
+      let late = 0;
+      ir.samples.forEach((v, i) => { if (i < boundary) early += v * v; else late += v * v; });
+      return 10 * Math.log10(early / late);
+    }
+
+    it.each([
+      [0.15, -45],
+      [0.3, -50],
+      [0.3, -40],
+      [0.5, -40]
+    ])('reads a %s s room with noise at %s dB as it reads without the noise', (t60, noiseDb) => {
+      const clean = room(t60, null);
+      const noisy = calculateClarityMetrics(room(t60, noiseDb));
+
+      if (noisy.status !== 'measured') throw new Error(noisy.reason);
+      expect(Math.abs(noisy.c50_db - trueClarity(clean, 50))).toBeLessThan(0.5);
+      const d50 = 100 / (1 + Math.pow(10, -trueClarity(clean, 50) / 10));
+      expect(Math.abs(noisy.d50_percent - d50)).toBeLessThan(2);
+      expect(noisy.assessment).toMatch(/^Excellent|^Good/);
+    });
+
+    it('gives C80 when the decay is still well above the noise at 80 ms, and says so when it is not', () => {
+      const measured = calculateClarityMetrics(room(0.3, -50));
+      if (measured.status !== 'measured') throw new Error(measured.reason);
+      expect(typeof measured.c80_db).toBe('number');
+      expect(Math.abs((measured.c80_db as number) - trueClarity(room(0.3, null), 80))).toBeLessThan(0.5);
+
+      const dry = calculateClarityMetrics(room(0.15, -45));
+      if (dry.status !== 'measured') throw new Error(dry.reason);
+      expect(dry.c80_db).toMatchObject({ status: 'not_measurable', reason: expect.stringContaining('80 ms') });
+    });
+
+    it('is not measurable when no decay stands above the noise', () => {
+      expect(calculateClarityMetrics(room(0.3, -20))).toMatchObject({ status: 'not_measurable' });
+    });
+
+    it('is not measurable when the decay meets the noise before 50 ms', () => {
+      expect(calculateClarityMetrics(room(0.06, -50))).toMatchObject({
+        status: 'not_measurable',
+        reason: expect.stringContaining('50 ms')
+      });
+    });
+
+    it('is not measurable for a response that ends before 50 ms', () => {
+      expect(calculateClarityMetrics(room(0.5, null, 0.04)).status).toBe('not_measurable');
+    });
+
+    it('is not measurable, not a number, for an empty response or a peak outside it', () => {
+      const ir = room(0.3, null);
+      expect(calculateClarityMetrics({ ...ir, samples: [] }).status).toBe('not_measurable');
+      expect(calculateClarityMetrics({ ...ir, peak_index: ir.samples.length + 10 }).status).toBe('not_measurable');
+    });
+
+    it('counts from the first sample when the peak index is negative', () => {
+      const ir = room(0.3, -50);
+      expect(calculateClarityMetrics({ ...ir, peak_index: -100 })).toEqual(calculateClarityMetrics(ir));
     });
   });
 

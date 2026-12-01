@@ -101,11 +101,11 @@ export interface WorkflowMeasurementIngestedPayload {
   measurement_id: string;
   summary: {
     data_type: string;
-    frequency_range_hz: [number, number];
+    frequency_range_hz: [number, number] | null;
     data_points: number;
     has_phase_data: boolean;
     has_impulse_data: boolean;
-    overall_level_db: number;
+    overall_level_db: number | null;
   };
   quick_stats: {
     bass_avg_db: number;
@@ -114,7 +114,7 @@ export interface WorkflowMeasurementIngestedPayload {
     range_20_200hz_db: number;
     range_200_2000hz_db: number;
     range_2000_20000hz_db: number;
-  };
+  } | { status: 'not_measured'; reason: string };
   data_quality: {
     confidence: Confidence;
     warnings: Array<{

@@ -35,7 +35,7 @@
  * - `no_frequency_response`: the measurement has no frequency response to correlate with;
  * - `glm_post_only`: GLM interpreted from the post-GLM measurement alone;
  * - `band_limited_reflection_search`: early arrivals of a band-limited IR cannot be separated;
- * - `reflection_source_unconfirmed`: reflecting surfaces guessed from path length alone;
+ * - `reflection_source_unconfirmed`: reflecting surfaces not identified, since path length alone cannot;
  * - `geometry_predicted`: causes graded from speaker and listener positions in an idealised rectangular room;
  * - `proxy_metric`: the change was validated on a stand-in metric;
  * - `partial_comparison`: only part of what was given was compared;

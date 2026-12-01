@@ -11,6 +11,9 @@ import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
 import { SWEEP_MEASURE_COMMAND, type REWClientLike, type SweepConfig } from '../api/schemas.js';
 import { tuiEventBus } from '../events/index.js';
+import type { REWApiClient, SPLMeterLevels } from '../api/rew-client.js';
+import { splReadingError } from './api-spl-meter.js';
+import { compareSweepsInRew, type SweepComparison } from './api-capture.js';
 import {
   LevelCapError,
   MAX_LEVEL_ENV,
@@ -74,7 +77,7 @@ export const ApiMeasureWorkflowInputSchema = z.object({
         .describe('Accepted but not applied: each sweep plays on the output channel selected in REW'),
       notes: z.string().optional()
     })).optional()
-      .describe('List of measurements to perform'),
+      .describe('List of measurements to perform (default: two sweeps, "Sweep 1" and "Sweep 2"). An entry that says left and one that says right are compared, and the later one is not completed when they look like the same speaker'),
     delay_between_ms: z.number().default(2000)
       .describe('Delay between measurements in ms')
   }).optional()
@@ -118,7 +121,10 @@ export interface ApiMeasureWorkflowResult {
   levels?: {
     input_level_db?: number;
     output_level_dbfs?: number;
+    /** The measured SPL plus the level change made; not measured again at the new level. */
     estimated_spl_db?: number;
+    /** calibrate_level: whether the level the target needs was within the limits, so `estimated_spl_db` is the target. */
+    target_reached?: boolean;
     clipping: boolean;
     too_low: boolean;
     recommendation?: string;
@@ -464,7 +470,8 @@ async function calibrateLevel(
   const output = await describeOutput(client);
 
   let recommendation: string;
-  let measuredSpl: number | undefined;
+  let estimatedSpl: number;
+  let targetReached: boolean;
   const playStarted = Date.now();
 
   try {
@@ -474,40 +481,32 @@ async function calibrateLevel(
     // Wait a moment for levels to stabilize
     await new Promise(resolve => setTimeout(resolve, 1000));
 
-    // Try to read SPL meter (handle 404/NOT_FOUND gracefully if meter isn't running)
-    let splLevels: { spl?: number; leq?: number; sel?: number } | undefined;
-    try {
-      splLevels = await client.getSPLMeterLevels(1) as { spl?: number; leq?: number; sel?: number } | undefined;
-    } catch (err) {
-      if (err instanceof REWApiError && err.code === 'NOT_FOUND') {
-        splLevels = undefined;
-      } else {
-        throw err;
-      }
-    }
+    // A stopped meter answers too, so a level is sent only from a real reading
+    const splLevels = await client.getSPLMeterLevels(1) as Partial<SPLMeterLevels> | null | undefined;
+    const unread = splReadingError(
+      splLevels,
+      1,
+      'Start the meter with rew_api_spl_meter action: start, then run calibrate_level again'
+    );
+    if (unread) return unread;
 
-    if (splLevels && splLevels.spl !== undefined) {
-      const currentSPL = splLevels.spl;
-      measuredSpl = currentSPL;
-      const adjustment = targetSPL - currentSPL;
-      // Never above the cap: a target the cap does not reach is reported, not chased
-      const wanted = currentLevel + adjustment;
-      const newLevel = Math.max(-60, Math.min(cap, wanted));
+    const currentSPL = splLevels!.spl!;
+    // Never above the cap: a target the cap does not reach is reported, not chased
+    const wanted = currentLevel + (targetSPL - currentSPL);
+    const newLevel = Math.max(-60, Math.min(cap, wanted));
+    targetReached = newLevel === wanted;
+    estimatedSpl = currentSPL + (newLevel - currentLevel);
 
-      await client.setGeneratorLevel(newLevel, 'dBFS');
+    await client.setGeneratorLevel(newLevel, 'dBFS');
 
-      recommendation = `Adjusted from ${currentLevel} to ${newLevel} dBFS. ` +
-        `Current SPL: ${currentSPL.toFixed(1)} dB, Target: ${targetSPL} dB` +
-        (wanted > cap
-          ? `. The target needs about ${wanted.toFixed(1)} dBFS, above this server's cap of ${cap} dBFS ` +
-            `(${MAX_LEVEL_ENV} raises it); raise the monitor gain instead.`
-          : '');
+    recommendation = `Adjusted from ${currentLevel} to ${newLevel} dBFS. ` +
+      `Current SPL: ${currentSPL.toFixed(1)} dB, Target: ${targetSPL} dB` +
+      (wanted > cap
+        ? `. The target needs about ${wanted.toFixed(1)} dBFS, above this server's cap of ${cap} dBFS ` +
+          `(${MAX_LEVEL_ENV} raises it); raise the monitor gain instead.`
+        : '');
 
-      currentLevel = newLevel;
-    } else {
-      recommendation = `SPL meter not running. Start it with rew_api_spl_meter first, ` +
-        `then manually adjust level to achieve ${targetSPL} dB SPL.`;
-    }
+    currentLevel = newLevel;
   } finally {
     // Always stop generator even if an error occurred
     await client.executeGeneratorCommand('Stop');
@@ -518,10 +517,13 @@ async function calibrateLevel(
     data: {
       action: 'calibrate_level',
       success: true,
-      message: `Level calibration for ${targetSPL} dB SPL target`,
+      message: targetReached
+        ? `Level calibration for ${targetSPL} dB SPL target`
+        : `Level calibration for ${targetSPL} dB SPL target: target not reached, about ${estimatedSpl.toFixed(1)} dB SPL expected at ${currentLevel} dBFS`,
       levels: {
         output_level_dbfs: currentLevel,
-        estimated_spl_db: measuredSpl !== undefined ? targetSPL : undefined,
+        estimated_spl_db: estimatedSpl,
+        target_reached: targetReached,
         clipping: currentLevel > -3,
         too_low: currentLevel < -30,
         recommendation
@@ -668,18 +670,59 @@ async function executeMeasurement(
   };
 }
 
+/** A sweep of the sequence whose measurement in REW is known. */
+interface CompletedSweep {
+  uuid: string;
+  name: string;
+  channel?: 'left' | 'right' | 'both';
+}
+
+function uuidsOf(list: unknown[] | null | undefined): string[] {
+  return (list ?? [])
+    .map(m => (m as { uuid?: unknown } | null)?.uuid)
+    .filter((uuid): uuid is string => typeof uuid === 'string');
+}
+
+/**
+ * Whether a sweep looks like an earlier one of the sequence. A declared left
+ * and right must be different speakers; other sweeps may be repeats on purpose,
+ * so they only get a warning.
+ */
+async function sameSpeakerCheck(
+  client: Partial<Pick<REWApiClient, 'getFrequencyResponse'>>,
+  sweep: CompletedSweep,
+  earlier: CompletedSweep[]
+): Promise<{ failed: boolean; warning?: string }> {
+  const opposite = sweep.channel === 'left' ? 'right' : sweep.channel === 'right' ? 'left' : undefined;
+  const declared = opposite && [...earlier].reverse().find(e => e.channel === opposite);
+  const other = declared ?? earlier.at(-1);
+  if (!other) return { failed: false };
+
+  const comparison: SweepComparison = await compareSweepsInRew(client, sweep.uuid, other.uuid);
+  if (comparison.status === 'different') return { failed: false };
+  if (comparison.status === 'not_compared') {
+    return {
+      failed: false,
+      warning: declared && `Not checked that "${sweep.name}" and "${other.name}" are different speakers: ${comparison.reason}.`
+    };
+  }
+  const identical = `"${sweep.name}" is nearly identical to "${other.name}" (their difference scatters by only ${comparison.std_dev_db.toFixed(2)} dB)`;
+  return declared
+    ? { failed: true, warning: `${identical}, so the same speaker may have played twice. It is not counted as ${sweep.channel}.` }
+    : { failed: false, warning: `${identical}: one output measured twice. If they were meant to be different speakers, the output was not switched.` };
+}
+
 /**
  * Execute a sequence of measurements
  */
 async function executeMeasurementSequence(
-  client: REWClientLike,
+  client: REWClientLike & Partial<Pick<REWApiClient, 'getFrequencyResponse'>>,
   measurementOptions?: ApiMeasureWorkflowInput['measurement'],
   sequenceOptions?: ApiMeasureWorkflowInput['sequence']
 ): Promise<ToolResponse<ApiMeasureWorkflowResult>> {
-  const measurements = sequenceOptions?.measurements || [
-    { name: 'Left Speaker', output_channel: 'left' as const },
-    { name: 'Right Speaker', output_channel: 'right' as const }
-  ];
+  // Nothing here sets REW's output, so the default names no speaker
+  const measurements: NonNullable<NonNullable<ApiMeasureWorkflowInput['sequence']>['measurements']> =
+    sequenceOptions?.measurements || [{ name: 'Sweep 1' }, { name: 'Sweep 2' }];
 
   const delay = sequenceOptions?.delay_between_ms || 2000;
   const results: MeasurementResult[] = [];
@@ -690,6 +733,8 @@ async function executeMeasurementSequence(
     assertLevelWithinCap(measurementOptions.level_dbfs, 'measurement sweep level');
   }
   let playback: Playback | undefined;
+  let played = false;
+  const completed: CompletedSweep[] = [];
 
   // Ensure blocking mode
   await client.setBlockingMode(true);
@@ -697,9 +742,8 @@ async function executeMeasurementSequence(
   for (let i = 0; i < measurements.length; i++) {
     const meas = measurements[i];
 
-    // Get count before
-    const beforeMeasurements = await client.listMeasurements();
-    const beforeCount = beforeMeasurements?.length || 0;
+    // What REW already holds, so the new measurement can be told from it
+    const knownUuids = new Set(uuidsOf(await client.listMeasurements()));
 
     // Apply measurement level if specified
     if (measurementOptions?.level_dbfs !== undefined) {
@@ -739,24 +783,49 @@ async function executeMeasurementSequence(
         break; // Stop sequence if Pro required
       }
       
+      // REW did not answer in time; the sweep it was asked for may well have played
+      if (result.status === 408) played = true;
       results.push({
         success: false,
         name: meas.name,
         error: `HTTP ${result.status}`,
         duration_ms: duration
       });
-      continue;
+      warnings.push(
+        `"${meas.name}" failed (HTTP ${result.status}${result.message ? `, ${result.message}` : ''}). REW may still be playing ` +
+        'its sweep: check REW before measuring again.'
+      );
+      break; // The next sweep never starts over one that may still be playing
+    }
+    played = true;
+
+    // A sweep is completed when exactly one new measurement is in REW
+    const added = uuidsOf(await client.listMeasurements()).filter(uuid => !knownUuids.has(uuid));
+    if (added.length !== 1) {
+      results.push({
+        success: false,
+        name: meas.name,
+        error: added.length === 0 ? 'NO_NEW_MEASUREMENT' : 'AMBIGUOUS_MEASUREMENT',
+        duration_ms: duration
+      });
+      warnings.push(added.length === 0
+        ? `REW accepted the sweep for "${meas.name}" but no new measurement appeared. REW may still be playing it, or it was cancelled or clipped: check REW before measuring again.`
+        : `${added.length} new measurements appeared in REW (${added.join(', ')}), so which one is "${meas.name}" is not known.`);
+      break;
+    }
+    const sweep: CompletedSweep = { uuid: added[0], name: meas.name, channel: meas.output_channel };
+
+    const twin = await sameSpeakerCheck(client, sweep, completed);
+    if (twin.warning) warnings.push(twin.warning);
+    if (twin.failed) {
+      results.push({ success: false, uuid: sweep.uuid, name: meas.name, error: 'SAME_SPEAKER_SUSPECTED', duration_ms: duration });
+      break;
     }
 
-    // Get the new measurement UUID
-    const afterMeasurements = await client.listMeasurements();
-    const afterCount = afterMeasurements?.length || 0;
-
-    const newMeas = afterCount > beforeCount ? (afterMeasurements[afterCount - 1] as { uuid?: string }) : null;
-
+    completed.push(sweep);
     results.push({
       success: true,
-      uuid: newMeas?.uuid,
+      uuid: sweep.uuid,
       name: meas.name,
       duration_ms: duration
     });
@@ -768,6 +837,15 @@ async function executeMeasurementSequence(
   }
 
   const successful = results.filter(r => r.success).length;
+  if (results.length < measurements.length) {
+    warnings.push(`The sequence stopped: ${measurements.length - results.length} of ${measurements.length} sweeps not started.`);
+  }
+  if (played && measurements.length > 1) {
+    warnings.push(
+      "This tool does not switch REW's output: every sweep played on the output selected in REW at the time. " +
+      'To measure another speaker, switch the output in REW (or route only that speaker), then measure it.'
+    );
+  }
 
   return {
     status: 'success',
@@ -777,8 +855,8 @@ async function executeMeasurementSequence(
       message: `Completed ${successful}/${measurements.length} measurements`,
       measurements: results,
       warnings: warnings.length > 0 ? warnings : undefined,
-      // Only a sweep REW accepted played anything
-      playback: successful > 0 ? playback : undefined
+      // Only a sweep REW accepted, or did not answer about in time, can have played
+      playback: played ? playback : undefined
     }
   };
 }

@@ -15,6 +15,7 @@ import {
   createCustomCurve
 } from './target-curves.js';
 import type { FrequencyResponseData } from '../types/index.js';
+import type { TargetDeviationResult } from './target-curves.js';
 
 // Helper to create test frequency response
 function createTestFR(
@@ -298,6 +299,57 @@ describe('Target Curve Analysis', () => {
         expect(deviation.frequency_hz).toBeGreaterThanOrEqual(100);
         expect(deviation.frequency_hz).toBeLessThanOrEqual(10000);
       }
+    });
+  });
+
+  describe('grading', () => {
+    const logGrid = (low: number, high: number, perOctave: number): number[] => {
+      const out: number[] = [];
+      for (let f = low; f <= high * 1.0001; f *= Math.pow(2, 1 / perOctave)) out.push(f);
+      return out;
+    };
+    function evaluated(freqs: number[], level: (f: number) => number): TargetDeviationResult {
+      const result = calculateTargetDeviation(createTestFR(freqs, freqs.map(level)), FLAT_CURVE);
+      if (result.status !== 'evaluated') throw new Error(result.reason);
+      return result;
+    }
+
+    it('does not call ±12 dB swings that cancel on average excellent', () => {
+      const result = evaluated(logGrid(20, 20000, 48), f => (f < 200 ? 12 * Math.sin(2 * Math.PI * Math.log2(f / 20) * 2) : 0));
+
+      for (const name of ['Sub-Bass', 'Bass']) {
+        const band = result.by_band.find(b => b.band_name === name)!;
+        expect(Math.abs(band.average_deviation_db)).toBeLessThan(3);
+        expect(band.max_deviation_db).toBeGreaterThan(11);
+        expect(band.assessment).toBe('poor');
+      }
+      expect(result.by_band.find(b => b.band_name === 'Mid')!.assessment).toBe('excellent');
+      expect(result.overall_grade).toBe('poor');
+    });
+
+    it('grades the same shelf the same on a linear and a log grid', () => {
+      const shelf = (f: number): number => 9 / (1 + Math.pow(f / 150, 6));
+      const linear: number[] = [];
+      for (let f = 20; f <= 20000; f += 2) linear.push(f);
+
+      const onLinear = evaluated(linear, shelf);
+      const onLog = evaluated(logGrid(20, 20000, 48), shelf);
+
+      expect(onLinear.overall_grade).toBe(onLog.overall_grade);
+      expect(onLinear.by_band.map(b => b.assessment)).toEqual(onLog.by_band.map(b => b.assessment));
+    });
+
+    it.each([
+      [2, 'excellent'],
+      [4, 'good'],
+      [6, 'acceptable'],
+      [10, 'needs_work'],
+      [10.1, 'poor']
+    ])('grades a largest deviation of %s dB as %s, in the band and overall', (db, grade) => {
+      const result = evaluated(logGrid(20, 20000, 24), f => (f < 60 ? db : 0));
+
+      expect(result.by_band[0].assessment).toBe(grade);
+      expect(result.overall_grade).toBe(grade);
     });
   });
 

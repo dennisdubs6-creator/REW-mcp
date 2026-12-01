@@ -41,7 +41,8 @@ describe('ticket 14: rew_compare_to_target', () => {
     expect(bands.length).toBe(6);
     for (const band of bands) {
       expect(Math.abs(band.average_deviation_db)).toBeLessThan(1);
-      expect(['excellent', 'good']).toContain(band.assessment);
+      // The notch sets the grade of the band it is in, and of no other
+      if (band.band_name !== 'Mid') expect(band.assessment).toBe('excellent');
     }
     // Mean over 500 Hz - 2 kHz: the notch moves the alignment by its share of the band only
     expect(Math.abs(out.alignment_offset_db + 75)).toBeLessThan(1);

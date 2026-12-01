@@ -17,6 +17,16 @@ vi.mock('./api-connect.js', () => ({
 import { getActiveApiClient } from './api-connect.js';
 const mockGetActiveApiClient = vi.mocked(getActiveApiClient);
 
+/** A response with a point every 1/24 octave; `seed` changes its shape, as another speaker's place in the room does. */
+function response(seed: number) {
+  const frequencies_hz = Array.from({ length: 200 }, (_, i) => 50 * 2 ** (i / 24));
+  return {
+    frequencies_hz,
+    spl_db: frequencies_hz.map(f => 75 + 4 * Math.sin(seed * Math.log2(f) * 5)),
+    phase_degrees: frequencies_hz.map(() => 0)
+  };
+}
+
 describe('executeApiMeasureWorkflow', () => {
   // Comprehensive mock REW client
   const mockClient = {
@@ -42,7 +52,8 @@ describe('executeApiMeasureWorkflow', () => {
     setMeasureNotes: vi.fn(),
     setSweepConfig: vi.fn(),
     getSPLMeterLevels: vi.fn(),
-    getGeneratorLevel: vi.fn()
+    getGeneratorLevel: vi.fn(),
+    getFrequencyResponse: vi.fn()
   };
 
   beforeEach(() => {
@@ -50,6 +61,7 @@ describe('executeApiMeasureWorkflow', () => {
     // Every audible action reads back the level REW will play at (ticket cf-17)
     mockClient.getMeasureLevel.mockResolvedValue({ level: -12, value: -12, unit: 'dBFS' });
     mockClient.getGeneratorLevel.mockResolvedValue({ level: -12, value: -12, unit: 'dBFS' });
+    mockClient.getFrequencyResponse.mockRejectedValue(new Error('not available'));
     vi.useFakeTimers();
   });
 
@@ -614,6 +626,8 @@ describe('executeApiMeasureWorkflow', () => {
       expect(result.data?.levels?.recommendation).toContain('Adjusted from -20 to -15');
       expect(result.data?.levels?.recommendation).toContain('Current SPL: 70.0 dB');
       expect(result.data?.levels?.recommendation).toContain('Target: 75 dB');
+      expect(result.data?.levels?.estimated_spl_db).toBe(75);
+      expect(result.data?.levels?.target_reached).toBe(true);
     });
 
     it('should clamp adjustment to -60 dBFS minimum', async () => {
@@ -658,13 +672,21 @@ describe('executeApiMeasureWorkflow', () => {
       expect(mockClient.setGeneratorLevel).toHaveBeenCalledWith(-12, 'dBFS');
       expect(mockClient.setGeneratorLevel).not.toHaveBeenCalledWith(0, 'dBFS');
       expect(result.data?.levels?.recommendation).toContain('above this server\'s cap of -12 dBFS');
+      // 8 dB was added to a measured 50 dB: the 75 dB target is not claimed
+      expect(result.data?.levels?.estimated_spl_db).toBe(58);
+      expect(result.data?.levels?.target_reached).toBe(false);
+      expect(result.data?.message).toContain('not reached');
     });
 
-    it('should handle missing SPL meter gracefully', async () => {
+    it.each([
+      ['nothing', null],
+      ['a stopped meter', { spl: -180, leq: -180, sel: -180, weighting: 'Z', filter: 'Slow', elapsed_time_s: 0 }],
+      ['no reading', { spl: NaN, leq: NaN, sel: NaN, weighting: '', filter: '' }]
+    ])('sends no new level on %s and says to start the meter', async (_label, levels) => {
       mockClient.setGeneratorSignal.mockResolvedValue(true);
       mockClient.setGeneratorLevel.mockResolvedValue(true);
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
-      mockClient.getSPLMeterLevels.mockResolvedValue(null);
+      mockClient.getSPLMeterLevels.mockResolvedValue(levels);
 
       const promise = executeApiMeasureWorkflow({
         action: 'calibrate_level',
@@ -677,8 +699,12 @@ describe('executeApiMeasureWorkflow', () => {
 
       const result = await promise;
 
-      expect(result.data?.levels?.recommendation).toContain('SPL meter not running');
-      expect(result.data?.levels?.recommendation).toContain('rew_api_spl_meter');
+      expect(result.status).toBe('error');
+      expect(result.error_type).toBe('no_spl_reading');
+      expect(result.suggestion).toContain('rew_api_spl_meter');
+      // Only the start level was ever sent, and the pink noise was stopped
+      expect(mockClient.setGeneratorLevel.mock.calls).toEqual([[-20, 'dBFS']]);
+      expect(mockClient.executeGeneratorCommand).toHaveBeenLastCalledWith('Stop');
     });
 
     it('should stop generator after calibration', async () => {
@@ -702,7 +728,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setGeneratorSignal.mockResolvedValue(true);
       mockClient.setGeneratorLevel.mockResolvedValue(true);
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
-      mockClient.getSPLMeterLevels.mockResolvedValue(null);
+      mockClient.getSPLMeterLevels.mockResolvedValue({ spl: 70, leq: 69, sel: 71 });
 
       const promise = executeApiMeasureWorkflow({
         action: 'calibrate_level'
@@ -712,7 +738,7 @@ describe('executeApiMeasureWorkflow', () => {
 
       const result = await promise;
 
-      expect(result.data?.levels?.recommendation).toContain('75 dB SPL');
+      expect(result.data?.levels?.recommendation).toContain('Target: 75 dB');
     });
   });
 
@@ -870,31 +896,153 @@ describe('executeApiMeasureWorkflow', () => {
       mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
-    it('should use default L/R sequence when not provided', async () => {
-      mockClient.listMeasurements.mockResolvedValue([]);
+    /** REW keeps every accepted sweep as a new measurement, u1, u2, … */
+    function rewKeepsSweeps() {
+      const kept: { uuid: string; title: string }[] = [];
+      mockClient.listMeasurements.mockImplementation(async () => [...kept]);
+      mockClient.executeMeasureCommand.mockImplementation(async () => {
+        kept.push({ uuid: `u${kept.length + 1}`, title: `REW ${kept.length + 1}` });
+        return { success: true, status: 200 };
+      });
+      mockClient.setBlockingMode.mockResolvedValue(true);
+      mockClient.setMeasureNotes.mockResolvedValue(true);
+    }
+
+    async function runSequence(sequence?: Parameters<typeof executeApiMeasureWorkflow>[0]['sequence']) {
+      const promise = executeApiMeasureWorkflow({ action: 'measure_sequence', sequence });
+      await vi.advanceTimersByTimeAsync(10000);
+      return promise;
+    }
+
+    const LEFT_RIGHT = {
+      measurements: [
+        { name: 'L', output_channel: 'left' as const },
+        { name: 'R', output_channel: 'right' as const }
+      ],
+      delay_between_ms: 1000
+    };
+
+    it('names no speaker when the caller names none', async () => {
+      rewKeepsSweeps();
+
+      const result = await runSequence();
+
+      const names = mockClient.setMeasureNotes.mock.calls.map(c => c[0]);
+      expect(names).toEqual(['Sweep 1', 'Sweep 2']);
+      expect(JSON.stringify(result.data?.measurements)).not.toMatch(/left|right/i);
+    });
+
+    it('says the sweeps played on one output and to switch it for another speaker', async () => {
+      rewKeepsSweeps();
+
+      const result = await runSequence();
+
+      expect(result.data?.warnings?.join(' ')).toMatch(/does not switch REW's output/);
+    });
+
+    it('counts no sweep as completed when REW shows no new measurement, and stops', async () => {
+      mockClient.listMeasurements.mockResolvedValue([{ uuid: 'old' }]);
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.setMeasureNotes.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
 
-      const promise = executeApiMeasureWorkflow({
-        action: 'measure_sequence'
-      });
+      const result = await runSequence(LEFT_RIGHT);
 
-      await vi.advanceTimersByTimeAsync(2000);
+      expect(mockClient.executeMeasureCommand).toHaveBeenCalledTimes(1);
+      expect(result.data?.success).toBe(false);
+      expect(result.data?.message).toBe('Completed 0/2 measurements');
+      expect(result.data?.measurements).toMatchObject([{ success: false, name: 'L', error: 'NO_NEW_MEASUREMENT' }]);
+      // REW accepted the sweep, so it may have been heard
+      expect(result.data?.playback).toBeDefined();
+    });
 
-      const result = await promise;
+    it('identifies the new measurement by UUID, wherever REW lists it', async () => {
+      mockClient.listMeasurements
+        .mockResolvedValueOnce([{ uuid: 'old' }])
+        .mockResolvedValueOnce([{ uuid: 'new' }, { uuid: 'old' }]);
+      mockClient.setBlockingMode.mockResolvedValue(true);
+      mockClient.setMeasureNotes.mockResolvedValue(true);
+      mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
 
-      expect(mockClient.setMeasureNotes).toHaveBeenCalledWith('Left Speaker');
-      expect(mockClient.setMeasureNotes).toHaveBeenCalledWith('Right Speaker');
-      expect(result.data?.measurements).toHaveLength(2);
+      const result = await runSequence({ measurements: [{ name: 'M1' }], delay_between_ms: 1000 });
+
+      expect(result.data?.measurements?.[0]).toMatchObject({ success: true, uuid: 'new' });
+    });
+
+    it('does not pick one of several new measurements', async () => {
+      mockClient.listMeasurements
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ uuid: 'a' }, { uuid: 'b' }]);
+      mockClient.setBlockingMode.mockResolvedValue(true);
+      mockClient.setMeasureNotes.mockResolvedValue(true);
+      mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
+
+      const result = await runSequence(LEFT_RIGHT);
+
+      expect(result.data?.success).toBe(false);
+      expect(result.data?.measurements).toHaveLength(1);
+      expect(result.data?.measurements?.[0].error).toBe('AMBIGUOUS_MEASUREMENT');
+      expect(result.data?.measurements?.[0].uuid).toBeUndefined();
+    });
+
+    it('starts no further sweep after one timed out, because it may still be playing', async () => {
+      mockClient.listMeasurements.mockResolvedValue([]);
+      mockClient.setBlockingMode.mockResolvedValue(true);
+      mockClient.setMeasureNotes.mockResolvedValue(true);
+      // What the client reports when REW did not answer in time
+      mockClient.executeMeasureCommand.mockResolvedValue({ success: false, status: 408, message: 'Request timeout' });
+
+      const result = await runSequence(LEFT_RIGHT);
+
+      expect(mockClient.executeMeasureCommand).toHaveBeenCalledTimes(1);
+      expect(result.data?.success).toBe(false);
+      expect(result.data?.warnings?.join(' ')).toMatch(/may still be playing/);
+      expect(result.data?.playback).toBeDefined();
+    });
+
+    it('does not complete a right sweep that is nearly identical to the left', async () => {
+      rewKeepsSweeps();
+      mockClient.getFrequencyResponse.mockResolvedValue(response(1));
+
+      const result = await runSequence(LEFT_RIGHT);
+
+      expect(result.data?.success).toBe(false);
+      expect(result.data?.message).toBe('Completed 1/2 measurements');
+      expect(result.data?.measurements?.[1]).toMatchObject({ success: false, uuid: 'u2', error: 'SAME_SPEAKER_SUSPECTED' });
+    });
+
+    it('completes a right sweep that differs from the left', async () => {
+      rewKeepsSweeps();
+      mockClient.getFrequencyResponse.mockImplementation(async (uuid: string) => response(uuid === 'u1' ? 1 : 2));
+
+      const result = await runSequence(LEFT_RIGHT);
+
+      expect(result.data?.success).toBe(true);
+      expect(result.data?.message).toBe('Completed 2/2 measurements');
+    });
+
+    it('says when a left and a right could not be compared', async () => {
+      rewKeepsSweeps();
+
+      const result = await runSequence(LEFT_RIGHT);
+
+      expect(result.data?.success).toBe(true);
+      expect(result.data?.warnings?.join(' ')).toMatch(/not checked that "R" and "L" are different speakers/i);
+    });
+
+    it('warns about two nearly identical sweeps that declare no channel', async () => {
+      rewKeepsSweeps();
+      mockClient.getFrequencyResponse.mockResolvedValue(response(1));
+
+      const result = await runSequence({ measurements: [{ name: 'Left Speaker' }, { name: 'Right Speaker' }], delay_between_ms: 1000 });
+
+      expect(result.data?.success).toBe(true);
+      expect(result.data?.warnings?.join(' ')).toMatch(/"Right Speaker" is nearly identical to "Left Speaker"/);
     });
 
     it('should iterate through measurements with delay', async () => {
-      mockClient.listMeasurements.mockResolvedValue([]);
-      mockClient.setBlockingMode.mockResolvedValue(true);
-      mockClient.setMeasureNotes.mockResolvedValue(true);
+      rewKeepsSweeps();
       mockClient.setMeasureLevel.mockResolvedValue(true);
-      mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
 
       const promise = executeApiMeasureWorkflow({
         action: 'measure_sequence',
@@ -921,10 +1069,7 @@ describe('executeApiMeasureWorkflow', () => {
     });
 
     it('should set notes for each measurement', async () => {
-      mockClient.listMeasurements.mockResolvedValue([]);
-      mockClient.setBlockingMode.mockResolvedValue(true);
-      mockClient.setMeasureNotes.mockResolvedValue(true);
-      mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
+      rewKeepsSweeps();
 
       const promise = executeApiMeasureWorkflow({
         action: 'measure_sequence',
@@ -995,35 +1140,22 @@ describe('executeApiMeasureWorkflow', () => {
       expect(result.data?.measurements?.[1].uuid).toBe('uuid-2');
     });
 
-    it('should report partial success', async () => {
-      mockClient.listMeasurements.mockResolvedValue([]);
-      mockClient.setBlockingMode.mockResolvedValue(true);
-      mockClient.setMeasureNotes.mockResolvedValue(true);
+    it('should report partial success and stop at the failed sweep', async () => {
+      rewKeepsSweeps();
       mockClient.executeMeasureCommand
-        .mockResolvedValueOnce({ success: true, status: 200 })
-        .mockResolvedValueOnce({ success: false, status: 500 })
-        .mockResolvedValueOnce({ success: true, status: 200 });
+        .mockImplementationOnce(mockClient.executeMeasureCommand.getMockImplementation()!)
+        .mockResolvedValueOnce({ success: false, status: 500 });
 
-      const promise = executeApiMeasureWorkflow({
-        action: 'measure_sequence',
-        sequence: {
-          measurements: [
-            { name: 'M1' },
-            { name: 'M2' },
-            { name: 'M3' }
-          ]
-        }
-      });
+      const result = await runSequence({ measurements: [{ name: 'M1' }, { name: 'M2' }, { name: 'M3' }], delay_between_ms: 2000 });
 
-      await vi.advanceTimersByTimeAsync(4000);
-
-      const result = await promise;
-
+      expect(mockClient.executeMeasureCommand).toHaveBeenCalledTimes(2);
       expect(result.data?.success).toBe(false);
-      expect(result.data?.message).toBe('Completed 2/3 measurements');
-      expect(result.data?.measurements?.[0].success).toBe(true);
-      expect(result.data?.measurements?.[1].success).toBe(false);
-      expect(result.data?.measurements?.[2].success).toBe(true);
+      expect(result.data?.message).toBe('Completed 1/3 measurements');
+      expect(result.data?.measurements).toMatchObject([
+        { success: true, name: 'M1', uuid: 'u1' },
+        { success: false, name: 'M2', error: 'HTTP 500' }
+      ]);
+      expect(result.data?.warnings?.join(' ')).toContain('1 of 3 sweeps not started');
     });
   });
 

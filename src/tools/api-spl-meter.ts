@@ -9,6 +9,10 @@ import { z } from 'zod';
 import { getActiveApiClient } from './api-connect.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import type { ToolResponse } from '../types/index.js';
+import type { SPLMeterLevels } from '../api/rew-client.js';
+
+/** What REW reports for a level it has not measured, dB (a stopped meter reads this with an elapsed time of 0 s). */
+const REW_NO_LEVEL_DB = -180;
 
 // Input schema
 export const ApiSPLMeterInputSchema = z.object({
@@ -38,8 +42,9 @@ export interface ApiSPLMeterResult {
   meter_id: number;
   levels?: {
     spl_db: number;
-    leq_db: number;
-    sel_db: number;
+    /** Left out when REW reported none. */
+    leq_db?: number;
+    sel_db?: number;
     weighting: string;
     filter: string;
     elapsed_time_s?: number;
@@ -48,6 +53,32 @@ export interface ApiSPLMeterResult {
     mode?: string;
     weighting?: string;
     filter?: string;
+  };
+}
+
+function isMeasuredLevel(db: unknown): db is number {
+  return typeof db === 'number' && Number.isFinite(db) && db > REW_NO_LEVEL_DB;
+}
+
+/**
+ * The error for levels that hold no SPL reading, or undefined when they do.
+ * REW answers for a stopped meter with HTTP 200, -180 dB and an elapsed time of
+ * 0 s, so neither the status nor a number alone shows a reading.
+ */
+export function splReadingError(
+  levels: Partial<SPLMeterLevels> | null | undefined,
+  meterId: number,
+  suggestion: string
+): ToolResponse<never> | undefined {
+  if (levels && isMeasuredLevel(levels.spl) && levels.elapsed_time_s !== 0) return undefined;
+  const why = levels && (levels.elapsed_time_s === 0 || levels.spl === REW_NO_LEVEL_DB)
+    ? 'it is not running, or has not measured anything yet'
+    : 'REW reported no level';
+  return {
+    status: 'error',
+    error_type: 'no_spl_reading',
+    message: `No reading from SPL meter ${meterId}: ${why}. The sound level was not measured.`,
+    suggestion
   };
 }
 
@@ -111,17 +142,12 @@ export async function executeApiSPLMeter(input: ApiSPLMeterInput): Promise<ToolR
       case 'read': {
         const levels = await client.getSPLMeterLevels(meterId);
 
-        if (!levels) {
-          return {
-            status: 'success',
-            data: {
-              action: 'read',
-              success: false,
-              message: `Failed to read SPL meter ${meterId}. Meter may not be running.`,
-              meter_id: meterId
-            }
-          };
-        }
+        const unread = splReadingError(
+          levels,
+          meterId,
+          `Start the meter with rew_api_spl_meter action: start, meter_id: ${meterId}, wait a few seconds, then read again`
+        );
+        if (unread) return unread;
 
         return {
           status: 'success',
@@ -132,8 +158,8 @@ export async function executeApiSPLMeter(input: ApiSPLMeterInput): Promise<ToolR
             meter_id: meterId,
             levels: {
               spl_db: levels.spl,
-              leq_db: levels.leq,
-              sel_db: levels.sel,
+              ...(isMeasuredLevel(levels.leq) && { leq_db: levels.leq }),
+              ...(isMeasuredLevel(levels.sel) && { sel_db: levels.sel }),
               weighting: levels.weighting,
               filter: levels.filter,
               elapsed_time_s: levels.elapsed_time_s

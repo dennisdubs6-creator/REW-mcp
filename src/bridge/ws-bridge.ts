@@ -9,6 +9,7 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import { tuiEventBus } from '../events/index.js';
 import { getActiveApiClient } from '../tools/api-connect.js';
+import { bridgePortFromEnv } from './port.js';
 import type { TuiEvent, TuiEventMap, TuiEventType } from '../events/types.js';
 
 // ---------------------------------------------------------------------------
@@ -103,7 +104,7 @@ async function runHeartbeat(): Promise<void> {
  * each new client. Runs a periodic health-check heartbeat.
  */
 export function startBridge(options: BridgeOptions = {}): Promise<void> {
-  const port = options.port ?? parseInt(process.env.REW_TUI_PORT ?? '52380', 10);
+  const port = options.port ?? bridgePortFromEnv();
   const host = options.host ?? '127.0.0.1';
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 10_000;
 

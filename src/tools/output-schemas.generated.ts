@@ -33,19 +33,27 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
             ]
           },
           "frequency_range_hz": {
-            "type": "array",
-            "items": {
-              "anyOf": [
-                {
-                  "type": "number"
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
                 },
-                {
-                  "type": "number"
-                }
-              ]
-            },
-            "minItems": 2,
-            "maxItems": 2
+                "minItems": 2,
+                "maxItems": 2
+              }
+            ],
+            "description": "Null without a frequency response."
           },
           "data_points": {
             "type": "number"
@@ -60,7 +68,15 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
             "type": "boolean"
           },
           "overall_level_db": {
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "description": "Null without a frequency response."
           },
           "impulse_response": {
             "type": "object",
@@ -109,7 +125,27 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
         ]
       },
       "quick_stats": {
-        "$ref": "#/$defs/QuickStats"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/QuickStats"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "const": "not_measured"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "reason"
+            ]
+          }
+        ],
+        "description": "`not_measured` (no figure) without a frequency response."
       },
       "data_quality": {
         "$ref": "#/$defs/DataQuality"
@@ -2532,7 +2568,15 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
         ]
       },
       "clarity_metrics": {
-        "$ref": "#/$defs/ClarityMetrics"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/NotMeasurable"
+          },
+          {
+            "$ref": "#/$defs/ClarityMetrics"
+          }
+        ],
+        "description": "From the decay above the noise floor; not measurable when the response does not show enough of it."
       },
       "summary": {
         "type": "object",
@@ -2614,11 +2658,22 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
       "ClarityMetrics": {
         "type": "object",
         "properties": {
+          "status": {
+            "const": "measured"
+          },
           "c50_db": {
             "type": "number"
           },
           "c80_db": {
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "$ref": "#/$defs/NotMeasurable"
+              }
+            ],
+            "description": "Not measurable when the decay is too close to the noise at 80 ms; never below `c50_db`."
           },
           "d50_percent": {
             "type": "number"
@@ -2628,6 +2683,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           }
         },
         "required": [
+          "status",
           "c50_db",
           "c80_db",
           "d50_percent",
@@ -4149,7 +4205,14 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
                 "type": "string"
               },
               "data": {
-                "$ref": "#/$defs/LRSymmetryData"
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/CannotAssess"
+                  },
+                  {
+                    "$ref": "#/$defs/LRSymmetryData"
+                  }
+                ]
               },
               "severity": {
                 "type": "string"
@@ -4317,7 +4380,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               ]
             },
             "minItems": 2,
-            "maxItems": 2
+            "maxItems": 2,
+            "description": "The part of the band both channels cover, which the figures are for."
           },
           "left_avg_db": {
             "type": "number"
@@ -4342,9 +4406,6 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "range_deviation_db": {
             "type": "number",
             "description": "|left range − right range|."
-          },
-          "deviation_percentage": {
-            "type": "number"
           },
           "rating": {
             "enum": [
@@ -4373,7 +4434,6 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
           "level_deviation_db",
           "deviation_after_offset_db",
           "range_deviation_db",
-          "deviation_percentage",
           "rating",
           "imaging_impact"
         ]
@@ -4640,27 +4700,48 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
             "description": "Where the crossover came from: given by the caller, the frequency where the sub and mains responses intersect, or (when they do not intersect) the geometric mean of their -6 dB roll-off points."
           },
           "mains_rolloff_hz": {
-            "type": "number",
-            "description": "-3 dB points relative to each response's own passband level, nearest the crossover."
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "description": "-3 dB points relative to each response's own passband level, nearest the crossover; null when that measurement does not reach the crossover."
           },
           "sub_rolloff_hz": {
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "number"
+              }
+            ]
           },
           "overlap_range_hz": {
-            "type": "array",
-            "items": {
-              "anyOf": [
-                {
-                  "type": "number"
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
                 },
-                {
-                  "type": "number"
-                }
-              ]
-            },
-            "minItems": 2,
-            "maxItems": 2,
-            "description": "Band around the crossover where sub and mains are within 12 dB of each other (both contribute to the sum)."
+                "minItems": 2,
+                "maxItems": 2
+              }
+            ],
+            "description": "Band around the crossover where sub and mains are within 12 dB of each other (both contribute to the sum); null when the crossover is not in the range both measurements cover."
           },
           "phase_at_crossover_mains_deg": {
             "anyOf": [
@@ -4671,7 +4752,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
                 "type": "number"
               }
             ],
-            "description": "Phase values are null, and the quality 'cannot_assess', when either measurement has no phase data."
+            "description": "Phase values are null, and the quality 'cannot_assess', when either measurement has no phase data or does not reach the crossover."
           },
           "phase_at_crossover_sub_deg": {
             "anyOf": [
@@ -5271,14 +5352,43 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
               "none"
             ]
           },
-          "asymmetry_score": {
-            "type": "number"
-          },
           "band_symmetry": {
             "type": "array",
             "items": {
               "$ref": "#/$defs/BandSymmetry"
-            }
+            },
+            "description": "The bands both channels cover enough of to compare (`BAND_COVERAGE`)."
+          },
+          "bands_not_compared": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "band_name": {
+                  "type": "string"
+                },
+                "frequency_range_hz": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ]
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              },
+              "required": [
+                "band_name",
+                "frequency_range_hz"
+              ]
+            },
+            "description": "The bands left out because the channels share too little data in them."
           },
           "worst_band": {
             "anyOf": [
@@ -5357,8 +5467,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
         "required": [
           "overall_rating",
           "overall_imaging_impact",
-          "asymmetry_score",
           "band_symmetry",
+          "bands_not_compared",
           "worst_band",
           "level_offset",
           "frequency_dependent"
@@ -6284,6 +6394,10 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
             "average_deviation_db": {
               "type": "number"
             },
+            "max_deviation_db": {
+              "type": "number",
+              "description": "Largest absolute deviation in the band; what the assessment grades."
+            },
             "assessment": {
               "type": "string"
             }
@@ -6292,6 +6406,7 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
             "band_name",
             "range_hz",
             "average_deviation_db",
+            "max_deviation_db",
             "assessment"
           ]
         }
@@ -8628,7 +8743,8 @@ export const OUTPUT_SCHEMAS: Record<string, { type: 'object'; [keyword: string]:
             "description": "Band range (max − min SPL) in the evaluated band."
           },
           "target_db": {
-            "type": "number"
+            "type": "number",
+            "description": "The band range (max − min SPL) up to which the zone is 'good'; not ± about a mean."
           },
           "message": {
             "type": "string"

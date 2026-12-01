@@ -272,7 +272,7 @@ export async function executeOptimizeRoom(
         return {
           status: 'error',
           error_type: 'validation_error',
-          message: `Unknown action: ${(validated as any).action}`
+          message: `Unknown action: ${String(validated.action satisfies never)}`
         };
     }
 
@@ -358,6 +358,7 @@ async function getRecommendation(
 
   // 2. L/R symmetry analysis (if provided)
   let lrDeviationDb: number | undefined;
+  let lrNotCompared: string | undefined;
   if (input.left_measurement_id && input.right_measurement_id) {
     const leftMeasurement = measurementStore.get(input.left_measurement_id);
     const rightMeasurement = measurementStore.get(input.right_measurement_id);
@@ -369,8 +370,14 @@ async function getRecommendation(
     // Calculate L/R deviation (shared implementation and bands)
     const left = leftMeasurement.frequency_response;
     const right = rightMeasurement.frequency_response;
-    const lrDeviation = channelDeviation(left, right, FREQUENCY_RANGES.lr_balance).max_deviation_db;
-    lrDeviationDb = lrDeviation;
+    const lrDeviation = channelDeviation(left, right, FREQUENCY_RANGES.lr_balance);
+    if (lrDeviation.points_compared > 0) {
+      lrDeviationDb = lrDeviation.max_deviation_db;
+    } else {
+      const [minHz, maxHz] = FREQUENCY_RANGES.lr_balance;
+      lrNotCompared = `Left against right was not compared: the measurements share no points in ${minHz}-${maxHz} Hz`;
+      gaps.push(limitation('not_analysed', `${lrNotCompared}.`));
+    }
 
     // A broadband level offset is a level trim; only what remains after it is a placement question.
     const offsetDb = broadbandLevelOffset(left, right, FREQUENCY_RANGES.lr_level_offset) ?? 0;
@@ -465,6 +472,7 @@ async function getRecommendation(
           element: 'listening_position',
           action: 'No significant issues detected - room response is well optimized',
           reason: 'All measurements show good frequency response within target thresholds' +
+            (lrNotCompared ? `. ${lrNotCompared}` : '') +
             (subNotAssessed ? '. Sub integration was not assessed: ' + subNotAssessed.reason : ''),
           confidence: 'high',
           expected_improvement: 'Response is already optimal',
@@ -525,10 +533,24 @@ async function getRecommendation(
       ...positionsUsed,
       lr_deviation_db: lrDeviationDb,
       sub_integration: subNotAssessed,
-      next_steps: 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.',
+      next_steps: nextStepsFor(topIssue),
       ...guardrails
     }
   };
+}
+
+/** How to check the recommended adjustment: left against right needs both channels, which validate_adjustment does not compare. */
+function nextStepsFor(issue: PrioritizedIssue): string {
+  if (issue.category !== 'lr_symmetry') {
+    return 'Make this adjustment, then re-measure and call validate_adjustment to check if it helped.';
+  }
+  const measureBoth = 'Make this adjustment, then measure both channels again from the same microphone position and ';
+  return issue.lr_level_offset
+    ? `${measureBoth}call rew_analyze_room with left_measurement_id and right_measurement_id: the trim worked when ` +
+        `analysis_sections.lr_symmetry.data.level_offset is under ${LR_LEVEL_TRIM_MIN_DB} dB. validate_adjustment cannot confirm it: ` +
+        "it compares one measurement's band range, which a level trim does not change."
+    : `${measureBoth}call check_progress with left_measurement_id and right_measurement_id: lr_balance is the largest left/right ` +
+        "deviation. validate_adjustment cannot confirm it: it compares one measurement's band range, not the two channels.";
 }
 
 /** Severity of a left/right deviation from the shared balance bands. */
@@ -598,7 +620,7 @@ async function validateAdjustmentAction(
     gaps.push(...validationRepeatabilityLimitations(validationResult));
   }
   const proxy = proxyMetricLimitation(input.target_category);
-  if (proxy) gaps.push(proxy);
+  if (proxy && validationResult.improvement_type !== 'not_measurable') gaps.push(proxy);
 
   return {
     status: 'success',
@@ -1065,7 +1087,7 @@ function evaluateExperimentAction(input: OptimizeRoomInput): ToolResponse<Evalua
  * Check overall progress toward target criteria.
  *
  * Evaluates zone-based success criteria:
- * - smoothness (40-200 Hz band range)
+ * - smoothness (40-200 Hz band range, max − min)
  * - L/R balance (needs both left and right measurements)
  * - sub integration (mains + sub summed with phase; needs a sub with phase data)
  *
@@ -1212,13 +1234,13 @@ function proxyMetricLimitation(category: ValidationCategory | undefined): Confid
     case 'sub_integration':
       return limitation(
         'proxy_metric',
-        `Validated as the ${FREQUENCY_RANGES.crossover[0]}-${FREQUENCY_RANGES.crossover[1]} Hz band range of each measurement, ` +
+        `Validated as the band range of each measurement in the part of ${FREQUENCY_RANGES.crossover[0]}-${FREQUENCY_RANGES.crossover[1]} Hz both cover, ` +
           'not a mains-plus-sub phase analysis; check sub integration with check_progress and a sub measurement.'
       );
     case 'lr_symmetry':
       return limitation(
         'proxy_metric',
-        `Validated as the ${FREQUENCY_RANGES.bass[0]}-${FREQUENCY_RANGES.bass[1]} Hz band range of each measurement, ` +
+        `Validated as the band range of each measurement in the part of ${FREQUENCY_RANGES.bass[0]}-${FREQUENCY_RANGES.bass[1]} Hz both cover, ` +
           'not a left/right comparison; check balance with check_progress and both channel measurements.'
       );
     default:

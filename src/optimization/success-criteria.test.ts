@@ -127,7 +127,7 @@ describe('evaluateSuccessCriteria - smoothness zone thresholds', () => {
 
     expect(result.smoothness.zone).toBe('needs_work');
     expect(result.smoothness.message).toContain('5.1 dB range');
-    expect(result.smoothness.message).toContain('target is +-3 dB');
+    expect(result.smoothness.message).toContain('target is a range of 3 dB or less (max - min)');
   });
 });
 
@@ -253,6 +253,30 @@ describe('evaluateSuccessCriteria - sub integration zone thresholds', () => {
     expect(result.sub_integration.zone).toBe('needs_work');
     if (result.sub_integration.zone !== 'not_measured') {
       expect(result.sub_integration.range_db).toBeGreaterThan(6);
+    }
+  });
+
+  it('should be not measured when a measurement stops inside the crossover band', () => {
+    // A sub trace of 20-60 Hz leaves 60-100 Hz of the band without a sum to judge
+    const mains = withPhase(createMockMeasurement(0));
+    const sub = flatSub(80);
+    const kept = sub.frequency_response.frequencies_hz.filter(f => f <= 60).length;
+    const shortSub: StoredMeasurement = {
+      ...sub,
+      frequency_response: {
+        frequencies_hz: sub.frequency_response.frequencies_hz.slice(0, kept),
+        spl_db: sub.frequency_response.spl_db.slice(0, kept),
+        phase_degrees: sub.frequency_response.phase_degrees.slice(0, kept)
+      }
+    };
+    const result = evaluateSuccessCriteria(mains, { subMeasurement: shortSub });
+
+    expect(result.sub_integration.zone).toBe('not_measured');
+    expect(result.criteria_not_measured).toContain('sub_integration');
+    if (result.sub_integration.zone === 'not_measured') {
+      expect(result.sub_integration.reason).toContain('sub');
+      expect(result.sub_integration.reason).toContain('20-60 Hz');
+      expect(result.sub_integration.reason).toContain('40-100 Hz');
     }
   });
 });
@@ -386,7 +410,15 @@ describe('evaluateSuccessCriteria - message formatting', () => {
 
     expect(result.smoothness.zone).toBe('needs_work');
     expect(result.smoothness.message).toContain('7.5 dB');
-    expect(result.smoothness.message).toContain('+-3 dB');
+    expect(result.smoothness.message).toContain('range of 3 dB or less');
+  });
+
+  it('never words a band-range target as +-: a response within +-2.9 dB has a 5.8 dB range and needs work', () => {
+    const result = evaluateSuccessCriteria(createMockMeasurement(5.8));
+
+    expect(result.smoothness.zone).toBe('needs_work');
+    expect(JSON.stringify(result.smoothness)).not.toContain('+-');
+    expect(result.limitation_note ?? '').not.toContain('+-');
   });
 
   it('should generate plain language progress summary', () => {

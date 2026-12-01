@@ -10,9 +10,12 @@
 
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { createServer } from './server.js';
-import { startBridge } from './bridge/index.js';
+import { startBridge, stopBridge } from './bridge/index.js';
 import { runCommand } from './cli/index.js';
 import { WEB_PORT_ENV, startWebServer, webPortFromEnv, type WebServer } from './web/server.js';
+
+/** Longest a shutdown waits for requests and clients that do not finish. */
+const SHUTDOWN_GRACE_MS = 2000;
 
 /**
  * Create and start the MCP server
@@ -35,13 +38,24 @@ async function main(): Promise<void> {
 
   let webApp: WebServer | undefined;
 
-  process.on('SIGINT', async (): Promise<void> => {
-    const { stopBridge } = await import('./bridge/index.js');
-    await stopBridge();
-    await webApp?.close();
-    await server.close();
-    process.exit(0);
-  });
+  // Stop listening; whatever is still running gets a moment to finish
+  const stopListening = async (): Promise<void> => {
+    setTimeout(() => process.exit(0), SHUTDOWN_GRACE_MS).unref();
+    await Promise.all([stopBridge(), webApp?.close()]);
+  };
+
+  // The client is gone. Nothing then keeps the process alive, so it ends by
+  // itself once requests already read are answered.
+  process.stdin.once('end', () => void stopListening());
+  process.stdin.once('close', () => void stopListening());
+
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.on(signal, async (): Promise<void> => {
+      await stopListening();
+      await server.close();
+      process.exit(0);
+    });
+  }
 
   // Connect via stdio transport
   const transport = new StdioServerTransport();

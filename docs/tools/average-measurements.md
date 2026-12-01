@@ -10,6 +10,12 @@ Implements REW's averaging methods for combining multiple measurements:
 - **Vector** (coherent) - Requires phase data, best for same-position measurements
 - **Hybrid** methods - rms_phase, db_phase
 
+Vector and the hybrid methods need phase in every input. When one has none
+(REW writes 0.0 for every point), the magnitude average is used instead (`rms`
+for `vector` and `rms_phase`, `db` for `db_phase`): `method_used` names it,
+`warnings` says why, and the average's confidence is at most `medium`. With any
+method, an average of inputs that do not all have phase has no phase.
+
 ## Input Schema
 
 ```json
@@ -76,13 +82,13 @@ Implements REW's averaging methods for combining multiple measurements:
 
 Returns averaged measurement with:
 - `averaged_measurement_id` - ID of the stored average, usable as `measurement_id` in the analysis tools; `null` when `store_result` is false
-- `method_used` - Averaging method applied
-- `input_measurements` - Number of measurements averaged
+- `method_used` - Averaging method applied; differs from `method` when an input has no phase (see above)
+- `input_measurements` - Number of measurements averaged. An input without a frequency response (an impulse-only import) is left out, with its weight, and named in `warnings`; fewer than two with one is an `insufficient_data` error
 - `frequency_range_hz` - Frequency range of the average
 - `spl_alignment_applied` - Whether SPL alignment was applied
-- `alignment_offsets_db` - SPL alignment offsets applied, one per input
+- `alignment_offsets_db` - SPL alignment offsets applied, one per averaged measurement
 - `quick_stats` - Bass/mid/treble statistics
-- `source_measurements` - `id`, `speaker_id` and `condition` of each input
+- `source_measurements` - `id`, `speaker_id` and `condition` of each averaged measurement
 - `repeatability` - only with `measurement_type: "repeats"` (see below); `null` when no third-octave band held enough common points
 - `warnings` - Any issues detected
 
@@ -100,6 +106,9 @@ How much repeated sweeps of one position differ (docs/analysis-rules.md, "Measur
 - `notes` - with two sweeps, that the estimate rests on two sweeps; each outlier; and that repeats without re-seating the microphone measure noise and system repeatability, not position error
 
 The average is stored with these figures (`repeatability` on the stored measurement, without `notes`). `rew_optimize_room` (`validate_adjustment`, and `check_progress` with a `pre_measurement_id`) and the GLM pre/post comparison read them: a change under the larger of 1 dB and twice the standard deviation at a feature's frequency is unchanged. Take three to five repeats for a useful figure.
+
+An average of repeats still rests on one microphone position: the analysis tools keep the
+`single_measurement_position` limitation on it, which an average of positions does not carry.
 
 The default, `"positions"`, reports no repeatability: spread across listening positions is a different quantity and is not used to judge before/after changes.
 

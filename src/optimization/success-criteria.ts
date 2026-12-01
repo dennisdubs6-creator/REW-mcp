@@ -1,11 +1,11 @@
 /**
  * Success Criteria Evaluation
  *
- * Evaluates progress toward +-3dB target with zone-based classification.
+ * Evaluates progress toward the band-range and balance targets with zone-based classification.
  * Provides separate evaluations for smoothness, L/R balance, and sub integration.
  */
 
-import type { StoredMeasurement } from '../types/index.js';
+import type { FrequencyResponseData, StoredMeasurement } from '../types/index.js';
 import { bandStats, channelDeviation } from '../analysis/band-stats.js';
 import { detectIssues } from '../analysis/peaks-nulls.js';
 import { missingPhaseReason, predictCombinedResponse } from '../analysis/sub-integration.js';
@@ -32,6 +32,7 @@ export interface ZoneEvaluation {
   zone: SuccessZone;
   /** Band range (max − min SPL) in the evaluated band. */
   range_db: number;
+  /** The band range (max − min SPL) up to which the zone is 'good'; not ± about a mean. */
   target_db: number;
   message: string;
 }
@@ -144,6 +145,23 @@ function bandLabel([minHz, maxHz]: FrequencyRange): string {
   return `${minHz}-${maxHz} Hz`;
 }
 
+/** Whether `fr` has data from the band's lower edge to its upper edge. */
+function spansBand(fr: FrequencyResponseData, [minHz, maxHz]: FrequencyRange): boolean {
+  const f = fr.frequencies_hz;
+  return f.length > 0 && f[0] <= minHz && f[f.length - 1] >= maxHz;
+}
+
+/** The range `fr` has data in, for a message. */
+function coverageLabel(fr: FrequencyResponseData): string {
+  const f = fr.frequencies_hz;
+  if (f.length === 0) return 'no frequencies';
+  return `${Math.round(f[0])}-${Math.round(f[f.length - 1])} Hz`;
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /**
  * Evaluate smoothness (range in the 40-200 Hz band).
  */
@@ -167,7 +185,7 @@ function evaluateSmoothness(measurement: StoredMeasurement): ZoneEvaluation | No
     message = "Close to target (" + range_db.toFixed(1) + " dB range vs " + target_db + " dB goal) - improvement possible";
   } else {
     zone = 'needs_work';
-    message = range_db.toFixed(1) + " dB range - target is +-" + target_db + " dB";
+    message = range_db.toFixed(1) + " dB range - target is a range of " + target_db + " dB or less (max - min)";
   }
 
   return { zone, range_db, target_db, message };
@@ -221,7 +239,7 @@ function evaluateLRBalance(
 /**
  * Evaluate sub integration: the range, in the 40-100 Hz crossover band, of the
  * mains and sub responses summed with their measured phase. Needs a sub
- * measurement, and phase data in both.
+ * measurement, phase data in both, and both covering the whole band.
  */
 function evaluateSubIntegration(
   mains: StoredMeasurement,
@@ -236,6 +254,13 @@ function evaluateSubIntegration(
   }
 
   const band = FREQUENCY_RANGES.crossover;
+  // The sum exists only where both have data: a range over part of the band is not the band's
+  const short = ([['mains', mains], ['sub', subMeasurement]] as const)
+    .filter(([, m]) => !spansBand(m.frequency_response, band))
+    .map(([name, m]) => `the ${name} measurement covers ${coverageLabel(m.frequency_response)}`);
+  if (short.length > 0) {
+    return notMeasured(`${capitalize(short.join(' and '))}, not the whole of ${bandLabel(band)}`);
+  }
   const combined = predictCombinedResponse(mains.frequency_response, subMeasurement.frequency_response);
   const stats = bandStats(combined, band);
   if (stats.count < 2) {
@@ -249,13 +274,13 @@ function evaluateSubIntegration(
 
   if (range_db <= CROSSOVER_RANGE_DB.good) {
     zone = 'good';
-    message = "Smooth crossover (" + range_db.toFixed(1) + " dB range) - within +-" + target_db + " dB target";
+    message = "Smooth crossover (" + range_db.toFixed(1) + " dB range) - within the target range of " + target_db + " dB";
   } else if (range_db <= CROSSOVER_RANGE_DB.acceptable) {
     zone = 'acceptable';
     message = "Acceptable integration (" + range_db.toFixed(1) + " dB range vs " + target_db + " dB goal) - fine-tuning possible";
   } else {
     zone = 'needs_work';
-    message = range_db.toFixed(1) + " dB range in crossover region - target is +-" + target_db + " dB";
+    message = range_db.toFixed(1) + " dB range in crossover region - target is a range of " + target_db + " dB or less (max - min)";
   }
 
   return { zone, range_db, target_db, message };
@@ -311,7 +336,7 @@ function generateLimitationNote(
     );
 
   if (worst && worst.magnitude_db >= SEVERITY_BANDS_DB.significant) {
-    return "Target +-" + TARGET_TOLERANCE_DB + "dB may not be achievable without treatment at " + worst.frequency_hz.toFixed(0) + " Hz";
+    return "The target range of " + TARGET_TOLERANCE_DB + " dB may not be achievable without treatment at " + worst.frequency_hz.toFixed(0) + " Hz";
   }
 
   return undefined;

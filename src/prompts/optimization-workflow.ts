@@ -100,8 +100,8 @@ Current session state is embedded above. Use analysis and optimization tools to:
 ## OPTIMIZATION PROCESS
 
 ### Analysis Phase
-0. Load each session measurement into the server with rew_api_get_measurement (its uuid as measurement_uuid, speaker_id from the channel); analysis tools then accept that UUID or the returned measurement_id
-1. Run unified room analysis on measurements
+0. Load each session measurement that rew_api_capture did not already load into the server with rew_api_get_measurement (its uuid as measurement_uuid, speaker_id from the channel); analysis tools then accept that UUID or the returned measurement_id
+1. Run rew_checkup (session_id), then unified room analysis where more detail is needed; for the room's size and positions use a saved layout (rew_notebook list_rooms), or offer rew_room_scan
 2. Review identified issues (SBIR, modes, symmetry)
 3. Check severity and recommended fixes
 
@@ -110,8 +110,8 @@ For each recommendation:
 1. Get ONE recommendation from optimize_room tool
 2. Explain the recommendation to me (what, why, expected improvement)
 3. PAUSE - I make the physical adjustment
-4. Take a new measurement to validate, and load it with rew_api_get_measurement
-5. Use validate_adjustment to assess improvement
+4. Take a new measurement to validate. Without REW Pro: rew_api_capture arm, ask me to press Measure in REW, wait, then ask me which speaker I heard and confirm (this loads it). With REW Pro: the session tool's measure action, then load it with rew_api_get_measurement
+5. Use validate_adjustment to assess improvement; with the notebook on, rew_notebook log the change and record_verdict instead, so the result is kept
 6. If improved: check_progress, then next recommendation
 7. If not improved: suggest alternative or try opposite direction
 

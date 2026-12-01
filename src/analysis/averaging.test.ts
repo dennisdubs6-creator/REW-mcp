@@ -8,7 +8,8 @@ import {
   dbAverage,
   vectorAverage,
   alignSPL,
-  averageMeasurements
+  averageMeasurements,
+  interpolateSPL
 } from './averaging.js';
 import type { FrequencyResponseData } from '../types/index.js';
 
@@ -214,6 +215,83 @@ describe('Averaging Analysis', () => {
         expect(result.method_used).toBe(method);
         expect(result.averaged_frequency_response.frequencies_hz.length).toBeGreaterThan(0);
       }
+    });
+  });
+
+  describe('interpolateSPL', () => {
+    const dense = createTestFR([999.5, 1000, 1000.5], [75, 65, 75], [10, 20, 30]);
+
+    it.each(['rms', 'db', 'vector'] as const)('averages a dense trace with itself to itself (%s)', method => {
+      const out = averageMeasurements([dense, dense], { method }).averaged_frequency_response;
+      expect(out.frequencies_hz).toEqual([999.5, 1000, 1000.5]);
+      out.spl_db.forEach((v, i) => expect(v).toBeCloseTo([75, 65, 75][i], 9));
+      out.phase_degrees.forEach((v, i) => expect(v).toBeCloseTo([10, 20, 30][i], 9));
+    });
+
+    it('interpolates between neighbours however close they are', () => {
+      expect(interpolateSPL(dense, 999.75)!.spl).toBeCloseTo(70, 2);
+      expect(interpolateSPL(dense, 999.75)!.phase).toBeCloseTo(15, 2);
+    });
+
+    it('gives the end samples at the ends (to the common grid rounding) and nothing outside', () => {
+      expect(interpolateSPL(dense, 999.5)!.spl).toBe(75);
+      expect(interpolateSPL(dense, 1000.5 * (1 + 5e-7))!.spl).toBe(75);
+      expect(interpolateSPL(dense, 999.5 * (1 - 5e-7))!.spl).toBe(75);
+      expect(interpolateSPL(dense, 999)).toBeNull();
+      expect(interpolateSPL(dense, 1001)).toBeNull();
+    });
+
+    it('gives no phase where the trace has none', () => {
+      expect(interpolateSPL({ ...dense, phase_degrees: [] }, 1000)).toEqual({ spl: 65, phase: null });
+    });
+
+    it('finds each point by binary search, not a scan from the start', () => {
+      let reads = 0;
+      const n = 32768;
+      const counted = new Proxy(Array.from({ length: n }, (_, i) => 20 + i), {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+          return Reflect.get(target, key, receiver);
+        }
+      });
+      const fr = { frequencies_hz: counted, spl_db: new Array(n).fill(75), phase_degrees: [] };
+      expect(interpolateSPL(fr, 20 + n - 2.5)!.spl).toBeCloseTo(75, 9);
+      expect(reads).toBeLessThan(40);
+    });
+  });
+
+  describe('inputs without phase', () => {
+    const f = [100, 200];
+    const known = createTestFR(f, [75, 75], [180, 180]);
+    const zeros = createTestFR(f, [75, 75], [0, 0]);
+    const none: FrequencyResponseData = { frequencies_hz: f, spl_db: [75, 75], phase_degrees: [] };
+
+    for (const [label, unknown] of [['zeros, as REW writes it', zeros], ['no array', none]] as const) {
+      it.each(['vector', 'rms_phase', 'db_phase', 'rms', 'db'] as const)(`%s gives no phase and no cancellation (${label})`, method => {
+        const result = averageMeasurements([known, unknown], { method });
+        const { spl_db, phase_degrees } = result.averaged_frequency_response;
+        expect(phase_degrees).toEqual([]);
+        for (const v of spl_db) expect(v).toBeCloseTo(75, 9);
+        expect(result.data_quality.warnings.map(w => w.type)).toContain('missing_phase');
+      });
+    }
+
+    it('reports the magnitude method used in place of the phase-dependent one', () => {
+      const result = averageMeasurements([known, none], { method: 'vector' });
+      expect(result.method_used).toBe('rms');
+      expect(result.warnings.join(' ')).toMatch(/vector.*rms/);
+      expect(result.data_quality.confidence).toBe('medium');
+    });
+
+    it('a magnitude average of inputs that all lack phase is not marked down for it', () => {
+      const result = averageMeasurements([zeros, none], { method: 'rms' });
+      expect(result.averaged_frequency_response.phase_degrees).toEqual([]);
+      expect(result.warnings).toEqual([]);
+      expect(result.data_quality).toEqual({ confidence: 'high', warnings: [] });
+    });
+
+    it('vectorAverage itself refuses a trace with no phase values', () => {
+      expect(() => vectorAverage([known, none])).toThrow(/phase/);
     });
   });
 });

@@ -287,7 +287,7 @@ export function interpretSubIntegration(
   if (assessed === null || phaseInversion.status === 'cannot_assess') {
     const reason = phaseInversion.status === 'cannot_assess'
       ? phaseInversion.reason
-      : 'Phase data is unavailable';
+      : analysis.summation_prediction.status === 'cannot_assess' ? analysis.summation_prediction.reason : 'Phase data is unavailable';
     return {
       data: { analysis, phase_inversion: phaseInversion },
       summary: `${summarizeCrossover(analysis.crossover_analysis)} Cannot assess phase alignment, polarity or delay: ${reason}`,

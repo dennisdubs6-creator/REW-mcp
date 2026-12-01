@@ -27,13 +27,15 @@ describe('executeApiCalibrateSPL', () => {
     setSPLMeterConfig: vi.fn(),
     executeSPLMeterCommand: vi.fn(),
     getSPLMeterLevels: vi.fn(),
-    getGeneratorLevel: vi.fn()
+    getGeneratorLevel: vi.fn(),
+    getGeneratorStatus: vi.fn()
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
     // Every audible action reads back the level REW will play at (ticket cf-17)
     mockClient.getGeneratorLevel.mockResolvedValue({ level: -20, value: -20, unit: 'dBFS' });
+    mockClient.getGeneratorStatus.mockResolvedValue({ enabled: true, playing: true, signal: 'pinknoise' });
     vi.useFakeTimers();
   });
 
@@ -344,15 +346,51 @@ describe('executeApiCalibrateSPL', () => {
       expect(result.data?.calibration_status?.guidance).toContain('3.0 dB');
     });
 
-    it('should return success with failure message when SPL meter read fails', async () => {
-      mockClient.getSPLMeterLevels.mockResolvedValue(null);
+    it.each([
+      ['nothing', null],
+      ['a stopped meter', { spl: -180, leq: -180, sel: -180, weighting: 'Z', filter: 'Slow', elapsed_time_s: 0 }],
+      ['no reading', { spl: NaN, leq: NaN, sel: NaN, weighting: '', filter: '' }]
+    ])('gives no volume advice from %s and says to start', async (_label, levels) => {
+      mockClient.getSPLMeterLevels.mockResolvedValue(levels);
 
       const result = await executeApiCalibrateSPL({ action: 'check' });
 
+      expect(result.status).toBe('error');
+      expect(result.error_type).toBe('no_spl_reading');
+      expect(result.suggestion).toContain('action: start');
+      expect(JSON.stringify(result)).not.toMatch(/increase|decrease/i);
+    });
+
+    it('gives no volume advice while the generator is not playing', async () => {
+      mockClient.getSPLMeterLevels.mockResolvedValue({ spl: 35, leq: 35, sel: 35, weighting: 'C', filter: 'Slow', elapsed_time_s: 20 });
+      mockClient.getGeneratorStatus.mockResolvedValue({ enabled: true, playing: false, signal: 'sine' });
+
+      const result = await executeApiCalibrateSPL({ action: 'check' });
+
+      expect(result.status).toBe('error');
+      expect(result.error_type).toBe('no_test_signal');
+      expect(result.suggestion).toContain('action: start');
+      expect(JSON.stringify(result)).not.toMatch(/increase|decrease/i);
+    });
+
+    it('says so when REW does not tell whether the generator plays', async () => {
+      mockClient.getSPLMeterLevels.mockResolvedValue({ spl: 80, leq: 80, sel: 80, weighting: 'C', filter: 'Slow', elapsed_time_s: 20 });
+      mockClient.getGeneratorStatus.mockRejectedValue(new Error('no'));
+
+      const result = await executeApiCalibrateSPL({ action: 'check', target_spl: 85 });
+
       expect(result.status).toBe('success');
-      expect(result.data?.success).toBe(false);
-      expect(result.data?.message).toContain('Failed to read SPL meter');
-      expect(result.data?.message).toContain('action: start');
+      expect(result.data?.message).toContain('did not say whether its generator is playing');
+    });
+
+    it('advises raising the volume by no more than 10 dB at a time', async () => {
+      mockClient.getSPLMeterLevels.mockResolvedValue({ spl: 55, leq: 55, sel: 55, weighting: 'C', filter: 'Slow', elapsed_time_s: 20 });
+
+      const result = await executeApiCalibrateSPL({ action: 'check', target_spl: 85 });
+
+      expect(result.data?.calibration_status?.adjustment_db).toBe(30);
+      expect(result.data?.message).toContain('30.0 dB below the target');
+      expect(result.data?.message).toContain('Increase monitor volume by 10 dB at most');
     });
 
     it('should read from specified meter_id', async () => {

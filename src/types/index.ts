@@ -4,6 +4,7 @@
  * Core interfaces for measurements, analysis results, and tool responses.
  */
 
+import type { NotMeasurable } from './availability.js';
 import type { CauseAssessment } from './causes.js';
 import type { SignalToNoise } from './signal-to-noise.js';
 
@@ -40,6 +41,8 @@ export interface FrequencyResponseData {
    * Analysis computes it from `frequencies_hz` when absent.
    */
   points_per_octave?: number;
+  /** The smoothing REW reported with a response fetched through its API, e.g. "None". Absent: not reported. */
+  smoothing?: string;
   /**
    * REW's description of the timing reference the phase was measured with, for
    * a response fetched through REW's API that sent one. Absent: not known.
@@ -521,8 +524,10 @@ export interface EarlyReflection {
 }
 
 export interface ClarityMetrics {
+  status: 'measured';
   c50_db: number;
-  c80_db: number;
+  /** Not measurable when the decay is too close to the noise at 80 ms; never below `c50_db`. */
+  c80_db: number | NotMeasurable;
   d50_percent: number;
   assessment: string;
 }
@@ -617,12 +622,14 @@ export interface IngestResult {
   measurement_id: string;
   summary: {
     data_type: 'frequency_response' | 'impulse_response' | 'combined';
-    frequency_range_hz: [number, number];
+    /** Null without a frequency response. */
+    frequency_range_hz: [number, number] | null;
     data_points: number;
     points_per_octave?: number;
     has_phase_data: boolean;
     has_impulse_data: boolean;
-    overall_level_db: number;
+    /** Null without a frequency response. */
+    overall_level_db: number | null;
     /** Present when the export held an impulse response. */
     impulse_response?: {
       sample_count: number;
@@ -633,7 +640,8 @@ export interface IngestResult {
       duration_s: number;
     };
   };
-  quick_stats: QuickStats;
+  /** `not_measured` (no figure) without a frequency response. */
+  quick_stats: QuickStats | { status: 'not_measured'; reason: string };
   data_quality: DataQuality;
   parsed_file_metadata: ParsedFileMetadata;
   /** Per octave band from the impulse response's tail; `not_measured` (no figure) without an impulse response. */
