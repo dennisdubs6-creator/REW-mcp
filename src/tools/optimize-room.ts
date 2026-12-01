@@ -587,8 +587,9 @@ function recordAttempt(
   // What was validated has to be what was recommended: the same kind of issue
   // at the same frequency. A target moved even a little compares another band.
   const validated = { category: input.target_category ?? entry.issue.category, frequency_hz: input.target_frequency_hz ?? entry.issue.frequency_hz };
-  const sameTarget = sameIssue(validated, entry.issue) &&
-    Math.abs(validated.frequency_hz - entry.issue.frequency_hz) <= SAME_TARGET_TOLERANCE * entry.issue.frequency_hz;
+  const sameTarget = sameIssue(validated, entry.issue) && (
+    Math.round(validated.frequency_hz) === Math.round(entry.issue.frequency_hz) ||
+    Math.abs(validated.frequency_hz - entry.issue.frequency_hz) <= SAME_TARGET_TOLERANCE * entry.issue.frequency_hz);
 
   if (!sameTarget) {
     return {
@@ -606,7 +607,9 @@ function recordAttempt(
       ...journalNote(),
       recorded: false,
       recommendation_id: entry.id,
-      reason: `Nothing was measured, so nothing was recorded. Recommendation ${entry.id} stays open: validate again with the same recommendation_id once the reason above is dealt with.`
+      reason: entry.outcome
+        ? `Nothing was measured, so nothing was recorded. Recommendation ${entry.id} already has a result on record (${entry.outcome.recorded_at}), which was kept; for another attempt call get_recommendation again and use the new recommendation_id.`
+        : `Nothing was measured, so nothing was recorded. Recommendation ${entry.id} stays open: validate again with the same recommendation_id once the reason above is dealt with.`
     };
   }
 

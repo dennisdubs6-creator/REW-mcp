@@ -265,6 +265,37 @@ describe('rew_optimize_room journal', () => {
     expect((await recommend('after')).earlier_attempts![0].improvement_type).toBe('partial');
   });
 
+  it('does not call a recommendation open when it already has a result', async () => {
+    const { recommendation_id } = await recommend('before');
+    await validate({ measurement_id: 'after', recommendation_id });
+
+    const short = F.filter(hz => hz >= 100);
+    measurementStore.store({
+      ...measurementStore.get('after')!,
+      id: 'short',
+      frequency_response: { frequencies_hz: short, spl_db: short.map(() => 80), phase_degrees: short.map(() => 0) }
+    });
+    const result = await validate({ measurement_id: 'short', recommendation_id });
+
+    expect(result.improvement_type).toBe('not_validated');
+    expect(result.journal?.recorded).toBe(false);
+    expect(result.journal?.reason).toContain('already has a result on record');
+    expect(result.journal?.reason).not.toContain('stays open');
+  });
+
+  it('takes an exact frequency that rounds to the recommendation as the same target', async () => {
+    const first = await recommend('before');
+    // The recommendation reports whole Hz (62); the caller passes what it measured
+    const result = await validate({
+      measurement_id: 'after',
+      recommendation_id: first.recommendation_id,
+      target_frequency_hz: first.recommendation.issue_frequency_hz + 0.45,
+      target_category: 'peak'
+    });
+
+    expect(result.journal?.recorded).toBe(true);
+  });
+
   it('does not report a result as recorded when only the after measurement matches the one on record', async () => {
     const { recommendation_id } = await recommend('before');
     await validate({ measurement_id: 'after', recommendation_id });
