@@ -35,7 +35,7 @@ Every tool that plays sound (`rew_api_measure` sweep/spl, `rew_api_generator` st
 - **`rew_demo_room`** -- A computed room to try the tools on without REW. Always tell the user it is synthetic; never present its results as their room.
 - **`rew_notebook`** -- A room's history on the user's disk, when `REW_NOTEBOOK_DIR` is set. `open` to continue, `save_measurement` with the layout it was taken in (never reuse one measurement's layout for another), `log` changes and plans, `record_verdict` for validations.
 - **`rew_room_scan`** -- The room from a phone scan instead of a tape measure. `import` writes a page; the user clicks the speakers and the microphone and pastes its text; `place` makes `room_dimensions` (`save_as` keeps it). Relay its `notes`; never write points yourself.
-- **`rew_api_measure_workflow`** -- Orchestrated measurement workflow. Actions: `setup` (auto-configure devices), `check_levels`, `calibrate_level`, `measure` (single sweep), `measure_sequence` (L/R or multi-position), `get_status`. Handles device selection, blocking mode, and result retrieval.
+- **`rew_api_measure_workflow`** -- Orchestrated measurement workflow. Actions: `setup` (auto-configure devices), `check_levels`, `calibrate_level`, `measure` (single sweep), `measure_sequence` (several sweeps, e.g. multi-position; it does not switch REW's output between speakers), `get_status`. Handles device selection, blocking mode, and result retrieval.
 
 ### Analysis
 

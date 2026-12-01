@@ -336,7 +336,7 @@ export function registerTools(server: Server): void {
         {
           name: 'rew_api_measure_workflow',
           title: 'REW Measurement Workflow',
-          description: 'Complete measurement workflow orchestration. Actions: setup (auto-configure devices), check_levels (verify signal chain), calibrate_level (target SPL), measure (single sweep), measure_sequence (L/R or multi-position), get_status (devices and measurement count). Handles device selection, blocking mode, and result retrieval automatically. Note: Sweep measurements require REW Pro license. Plays sound: check_levels, calibrate_level, measure and measure_sequence play noise or sweeps; annotated for them. ' + CAP,
+          description: 'Complete measurement workflow orchestration. Actions: setup (auto-configure devices), check_levels (verify signal chain), calibrate_level (target SPL), measure (single sweep), measure_sequence (several sweeps, e.g. multi-position; it does not switch REW\'s output between speakers), get_status (devices and measurement count). Handles device selection, blocking mode, and result retrieval automatically. Note: Sweep measurements require REW Pro license. Plays sound: check_levels, calibrate_level, measure and measure_sequence play noise or sweeps; annotated for them. ' + CAP,
           inputSchema: inputSchemaOf(ApiMeasureWorkflowInputSchema),
           annotations: annotate('REW Measurement Workflow', PLAYS_SOUND)
         },

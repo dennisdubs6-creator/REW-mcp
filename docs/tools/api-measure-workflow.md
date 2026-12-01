@@ -88,23 +88,33 @@ Auto-calibrate output level to achieve target SPL. SPL meter 1 must be running
 the result is an error (`no_spl_reading`) and no level is sent. Pink noise
 starts at -20 dBFS and is never raised above the cap; when the target would need
 more, `target_reached` is false, and `recommendation` says so and suggests
-raising the monitor gain instead. `estimated_spl_db` is the measured SPL plus the level
-change made, not the target, and is not measured again. The generator is stopped
-afterwards, also on failure.
+raising the monitor gain instead. `estimated_spl_db` is the measured SPL plus
+the level change made, not the target, and is not measured again. The generator
+is stopped afterwards, also on failure.
 
 ### measure
 Execute a single sweep measurement at the level REW reads back.
 
 ### measure_sequence
-Execute multiple measurements in sequence (e.g., Left/Right speakers, multiple
-positions). The level is read back against the cap before every sweep.
+Execute multiple measurements in sequence (e.g., multiple positions). The level
+is read back against the cap before every sweep. Without
+`sequence.measurements` it plays two sweeps named "Sweep 1" and "Sweep 2"; it
+names no speaker.
+
+A sweep is completed only when exactly one new measurement appears in REW. The
+sequence stops at the first sweep that fails, times out, or leaves no
+identifiable measurement (`NO_NEW_MEASUREMENT`, `AMBIGUOUS_MEASUREMENT`), because
+that sweep may still be playing. An entry with `output_channel` `left` and one
+with `right` are compared: when their responses are nearly identical the later
+one is not completed (`SAME_SPEAKER_SUSPECTED`) and the sequence stops. Other
+nearly identical sweeps only give a warning.
 
 ### Output channel
 `measurement.output_channel` and each `sequence.measurements[].output_channel`
 are accepted but not applied: no request sets REW's output channel, so every
 sweep plays on the output selected in REW. The entries of a sequence differ only
-in name and notes. To measure the left and right speakers, select the output in
-REW (or, on the Java driver, with `rew_api_audio` `set_output_mapping`) and run `measure` once per speaker; a sequence
+in name and notes, and in the left/right comparison above. To measure the left
+and right speakers, select the output in REW (or, on the Java driver, with `rew_api_audio` `set_output_mapping`) and run `measure` once per speaker; a sequence
 only switches speakers if someone changes the output in REW during
 `delay_between_ms`.
 
@@ -170,16 +180,16 @@ await rew_api_measure_workflow({
 });
 
 // 6. Or execute a sequence (every sweep plays on the output selected in REW;
-//    output_channel is accepted but not applied, see "Output channel")
+//    output_channel is not applied, see "Output channel")
 await rew_api_measure_workflow({
   action: "measure_sequence",
   measurement: { level_dbfs: -12 },
   sequence: {
     measurements: [
-      { name: "Left Speaker", output_channel: "left" },
-      { name: "Right Speaker", output_channel: "right" }
+      { name: "Left, listening position" },
+      { name: "Left, 30 cm forward" }
     ],
-    delay_between_ms: 3000
+    delay_between_ms: 15000
   }
 });
 ```
@@ -230,8 +240,8 @@ await rew_api_measure_workflow({
   "success": true,
   "message": "Completed 2/2 measurements",
   "measurements": [
-    { "success": true, "uuid": "abc123", "name": "Left Speaker", "duration_ms": 5100 },
-    { "success": true, "uuid": "def456", "name": "Right Speaker", "duration_ms": 5200 }
+    { "success": true, "uuid": "abc123", "name": "Left, listening position", "duration_ms": 5100 },
+    { "success": true, "uuid": "def456", "name": "Left, 30 cm forward", "duration_ms": 5200 }
   ]
 }
 ```

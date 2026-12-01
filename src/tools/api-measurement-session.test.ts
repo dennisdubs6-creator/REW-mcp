@@ -19,6 +19,16 @@ vi.mock('./api-connect.js', () => ({
 import { getActiveApiClient } from './api-connect.js';
 const mockGetActiveApiClient = vi.mocked(getActiveApiClient);
 
+/** A response with a point every 1/24 octave; `seed` changes its shape, as another speaker's place in the room does. */
+function response(seed: number) {
+  const frequencies_hz = Array.from({ length: 200 }, (_, i) => 50 * 2 ** (i / 24));
+  return {
+    frequencies_hz,
+    spl_db: frequencies_hz.map(f => 75 + 4 * Math.sin(seed * Math.log2(f) * 5)),
+    phase_degrees: frequencies_hz.map(() => 0)
+  };
+}
+
 describe('executeApiMeasurementSession', () => {
   // Mock REW client
   const mockClient = {
@@ -26,13 +36,15 @@ describe('executeApiMeasurementSession', () => {
     setBlockingMode: vi.fn(),
     listMeasurements: vi.fn(),
     executeMeasureCommand: vi.fn(),
-    getMeasureLevel: vi.fn()
+    getMeasureLevel: vi.fn(),
+    getFrequencyResponse: vi.fn()
   };
 
   beforeEach(() => {
     vi.clearAllMocks();
     // Every audible action reads back the level REW will play at (ticket cf-17)
     mockClient.getMeasureLevel.mockResolvedValue({ level: -12, value: -12, unit: 'dBFS' });
+    mockClient.getFrequencyResponse.mockRejectedValue(new Error('not available'));
     clearAllSessions();
   });
 
@@ -304,6 +316,68 @@ describe('executeApiMeasurementSession', () => {
       expect(result.error_type).toBe('license_error');
       expect(result.message).toContain('REW Pro license required');
       expect(result.suggestion).toContain('roomeqwizard.com');
+    });
+
+    describe('one speaker measured twice', () => {
+      const kept: { uuid: string; name: string }[] = [];
+
+      beforeEach(() => {
+        kept.length = 0;
+        mockClient.setMeasureNotes.mockResolvedValue(true);
+        mockClient.setBlockingMode.mockResolvedValue(true);
+        mockClient.listMeasurements.mockImplementation(async () => [...kept]);
+        mockClient.executeMeasureCommand.mockImplementation(async () => {
+          kept.push({ uuid: `u${kept.length + 1}`, name: `REW ${kept.length + 1}` });
+          return { success: true, status: 200 };
+        });
+      });
+
+      async function measureLeftThenRight(extra: { accept_similar?: boolean } = {}) {
+        const session = await executeApiMeasurementSession({ action: 'start_session', profile: 'stereo' });
+        const session_id = session.data!.session_id!;
+        const left = await executeApiMeasurementSession({ action: 'measure', session_id, channel: 'left' });
+        const right = await executeApiMeasurementSession({ action: 'measure', session_id, channel: 'right', ...extra });
+        return { session_id, left, right };
+      }
+
+      it('tells the user to switch REW\'s output before the next channel', async () => {
+        mockClient.getFrequencyResponse.mockImplementation(async (uuid: string) => response(uuid === 'u1' ? 1 : 2));
+        const start = await executeApiMeasurementSession({ action: 'start_session' });
+        expect(start.data?.guidance).toMatch(/does not switch REW's output/);
+
+        const { left, right } = await measureLeftThenRight();
+        expect(left.data?.guidance).toMatch(/Right speaker next.*does not switch REW's output/);
+        expect(right.data?.guidance).not.toMatch(/output/);
+      });
+
+      it('records neither the right nor a step when it is nearly identical to the left', async () => {
+        mockClient.getFrequencyResponse.mockResolvedValue(response(1));
+
+        const { session_id, right } = await measureLeftThenRight();
+
+        expect(right.status).toBe('error');
+        expect(right.error_type).toBe('same_speaker_suspected');
+        expect(right.suggestion).toContain('accept_similar');
+        const status = await executeApiMeasurementSession({ action: 'get_status', session_id });
+        expect(status.data?.session?.measurements.map(m => m.channel)).toEqual(['left']);
+        expect(status.data?.sequence_step).toBe('measuring_left');
+      });
+
+      it('records it when the user insists', async () => {
+        mockClient.getFrequencyResponse.mockResolvedValue(response(1));
+
+        const { right } = await measureLeftThenRight({ accept_similar: true });
+
+        expect(right.status).toBe('success');
+        expect(right.data?.sequence_step).toBe('complete');
+      });
+
+      it('says when the two could not be compared', async () => {
+        const { right } = await measureLeftThenRight();
+
+        expect(right.status).toBe('success');
+        expect(right.data?.message).toMatch(/not checked that left and right are different speakers/i);
+      });
     });
 
     it('should set sequence_step to complete after subwoofer measurement', async () => {
