@@ -11,6 +11,7 @@
 3. Tool handlers in `src/tools/` validate input, call REW or internal analysis modules, and return structured results.
 4. Domain logic in `src/analysis/`, `src/interpretation/`, and `src/optimization/` converts raw measurements into findings and recommendations.
 5. Session and measurement state is tracked in `src/session/`, `src/store/`, and `src/resources/` so MCP clients can continue multi-step workflows.
+6. With `REW_WEB_PORT` set, `src/web/server.ts` serves the web app from the same process, on the same store.
 
 ## Protocol
 
@@ -53,7 +54,7 @@ MCP resources that expose session state, measurement payloads, recommendation st
 
 ### `src/cli/`
 
-`rew-mcp doctor` (checks; reads only) and `rew-mcp init` (how to add the server to a client; `--write` adds it to Claude Desktop). Without a command, `src/index.ts` starts the server. `scripts/build-bundle.mjs` (`npm run bundle`) packs the server as a Claude Desktop bundle with a manifest made from `package.json` and the built tool list.
+`rew-mcp doctor` (checks; reads only), `rew-mcp init` (how to add the server to a client; `--write` adds it to Claude Desktop) and `rew-mcp web` (the web app on its own). Without a command, `src/index.ts` starts the server. `scripts/build-bundle.mjs` (`npm run bundle`) packs the server as a Claude Desktop bundle with a manifest made from `package.json` and the built tool list.
 
 ### `src/demo/`
 
@@ -66,6 +67,10 @@ The opt-in room notebook on disk (`REW_NOTEBOOK_DIR`): an append-only log per ro
 ### `src/room-scan/`
 
 A phone scan of the room: `mesh-file.ts` reads PLY, OBJ and GLB, `surfaces.ts` finds flat surfaces (seeded RANSAC, so a file always gives the same result), `scan-room.ts` puts them and the clicked points in the room's frame, and `place-page.ts` writes the page to click on.
+
+### `src/web/`
+
+The web app (docs/web-app.md): an HTTP server on 127.0.0.1 with one page and a small JSON API, started by `rew-mcp web` or, beside the MCP server, by `REW_WEB_PORT`. `server.ts` holds the request checks (Host, page token, Origin) and the routes; `api.ts` what the page can ask, including the short list of tools it may call through `callTool` (`src/tools/index.ts`), the function the MCP handler uses; `display-curve.ts` the curve to draw. `client/` is the page: TypeScript with its own `tsconfig.json` (DOM, no Node), compiled to browser modules in `dist/web/client/` without a bundler. `client/wire.ts` holds the types both sides compile, and `api.ts` fails to compile when a tool result loses a field the page reads.
 
 ### `src/session/` and `src/store/`
 
@@ -81,5 +86,5 @@ Session orchestration and in-memory data storage used by multi-step calibration 
 ## Release Model
 
 - Source is authored in TypeScript under `src/`
-- `npm run build` compiles output to `dist/`
+- `npm run build` compiles output to `dist/`: the server, then the web app's page (`tsc -p src/web/client`)
 - `npm publish` ships the compiled server plus project documentation and governance files

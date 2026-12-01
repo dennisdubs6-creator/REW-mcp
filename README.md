@@ -35,6 +35,7 @@ REW MCP Server lets an LLM control Room EQ Wizard, analyze your measurements, an
 - **GLM context** — For Genelec GLM users (when you say GLM is in use, or give a pre/post pair): what GLM corrected and what it cannot
 - **Placement optimization** — One change at a time, measure after each, and a verdict per feature: improved, unchanged (under 1 dB, or twice the measured repeatability), worsened, or moved
 - **Works with free REW** — You press Measure in REW; the server finds the sweep, asks which speaker played, and checks it. REW Pro is needed only for sweeps the assistant starts itself
+- **Web app** — The same measurements in your browser: the response drawn, the room, the checkup's findings and the check of a change, on your computer only. See [web app](docs/web-app.md)
 - **31 MCP tools** — Offline analysis plus control of REW's API: measurements, signal generator, SPL meter, RTA, EQ, and more
 
 ---
@@ -49,6 +50,7 @@ REW MCP Server lets an LLM control Room EQ Wizard, analyze your measurements, an
 | REW (free) and a measurement mic | "Help me measure my room" (`rew_api_capture`, then `rew_checkup`) | Everything. You press Measure in REW; the assistant finds the sweep |
 | REW Pro | The same, or let the assistant start the sweeps (`rew_api_measurement_session`) | Everything |
 | REW text exports | "Analyze this export" (`rew_ingest_measurement`) | Every analysis the export holds data for: decay and reflections need the impulse response |
+| No MCP client, or you want to see it | `node dist/index.js web` (the [web app](#web-app)) | The demo room, exports and REW's measurements; the response, the checkup and the check of a change. Everything else needs the assistant |
 
 ### What it has been tried with
 
@@ -58,6 +60,7 @@ REW MCP Server lets an LLM control Room EQ Wizard, analyze your measurements, an
 | Computer | macOS; the tests also run on Linux | Windows |
 | Node.js | 20, 22 and 26 | |
 | Client | MCP over stdio with the official SDK client, and the desktop bundle unpacked and run by its manifest | The bundle installed in Claude Desktop itself |
+| Web app | Chromium (Chrome 152) on macOS: light and dark, wide and 390 px wide, on its own and beside the MCP server; REW's measurements loaded from a stand-in for its API | Safari, Firefox; loading from a real REW (the one tried held no measurement) |
 | Devices in REW | Java driver | ASIO (choose devices in REW; the capture and every analysis do not depend on them) |
 
 ### Requirements
@@ -120,6 +123,7 @@ Environment variables, set in the server's environment (the `env` object of the 
 | `REW_MAX_LEVEL_DBFS` | Sets the cap on sweep and generator levels, in dBFS (default -12, never above 0) |
 | `REW_NOTEBOOK_DIR` | Turns the room notebook on and says where it is kept: an absolute path. Without it the server writes nothing to disk, except the page `rew_room_scan` puts next to a scan |
 | `REW_ALLOW_REMOTE_HOST=1` | Lets `rew_api_connect` reach a REW that is not on 127.0.0.1, localhost or ::1 |
+| `REW_WEB_PORT` | Turns the [web app](#web-app) on beside the MCP server, on this port of 127.0.0.1 (for example 52381). Without it the server serves no page. `rew-mcp web` uses it as its default port |
 
 ---
 
@@ -144,6 +148,20 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
         → reports what happened to that feature: improved, unchanged,
           worsened, or moved to another frequency
 ```
+
+---
+
+## Web app
+
+A page in your browser with what the server holds: the measurements, their response, the room, the checkup's findings and the check of a change. It runs the same tools the assistant does, on your computer only, and plays nothing.
+
+![The web app with the demo room: two responses, the room plan and the checkup's findings](docs/images/web-app.png)
+
+```bash
+node dist/index.js web     # opens http://127.0.0.1:52381/ ; Ctrl+C stops it
+```
+
+Started this way it holds its own measurements and needs no MCP client: load the demo room, drop REW text exports on it, or connect to REW and load what you measured. To see what the assistant is working on instead, set `REW_WEB_PORT=52381` in the MCP server's environment and open `http://127.0.0.1:52381/`: the page and the assistant then share the same measurements. See [web app](docs/web-app.md) for what it shows and what it leaves to the assistant.
 
 ---
 
@@ -283,6 +301,7 @@ See [`plugin/README.md`](plugin/README.md) for full details.
 | Document | Description |
 |----------|-------------|
 | [Architecture](docs/architecture.md) | System design and data flow |
+| [Web app](docs/web-app.md) | The page in your browser: how to start it, what it shows, who can reach it |
 | [GLM Context](docs/glm-context.md) | How Genelec GLM works and its limitations |
 | [Analysis Rules](docs/analysis-rules.md) | Detection algorithms and thresholds |
 | [File Formats](docs/file-formats.md) | REW export format specifications |
