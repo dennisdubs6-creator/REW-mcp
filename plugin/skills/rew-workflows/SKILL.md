@@ -142,8 +142,9 @@ The measure-adjust-validate loop. Never skip validation:
 ```
 rew_optimize_room (action: get_recommendation)
   -> [User makes physical change]
-  -> rew_api_measurement_session (measure the affected channel)
-  -> rew_api_get_measurement (load the new measurement by its UUID)
+  -> rew_api_capture (the affected channel: arm, wait, confirm; loads it too)
+     or, with REW Pro, rew_api_measurement_session (measure the affected channel)
+     -> rew_api_get_measurement (load the new measurement by its UUID)
   -> rew_optimize_room (action: validate_adjustment, with pre/post IDs + target freq)
   -> rew_optimize_room (action: check_progress)
   -> [Repeat until should_stop or user satisfied]
@@ -185,7 +186,7 @@ Access resources to maintain context across tool calls without re-running analys
 - Measure L, R, and Sub separately -- never all at once. The session tool enforces left -> right -> sub ordering.
 - Use UUID-based measurement references, not indices. Indices shift when measurements are added or removed in REW.
 - Auto-naming uses `{session_prefix}_{channel}` format. Do not override unless the user requests custom naming.
-- REW Pro license is required for automated sweep measurements. If a 403 error occurs, inform the user about the license requirement.
+- REW Pro license is required for automated sweep measurements. If a 403 error occurs, go on with `rew_api_capture`: the user presses Measure in REW.
 
 ### Analysis Strategy
 
@@ -207,7 +208,7 @@ Access resources to maintain context across tool calls without re-running analys
 - Connection refused: REW is not running or API is not enabled. Direct the user to enable the API in REW Preferences or launch with the `-api` flag.
 - Timeout: REW may be busy processing. Wait and retry once. If persistent, check if REW is frozen.
 - Level clipping: Reduce mic gain or generator level before retrying. Never proceed with clipped input.
-- Measurement fails with 403: REW Pro license required. Cannot be worked around for automated sweeps.
+- Measurement fails with 403: REW Pro license required for automated sweeps. Use `rew_api_capture` instead: the user presses Measure in REW.
 - Session not found: Sessions are in-memory only. If the server restarted, create a new session.
 
 For detailed tool chaining patterns, parameter examples, and error recovery sequences, see `references/tool-chaining.md`.
