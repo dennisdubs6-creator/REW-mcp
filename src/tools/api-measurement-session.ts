@@ -116,6 +116,32 @@ function recordMeasurement(
   // The latest state, not what the caller read before talking to REW: another
   // call may have recorded a channel in between
   const session = getSession(sessionId);
+
+  // One sweep is one channel
+  const current = currentMeasurements(session.measurements);
+  const holder = SESSION_CHANNELS.find(channel => current[channel]?.uuid === measurement.uuid);
+
+  if (holder === measurement.channel) {
+    return {
+      status: 'success',
+      data: {
+        action,
+        session_id: session.session_id,
+        message: `${measurement.uuid} is already the ${holder} measurement`,
+        ...progress(session)
+      }
+    };
+  }
+
+  if (holder) {
+    return {
+      status: 'error',
+      error_type: 'measurement_already_assigned',
+      message: `Measurement ${measurement.uuid} is already the ${holder} measurement of this session`,
+      suggestion: `Use a different measurement for ${measurement.channel}, or re-measure ${holder} first if it was assigned by mistake`
+    };
+  }
+
   const previousStep = session.sequence_step;
   const measurements = [...session.measurements, measurement];
   const pending = { ...session.pending_manual };
@@ -409,32 +435,6 @@ export async function executeApiMeasurementSession(
           }
 
           adopted = candidates[0];
-        }
-
-        // One sweep is one channel. Checked on the latest state, after talking to REW.
-        const current = currentMeasurements(getSession(session.session_id).measurements);
-        const holder = SESSION_CHANNELS.find(channel => current[channel]?.uuid === adopted.uuid);
-
-        if (holder === validated.channel) {
-          const unchanged = getSession(session.session_id);
-          return {
-            status: 'success',
-            data: {
-              action: 'adopt',
-              session_id: unchanged.session_id,
-              message: `${adopted.uuid} is already the ${holder} measurement`,
-              ...progress(unchanged)
-            }
-          };
-        }
-
-        if (holder) {
-          return {
-            status: 'error',
-            error_type: 'measurement_already_assigned',
-            message: `Measurement ${adopted.uuid} is already the ${holder} measurement of this session`,
-            suggestion: `Adopt a different measurement for ${validated.channel}, or re-measure ${holder} first if it was assigned by mistake`
-          };
         }
 
         return recordMeasurement(session.session_id, 'adopt', {

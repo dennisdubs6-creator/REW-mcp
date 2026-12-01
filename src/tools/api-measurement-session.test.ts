@@ -920,6 +920,27 @@ describe('executeApiMeasurementSession', () => {
       expect(status.data?.sequence_step).toBe('complete');
     });
 
+    it('does not let an API sweep and an overlapping adopt record the same measurement', async () => {
+      // REW holds nothing until the sweep has run, then left-1
+      let swept = false;
+      mockClient.listMeasurements.mockReset();
+      mockClient.listMeasurements.mockImplementation(() => Promise.resolve(swept ? [LEFT_1] : []));
+      mockClient.executeMeasureCommand.mockImplementation(() => {
+        swept = true;
+        return Promise.resolve({ success: true, status: 200 });
+      });
+
+      // adopt(right, left-1) arrives while measure(left) is between its sweep and its readback
+      const measuring = measure('left');
+      await vi.waitFor(() => expect(swept).toBe(true));
+      const [measured, adopted] = await Promise.all([measuring, adopt('right', 'left-1')]);
+
+      expect([measured.status, adopted.status].sort()).toEqual(['error', 'success']);
+      const status = await executeApiMeasurementSession({ action: 'get_status', session_id: sessionId });
+      expect(status.data?.measurements).toHaveLength(1);
+      expect(status.data?.sequence_step).not.toBe('complete');
+    });
+
     it('rejects a UUID REW does not hold, and an adopt with nothing waiting', async () => {
       rewHolds([LEFT_1]);
       const unknown = await adopt('left', 'not-in-rew');
