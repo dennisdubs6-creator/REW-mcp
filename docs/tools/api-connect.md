@@ -108,6 +108,11 @@ On success:
 A failed connection is an error result (`isError: true`):
 `{ "status": "error", "error_type": "connection_error", "message": "<why it failed>", "suggestion", "details": { "diagnostics": {...} } }`.
 
+A failed attempt leaves an earlier connection as it was, and the message says
+so. When two attempts overlap, the newer call's connection is kept: an older
+one that finishes after it is an error with `error_type: "superseded"` naming
+the connection in use (or a success, when both went to the same URL).
+
 ### Diagnostics Object
 
 The diagnostics object, in a success and in a failed connection's `details`:
