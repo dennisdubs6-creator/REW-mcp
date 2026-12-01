@@ -26,6 +26,9 @@ Present the recommendation to the user:
 - **Expected improvement**: quantified when possible (e.g., "Reduce null depth by 3-6 dB")
 - **Fixability**: whether this is a placement, settings, or treatment change
 - **Priority rank**: N of M total issues
+- **Tried before**: if `earlier_attempts` is not empty, say what was changed then and how it went. This is context for the user, not a reason to skip the recommendation.
+
+Keep the `recommendation_id`. If the user has more than one room or layout, pass a `setup_label` on every call (and a new one after the layout changes), and pass `channel` so left and right attempts stay apart.
 
 If the recommendation's `issue_category` is `sbir_candidate`, the null could be boundary interference or a room mode dip, and the response alone cannot tell which. Do not have the user move anything yet. Ask them to measure from the front of the speaker's woofer to the wall behind it, the nearest side wall, the floor and the ceiling, then call `get_recommendation` again with those as `speaker_boundary_distances` (with `unit`). The answer is then either `sbir`, naming the boundary to act on, or a plain `null`.
 
@@ -47,9 +50,10 @@ After the user confirms the change, guide a re-measurement:
 
 Call `rew_optimize_room` with action `validate_adjustment`. Provide:
 - `measurement_id`: the REW UUID of the new (post-adjustment) measurement
-- `pre_measurement_id`: the REW UUID of the previous measurement of the same channel (before the adjustment)
-- `target_frequency_hz`: the recommendation's `issue_frequency_hz`
-- `target_category`: the recommendation's `issue_category` (peak, room_modes, null, sbir, sub_integration, lr_symmetry)
+- `recommendation_id`: the ID from the recommendation. It supplies the before measurement, the frequency and the category, and records the attempt in the journal.
+- `change_made`: one sentence saying what the user actually did (e.g. "moved the left monitor 15 cm away from the back wall")
+
+Without a `recommendation_id`, provide `pre_measurement_id`, `target_frequency_hz` (the recommendation's `issue_frequency_hz`) and `target_category` (its `issue_category`) instead; the attempt is then not recorded.
 
 A peak or null is compared within a third of an octave either side of that frequency, so one that only shifted is still seen.
 
@@ -75,7 +79,7 @@ Present the progress assessment:
 ### 5. Continue or Stop
 
 If `should_stop` is true or the user is satisfied:
-- Present a final summary of all adjustments made and their results
+- Present a final summary of all adjustments made and their results (the `recommendations://<setup_label>` resource lists every recorded attempt)
 - Suggest running `/rew:analyze` for a fresh comprehensive analysis of the optimized room
 - Congratulate the user
 

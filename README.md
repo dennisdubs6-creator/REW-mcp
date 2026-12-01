@@ -185,8 +185,10 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 |--------------|-------------|
 | `session://{session_id}` | Session state, step, and captured measurements |
 | `measurement://{measurement_id}` | Stored frequency response data and metadata |
-| `recommendations://{session_id}` | Active optimization recommendations |
+| `recommendations://{setup_label}` | Optimisation journal for a setup: recommendations, what was changed, how it went |
 | `history://{session_id}` | Measurement history and summaries |
+
+The optimisation journal is kept in memory. Set the `REW_MCP_DATA_DIR` environment variable to a directory to keep it in `journal.json` there across restarts.
 
 </details>
 

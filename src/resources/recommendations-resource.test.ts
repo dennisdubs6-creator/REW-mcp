@@ -1,73 +1,64 @@
 /**
- * Unit tests for recommendations resource handler
- *
- * Tests readRecommendationsResource function for correct data return
- * and -32002 error handling.
+ * Unit tests for the recommendations resource: the optimisation journal of a setup.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { readRecommendationsResource } from './recommendations-resource.js';
-import { createSession, clearAllSessions } from '../session/index.js';
+import { readRecommendationsResource, listRecommendationResources } from './recommendations-resource.js';
+import { openRecommendation, recordOutcome, reloadJournal } from '../journal/index.js';
+
+const recommend = (setup: string, frequency_hz: number) => openRecommendation({
+  setup,
+  measurement: { id: `m-${frequency_hz}` },
+  issue: { category: 'peak', frequency_hz, severity: 'moderate', description: `Peak at ${frequency_hz} Hz` },
+  recommendation: { element: 'monitors', action: 'Adjust speaker distance', confidence: 'medium' }
+});
 
 describe('recommendations-resource', () => {
   beforeEach(() => {
-    clearAllSessions();
+    delete process.env.REW_MCP_DATA_DIR;
+    reloadJournal();
   });
 
-  describe('readRecommendationsResource', () => {
-    it('returns recommendations structure for valid session', () => {
-      const session = createSession('Test session');
-      const result = readRecommendationsResource(session.session_id);
+  it('is empty, not an error, for a setup nothing was recorded for', () => {
+    const result = readRecommendationsResource('default');
 
-      expect(result.session_id).toBe(session.session_id);
-      expect(result.current_recommendation).toBeNull();
-      expect(result.tried_recommendations).toEqual([]);
-      expect(result.validation_status).toBeNull();
+    expect(result).toEqual({ setup: 'default', persisted: false, open: [], attempts: [] });
+  });
+
+  it('separates open recommendations from attempts with a result', () => {
+    const tried = recommend('studio', 62);
+    const open = recommend('studio', 125);
+    recordOutcome(tried.id, {
+      change_made: 'moved the left monitor 15 cm',
+      before: { id: 'm-62' },
+      after: { id: 'm-62-after' },
+      improvement_type: 'partial',
+      pre_value_db: 8,
+      post_value_db: 5,
+      summary: 'Peak at 62 Hz improved from 8.0 dB to 5.0 dB'
     });
 
-    it('returns placeholder structure (full tracking out of scope)', () => {
-      const session = createSession();
-      const result = readRecommendationsResource(session.session_id);
+    const result = readRecommendationsResource('studio');
 
-      // Verify placeholder structure matches expected format
-      expect(result).toHaveProperty('session_id');
-      expect(result).toHaveProperty('current_recommendation');
-      expect(result).toHaveProperty('tried_recommendations');
-      expect(result).toHaveProperty('validation_status');
+    expect(result.open.map(e => e.id)).toEqual([open.id]);
+    expect(result.attempts.map(e => e.id)).toEqual([tried.id]);
+    expect(result.attempts[0].outcome?.change_made).toBe('moved the left monitor 15 cm');
+  });
 
-      // All tracking fields should be null/empty (placeholder)
-      expect(result.current_recommendation).toBeNull();
-      expect(result.tried_recommendations).toEqual([]);
-    });
+  it('keeps setups apart, and reads a label with spaces from its URI form', () => {
+    recommend('living room', 62);
+    recommend('studio', 62);
 
-    it('throws -32002 error for invalid session ID', () => {
-      const invalidId = '00000000-0000-0000-0000-000000000000';
-      try {
-        readRecommendationsResource(invalidId);
-        expect.fail('Should have thrown');
-      } catch (error: unknown) {
-        expect((error as { code: number }).code).toBe(-32002);
-        expect((error as Error).message).toContain('not found');
-        expect((error as Error).message).toContain(invalidId);
-      }
-    });
+    expect(readRecommendationsResource('living%20room').open).toHaveLength(1);
+    expect(readRecommendationsResource('living%20room').setup).toBe('living room');
+  });
 
-    it('throws -32002 error for empty session ID', () => {
-      try {
-        readRecommendationsResource('');
-        expect.fail('Should have thrown');
-      } catch (error: unknown) {
-        expect((error as { code: number }).code).toBe(-32002);
-      }
-    });
+  it('lists one resource per setup', () => {
+    recommend('living room', 62);
+    recommend('studio', 62);
+    recommend('studio', 125);
 
-    it('throws -32002 error for malformed session ID', () => {
-      try {
-        readRecommendationsResource('not-a-valid-uuid');
-        expect.fail('Should have thrown');
-      } catch (error: unknown) {
-        expect((error as { code: number }).code).toBe(-32002);
-      }
-    });
+    expect(listRecommendationResources().map(r => r.uri))
+      .toEqual(['recommendations://living%20room', 'recommendations://studio']);
   });
 });

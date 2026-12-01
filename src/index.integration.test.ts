@@ -708,7 +708,7 @@ describe('MCP Prompts and Resources Integration', () => {
       const templates = resourceTemplates.map(t => t.uriTemplate);
       expect(templates).toContain('session://{session_id}');
       expect(templates).toContain('measurement://{measurement_id}');
-      expect(templates).toContain('recommendations://{session_id}');
+      expect(templates).toContain('recommendations://{setup_label}');
       expect(templates).toContain('history://{session_id}');
     });
 

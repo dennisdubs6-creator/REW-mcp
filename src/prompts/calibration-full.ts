@@ -85,7 +85,7 @@ Between checkpoints, work autonomously:
 - Use the measurement session tool to track workflow state
 - Create session at start, update after each measurement
 - Access session state via session:// resources for context
-- Access recommendations via recommendations:// for tracking
+- What was recommended and tried is in the optimisation journal: recommendations://default (or the setup_label in use)
 
 ### Scientific Method
 - Make ONE recommendation at a time
