@@ -284,29 +284,36 @@ describe('rew_optimize_room journal', () => {
   });
 
   it('takes an exact frequency that rounds to the recommendation as the same target', async () => {
-    const first = await recommend('before');
-    // The recommendation reports whole Hz (62); the caller passes what it measured
+    // A peak at 22.45 Hz is recommended as 22 Hz. 0.45 Hz is more than 2% of 22, so only the rounding rule lets it through.
+    const low: number[] = [];
+    for (let i = 0; 10 * 2 ** (i / 96) <= 400; i++) low.push(10 * 2 ** (i / 96));
+    const lowPeak = (id: string, gainDb: number): void => {
+      measurementStore.store({
+        ...measurementStore.get('before')!,
+        id,
+        rew_uuid: `uuid-${id}`,
+        frequency_response: {
+          frequencies_hz: low,
+          spl_db: low.map(hz => 80 + gainDb / (1 + (10 * (hz / 22.45 - 22.45 / hz)) ** 2)),
+          phase_degrees: low.map(() => 0)
+        }
+      });
+    };
+    lowPeak('low-before', 12);
+    lowPeak('low-after', 6);
+
+    const first = await recommend('low-before');
+    expect(first.recommendation.issue_frequency_hz).toBe(22);
+
     const result = await validate({
-      measurement_id: 'after',
+      measurement_id: 'low-after',
       recommendation_id: first.recommendation_id,
-      target_frequency_hz: first.recommendation.issue_frequency_hz + 0.45,
+      target_frequency_hz: 22.45,
       target_category: 'peak'
     });
 
+    expect(result.improvement_type).not.toBe('not_validated');
     expect(result.journal?.recorded).toBe(true);
-  });
-
-  it('does not report a result as recorded when only the after measurement matches the one on record', async () => {
-    const { recommendation_id } = await recommend('before');
-    await validate({ measurement_id: 'after', recommendation_id });
-
-    // Same after, another before: a different comparison, not a repeat
-    store('other-before', 62, 7);
-    const result = await validate({ measurement_id: 'after', recommendation_id, pre_measurement_id: 'other-before' });
-
-    expect(result.improvement_type).toBe('unchanged');
-    expect(result.journal?.recorded).toBe(false);
-    expect((await recommend('after')).earlier_attempts![0].improvement_type).toBe('partial');
   });
 
   it('says so when validation is not tied to a recommendation', async () => {

@@ -603,12 +603,21 @@ function recordAttempt(
   // A validation that could not measure the issue is not a result. The
   // recommendation stays open for the one that can.
   if (result.improvement_type === 'not_validated') {
+    // Read now, not from before the measurements were fetched: another
+    // validation may have recorded a result in between
+    let onRecord: JournalEntry | undefined;
+    try {
+      onRecord = getEntry(entry.id);
+    } catch (error) {
+      return { persisted: false, recorded: false, recommendation_id: entry.id, error: error instanceof Error ? error.message : 'Journal unavailable' };
+    }
+
     return {
       ...journalNote(),
       recorded: false,
       recommendation_id: entry.id,
-      reason: entry.outcome
-        ? `Nothing was measured, so nothing was recorded. Recommendation ${entry.id} already has a result on record (${entry.outcome.recorded_at}), which was kept; for another attempt call get_recommendation again and use the new recommendation_id.`
+      reason: onRecord?.outcome
+        ? `Nothing was measured, so nothing was recorded. Recommendation ${entry.id} already has a result on record (${onRecord.outcome.recorded_at}), which was kept; for another attempt call get_recommendation again and use the new recommendation_id.`
         : `Nothing was measured, so nothing was recorded. Recommendation ${entry.id} stays open: validate again with the same recommendation_id once the reason above is dealt with.`
     };
   }
