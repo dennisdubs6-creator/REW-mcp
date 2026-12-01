@@ -185,6 +185,20 @@ describe('optimization-workflow prompt', () => {
       expect(userMsg?.content.text).toContain('Right Speaker');
     });
 
+    it('measures and checks without REW Pro', () => {
+      const session = createSession();
+      updateSession(session.session_id, {
+        measurements: [{ name: 'Test', channel: 'left', timestamp: Date.now() }],
+      });
+
+      const text = getOptimizationWorkflowMessages({ session_id: session.session_id })
+        .find((m) => m.role === 'user')?.content.text;
+
+      for (const tool of ['rew_api_capture', 'rew_checkup', 'rew_room_scan', 'rew_notebook']) {
+        expect(text).toContain(tool);
+      }
+    });
+
     it('mentions recommendation types', () => {
       const session = createSession();
       updateSession(session.session_id, {
