@@ -1,9 +1,40 @@
-# Glossary
+# REW MCP
 
-Terms used in this codebase. Use them exactly in code, docs and reviews.
+An MCP server that lets an AI client drive Room EQ Wizard (REW) and analyse room measurements. Use these terms exactly in code, docs and reviews.
 
-**Tool descriptor**: one MCP tool as data: its name, title, description, input schema and handler. Each file in `src/tools/` exports one, built with `defineTool` or `defineRewTool`.
+## Language
 
-**Tool runner**: the module that runs a tool descriptor (`src/tools/runner.ts`). It parses input, hands REW tools the active connection, and turns every failure into one error envelope. Tools are tested through it.
+### Measurements
 
-**Active connection**: the single REW client the server is currently connected through (`src/api/connection.ts`). Set by `rew_api_connect`; read by the tool runner and the TUI bridge.
+**REW measurement**:
+A measurement that lives inside the REW application, identified by the UUID REW assigns it.
+_Avoid_: Remote measurement, API measurement
+
+**Stored measurement**:
+A parsed copy of measurement data held by the server for analysis, identified by a measurement ID the server assigns.
+_Avoid_: Local measurement, ingested measurement, cached measurement
+
+**Speaker**:
+The loudspeaker a measurement was taken of, such as left, right or sub.
+_Avoid_: Channel
+
+**Ingest**:
+To parse measurement data into a stored measurement.
+_Avoid_: Import, load
+
+**Import**:
+To push measurement data into REW, creating a REW measurement.
+_Avoid_: Ingest, upload
+
+### Server
+
+**Tool descriptor**:
+One MCP tool as data: its name, title, description, input schema and handler.
+_Avoid_: Tool definition, tool registration
+
+**Tool runner**:
+The single path through which every tool descriptor is run, so that input checking and failure reporting are the same for all tools.
+
+**Active connection**:
+The one connection to REW that the server is currently using.
+_Avoid_: Current client, REW session
