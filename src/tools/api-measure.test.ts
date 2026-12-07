@@ -5,21 +5,16 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { executeApiMeasure } from './api-measure.js';
+import { apiMeasureTool } from './api-measure.js';
+import { runTool } from './runner.js';
+import { fakeClient } from './fake-client.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import { z } from 'zod';
 
-// Mock getActiveApiClient
-vi.mock('./api-connect.js', () => ({
-  getActiveApiClient: vi.fn()
-}));
-
-import { getActiveApiClient } from './api-connect.js';
-const mockGetActiveApiClient = vi.mocked(getActiveApiClient);
 
 describe('executeApiMeasure', () => {
   // Mock REW client
-  const mockClient = {
+  const mockClient = fakeClient({
     getMeasureLevel: vi.fn(),
     getSweepConfig: vi.fn(),
     getMeasureCommands: vi.fn(),
@@ -27,30 +22,17 @@ describe('executeApiMeasure', () => {
     setSweepConfig: vi.fn(),
     setMeasureNotes: vi.fn(),
     executeMeasureCommand: vi.fn()
-  };
+  });
+
+  const run = (input: unknown) => runTool(apiMeasureTool, input, mockClient);
 
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  describe('Connection handling', () => {
-    it('should return connection_error when client is not connected', async () => {
-      mockGetActiveApiClient.mockReturnValue(null);
-
-      const result = await executeApiMeasure({
-        action: 'status'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_error');
-      expect(result.message).toContain('Not connected to REW API');
-      expect(result.suggestion).toContain('rew_api_connect');
-    });
-  });
 
   describe('status action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return current measurement status with all config fields', async () => {
@@ -62,7 +44,7 @@ describe('executeApiMeasure', () => {
       });
       mockClient.getMeasureCommands.mockResolvedValue(['Measure', 'SPL', 'Cancel']);
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'status'
       });
 
@@ -87,7 +69,7 @@ describe('executeApiMeasure', () => {
       mockClient.getSweepConfig.mockResolvedValue(null);
       mockClient.getMeasureCommands.mockResolvedValue([]);
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'status'
       });
 
@@ -105,11 +87,10 @@ describe('executeApiMeasure', () => {
 
   describe('configure action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return validation error when config not provided', async () => {
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'configure'
       });
 
@@ -122,7 +103,7 @@ describe('executeApiMeasure', () => {
     it('should set level_db when provided', async () => {
       mockClient.setMeasureLevel.mockResolvedValue(true);
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'configure',
         config: {
           level_db: -18
@@ -138,7 +119,7 @@ describe('executeApiMeasure', () => {
     it('should set sweep config when freq params provided', async () => {
       mockClient.setSweepConfig.mockResolvedValue(true);
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'configure',
         config: {
           start_freq_hz: 10,
@@ -159,7 +140,7 @@ describe('executeApiMeasure', () => {
     it('should set notes when provided', async () => {
       mockClient.setMeasureNotes.mockResolvedValue(true);
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'configure',
         config: {
           notes: 'Test measurement'
@@ -176,7 +157,7 @@ describe('executeApiMeasure', () => {
       mockClient.setSweepConfig.mockResolvedValue(true);
       mockClient.setMeasureNotes.mockResolvedValue(true);
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'configure',
         config: {
           level_db: -15,
@@ -201,7 +182,7 @@ describe('executeApiMeasure', () => {
     it('should report failed configuration', async () => {
       mockClient.setMeasureLevel.mockResolvedValue(false);
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'configure',
         config: {
           level_db: -12
@@ -215,7 +196,6 @@ describe('executeApiMeasure', () => {
 
   describe('sweep action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should apply config before sweep when provided', async () => {
@@ -226,7 +206,7 @@ describe('executeApiMeasure', () => {
         status: 200
       });
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'sweep',
         config: {
           level_db: -12,
@@ -247,7 +227,7 @@ describe('executeApiMeasure', () => {
         status: 202
       });
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'sweep'
       });
 
@@ -262,7 +242,7 @@ describe('executeApiMeasure', () => {
         status: 200
       });
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'sweep'
       });
 
@@ -277,7 +257,7 @@ describe('executeApiMeasure', () => {
         status: 403
       });
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'sweep'
       });
 
@@ -294,7 +274,7 @@ describe('executeApiMeasure', () => {
         data: 'REW Pro required for this feature'
       });
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'sweep'
       });
 
@@ -310,7 +290,7 @@ describe('executeApiMeasure', () => {
         status: 500
       });
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'sweep'
       });
 
@@ -323,7 +303,6 @@ describe('executeApiMeasure', () => {
 
   describe('spl action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should call executeMeasureCommand with SPL on success', async () => {
@@ -332,7 +311,7 @@ describe('executeApiMeasure', () => {
         status: 200
       });
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'spl'
       });
 
@@ -348,7 +327,7 @@ describe('executeApiMeasure', () => {
         status: 500
       });
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'spl'
       });
 
@@ -361,7 +340,6 @@ describe('executeApiMeasure', () => {
 
   describe('cancel action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should call executeMeasureCommand with Cancel on success', async () => {
@@ -370,7 +348,7 @@ describe('executeApiMeasure', () => {
         status: 200
       });
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'cancel'
       });
 
@@ -386,132 +364,13 @@ describe('executeApiMeasure', () => {
         status: 404
       });
 
-      const result = await executeApiMeasure({
+      const result = await run({
         action: 'cancel'
       });
 
       expect(result.status).toBe('success');
       expect(result.data?.success).toBe(false);
       expect(result.data?.message).toContain('No measurement to cancel');
-    });
-  });
-
-  describe('Error handling', () => {
-    beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
-    });
-
-    it('should handle ZodError with validation_error type', async () => {
-      const result = await executeApiMeasure({
-        action: 'status',
-        config: {
-          level_db: 100 // Out of range
-        }
-      } as any);
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('validation_error');
-      expect(result.message).toContain('Invalid input');
-      expect(result.suggestion).toContain('Check input parameters');
-    });
-
-    it('should handle REWApiError with connection_refused code', async () => {
-      mockClient.getMeasureLevel.mockRejectedValue(
-        new REWApiError('Connection refused', 'CONNECTION_REFUSED')
-      );
-
-      const result = await executeApiMeasure({
-        action: 'status'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_refused');
-      expect(result.message).toBe('Connection refused');
-      expect(result.suggestion).toContain('REW is running with API enabled');
-    });
-
-    it('should handle REWApiError with not_found code', async () => {
-      mockClient.getMeasureLevel.mockRejectedValue(
-        new REWApiError('Endpoint not found', 'NOT_FOUND')
-      );
-
-      const result = await executeApiMeasure({
-        action: 'status'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('not_found');
-      expect(result.suggestion).toContain('Check REW application for errors');
-    });
-
-    it('should handle REWApiError with timeout code', async () => {
-      mockClient.getMeasureLevel.mockRejectedValue(
-        new REWApiError('Request timeout', 'TIMEOUT')
-      );
-
-      const result = await executeApiMeasure({
-        action: 'status'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('timeout');
-      expect(result.suggestion).toContain('REW is busy or frozen');
-    });
-
-    it('should handle REWApiError with internal_error code', async () => {
-      mockClient.getMeasureLevel.mockRejectedValue(
-        new REWApiError('Internal server error', 'INTERNAL_ERROR')
-      );
-
-      const result = await executeApiMeasure({
-        action: 'status'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.suggestion).toContain('Check REW application for errors');
-    });
-
-    it('should handle REWApiError with invalid_response code', async () => {
-      mockClient.getMeasureLevel.mockRejectedValue(
-        new REWApiError('Invalid response format', 'INVALID_RESPONSE')
-      );
-
-      const result = await executeApiMeasure({
-        action: 'status'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('invalid_response');
-      expect(result.suggestion).toContain('Check REW application for errors');
-    });
-
-    it('should handle unknown Error type', async () => {
-      mockClient.getMeasureLevel.mockRejectedValue(
-        new Error('Unexpected error')
-      );
-
-      const result = await executeApiMeasure({
-        action: 'status'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unexpected error');
-      expect(result.suggestion).toContain('Check REW API connection');
-    });
-
-    it('should handle unknown error without Error instance', async () => {
-      mockClient.getMeasureLevel.mockRejectedValue('String error');
-
-      const result = await executeApiMeasure({
-        action: 'status'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unknown error occurred');
-      expect(result.suggestion).toContain('Check REW API connection');
     });
   });
 });

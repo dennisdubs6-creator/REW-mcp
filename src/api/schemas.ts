@@ -90,60 +90,6 @@ export interface InputLevels {
   time_span_seconds: number;
 }
 
-// REW client type (for workflow functions that accept client parameter)
-// This is a structural type, not validation - client is internal
-export interface REWClientLike {
-  getAudioStatus(): Promise<unknown>;
-  getSampleRate(): Promise<number>;
-  getJavaInputDevice(): Promise<string | null>;
-  getJavaOutputDevice(): Promise<string | null>;
-  getJavaInputDevices(): Promise<string[]>;
-  getJavaOutputDevices(): Promise<string[]>;
-  getAvailableSampleRates(): Promise<number[]>;
-  setJavaInputDevice(device: string): Promise<boolean>;
-  setJavaOutputDevice(device: string): Promise<boolean>;
-  setSampleRate(rate: number): Promise<boolean>;
-  getInputCalibration(): Promise<unknown>;
-  getBlockingMode(): Promise<boolean>;
-  setBlockingMode(enabled: boolean): Promise<boolean>;
-  getMeasurementCount?(): Promise<number>;
-  listMeasurements(): Promise<unknown[]>;
-  getMeasureLevel(): Promise<unknown>;
-  setMeasureLevel(level: number, unit?: string): Promise<boolean>;
-  getSweepConfig(): Promise<unknown>;
-  setSweepConfig(config: unknown): Promise<boolean>;
-  setMeasureNotes(notes: string): Promise<boolean>;
-  getMeasureCommands(): Promise<string[]>;
-  executeMeasureCommand(command: string, parameters?: string[]): Promise<unknown>;
-  setGeneratorSignal(signal: string): Promise<boolean>;
-  setGeneratorLevel(level: number, unit?: string): Promise<boolean>;
-  executeGeneratorCommand(command: string): Promise<boolean>;
-  getSPLMeterLevels(meterId: number): Promise<unknown>;
-  getInputLevelCommands(): Promise<string[]>;
-  startInputLevelMonitoring(): Promise<boolean>;
-  stopInputLevelMonitoring(): Promise<boolean>;
-  getInputLevelUnits(): Promise<string[]>;
-  getInputLevels(unit?: string): Promise<InputLevels | null>;
-  // P1 additions
-  getMeasurementCommands?(uuid: string): Promise<string[]>;
-  executeMeasurementCommand?(uuid: string, command: string, parameters?: string[]): Promise<unknown>;
-  getGroupDelay?(uuid: string, options?: unknown): Promise<unknown>;
-  getDistortion?(uuid: string): Promise<unknown>;
-  getSelectedMeasurement?(): Promise<string | null>;
-  setSelectedMeasurement?(uuid: string): Promise<boolean>;
-  getOutputCalibration?(): Promise<unknown>;
-  getMeasurementFilters?(uuid: string): Promise<unknown[]>;
-  setMeasurementFilters?(uuid: string, filters: unknown[]): Promise<boolean>;
-  matchTarget?(uuid: string): Promise<{ success: boolean }>;
-  // P2 additions
-  listGroups?(): Promise<unknown[]>;
-  createGroup?(name: string): Promise<{ id: string }>;
-  getRTACommands?(): Promise<string[]>;
-  executeRTACommand?(command: string): Promise<{ success: boolean; status: number }>;
-  importFrequencyResponseFile?(filePath: string): Promise<{ success: boolean; uuid?: string }>;
-  importImpulseResponseFile?(filePath: string): Promise<{ success: boolean; uuid?: string }>;
-}
-
 // Group delay data schema
 export const GroupDelaySchema = z.object({
   frequencies_hz: z.array(z.number()),

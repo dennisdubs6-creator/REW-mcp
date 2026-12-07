@@ -2,31 +2,29 @@
  * Unit tests for api-measurement-session tool handler
  *
  * Tests all action branches (start_session, measure, get_status, stop_session) and error paths.
- * Uses vi.mock for getActiveApiClient.
+ * Runs the tool through the runner with a fake client as the active connection.
  * Target: 80%+ line coverage of api-measurement-session.ts
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { executeApiMeasurementSession } from './api-measurement-session.js';
+import { apiMeasurementSessionTool } from './api-measurement-session.js';
+import { runTool } from './runner.js';
+import { fakeClient } from './fake-client.js';
+import { setActiveConnection } from '../api/connection.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import { clearAllSessions } from '../session/index.js';
 
-// Mock getActiveApiClient
-vi.mock('./api-connect.js', () => ({
-  getActiveApiClient: vi.fn()
-}));
-
-import { getActiveApiClient } from './api-connect.js';
-const mockGetActiveApiClient = vi.mocked(getActiveApiClient);
 
 describe('executeApiMeasurementSession', () => {
   // Mock REW client
-  const mockClient = {
+  const mockClient = fakeClient({
     setMeasureNotes: vi.fn(),
     setBlockingMode: vi.fn(),
     listMeasurements: vi.fn(),
     executeMeasureCommand: vi.fn()
-  };
+  });
+
+  const run = (input: unknown) => runTool(apiMeasurementSessionTool, input);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -35,12 +33,12 @@ describe('executeApiMeasurementSession', () => {
 
   describe('Connection handling', () => {
     it('should return connection_error when not connected (measure action)', async () => {
-      mockGetActiveApiClient.mockReturnValue(null);
+      setActiveConnection(null);
 
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.status === 'success' ? session.data?.session_id : '';
 
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'left'
@@ -55,7 +53,7 @@ describe('executeApiMeasurementSession', () => {
 
   describe('start_session action', () => {
     it('should create session and return session_id', async () => {
-      const result = await executeApiMeasurementSession({ action: 'start_session' });
+      const result = await run({ action: 'start_session' });
 
       expect(result.status).toBe('success');
       expect(result.data?.action).toBe('start_session');
@@ -64,7 +62,7 @@ describe('executeApiMeasurementSession', () => {
     });
 
     it('should return guidance for next step', async () => {
-      const result = await executeApiMeasurementSession({ action: 'start_session' });
+      const result = await run({ action: 'start_session' });
 
       expect(result.status).toBe('success');
       expect(result.data?.guidance).toBeTruthy();
@@ -72,14 +70,14 @@ describe('executeApiMeasurementSession', () => {
     });
 
     it('should initialize with empty measurements', async () => {
-      const result = await executeApiMeasurementSession({ action: 'start_session' });
+      const result = await run({ action: 'start_session' });
 
       expect(result.status).toBe('success');
       expect(result.data?.measurements).toEqual([]);
     });
 
     it('should store notes when provided', async () => {
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'start_session',
         notes: 'Test session notes'
       });
@@ -89,7 +87,7 @@ describe('executeApiMeasurementSession', () => {
     });
 
     it('should reject if session_id is provided', async () => {
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'start_session',
         session_id: '00000000-0000-0000-0000-000000000000'
       });
@@ -103,11 +101,11 @@ describe('executeApiMeasurementSession', () => {
 
   describe('measure action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
+      setActiveConnection(mockClient);
     });
 
     it('should require session_id', async () => {
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'measure',
         channel: 'left'
       });
@@ -119,10 +117,10 @@ describe('executeApiMeasurementSession', () => {
     });
 
     it('should require channel', async () => {
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'measure',
         session_id: sessionId
       });
@@ -134,7 +132,7 @@ describe('executeApiMeasurementSession', () => {
     });
 
     it('should return session_error when session not found', async () => {
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'measure',
         session_id: '00000000-0000-0000-0000-000000000001',
         channel: 'left'
@@ -147,11 +145,11 @@ describe('executeApiMeasurementSession', () => {
     });
 
     it('should validate sequence transitions', async () => {
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
       // Try to measure right before left (invalid)
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'right'
@@ -172,10 +170,10 @@ describe('executeApiMeasurementSession', () => {
         status: 200
       });
 
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      await executeApiMeasurementSession({
+      await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'left'
@@ -195,10 +193,10 @@ describe('executeApiMeasurementSession', () => {
         status: 200
       });
 
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      await executeApiMeasurementSession({
+      await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'left'
@@ -216,10 +214,10 @@ describe('executeApiMeasurementSession', () => {
         status: 200
       });
 
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      await executeApiMeasurementSession({
+      await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'left'
@@ -239,10 +237,10 @@ describe('executeApiMeasurementSession', () => {
         status: 200
       });
 
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'left'
@@ -264,10 +262,10 @@ describe('executeApiMeasurementSession', () => {
         status: 200
       });
 
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'left'
@@ -288,10 +286,10 @@ describe('executeApiMeasurementSession', () => {
         status: 403
       });
 
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'left'
@@ -315,11 +313,11 @@ describe('executeApiMeasurementSession', () => {
       });
 
       // Start session
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
       // Measure left
-      await executeApiMeasurementSession({
+      await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'left'
@@ -330,7 +328,7 @@ describe('executeApiMeasurementSession', () => {
         { uuid: 'uuid-2' }
       ]).mockResolvedValueOnce([{ uuid: 'uuid-1' }]);
 
-      await executeApiMeasurementSession({
+      await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'right'
@@ -341,7 +339,7 @@ describe('executeApiMeasurementSession', () => {
         { uuid: 'uuid-3' }
       ]).mockResolvedValueOnce([{ uuid: 'uuid-1' }, { uuid: 'uuid-2' }]);
 
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'sub'
@@ -355,10 +353,10 @@ describe('executeApiMeasurementSession', () => {
     it('should return api_error when setMeasureNotes fails', async () => {
       mockClient.setMeasureNotes.mockResolvedValue(false);
 
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'left'
@@ -373,10 +371,10 @@ describe('executeApiMeasurementSession', () => {
       mockClient.setMeasureNotes.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(false);
 
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'left'
@@ -397,10 +395,10 @@ describe('executeApiMeasurementSession', () => {
         message: 'Internal error'
       });
 
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'left'
@@ -414,10 +412,10 @@ describe('executeApiMeasurementSession', () => {
 
   describe('get_status action', () => {
     it('should return session details when session_id provided', async () => {
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'get_status',
         session_id: sessionId
       });
@@ -432,10 +430,10 @@ describe('executeApiMeasurementSession', () => {
 
     it('should list all active sessions when no session_id provided', async () => {
       // Create multiple sessions
-      await executeApiMeasurementSession({ action: 'start_session' });
-      await executeApiMeasurementSession({ action: 'start_session' });
+      await run({ action: 'start_session' });
+      await run({ action: 'start_session' });
 
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'get_status'
       });
 
@@ -445,7 +443,7 @@ describe('executeApiMeasurementSession', () => {
     });
 
     it('should return session_error when session not found', async () => {
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'get_status',
         session_id: '00000000-0000-0000-0000-000000000002'
       });
@@ -457,10 +455,10 @@ describe('executeApiMeasurementSession', () => {
     });
 
     it('should include next_step in status', async () => {
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'get_status',
         session_id: sessionId
       });
@@ -472,7 +470,7 @@ describe('executeApiMeasurementSession', () => {
 
   describe('stop_session action', () => {
     it('should require session_id', async () => {
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'stop_session'
       });
 
@@ -483,10 +481,10 @@ describe('executeApiMeasurementSession', () => {
     });
 
     it('should end session and return summary', async () => {
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'stop_session',
         session_id: sessionId
       });
@@ -498,7 +496,7 @@ describe('executeApiMeasurementSession', () => {
     });
 
     it('should return session_error when session not found', async () => {
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'stop_session',
         session_id: '00000000-0000-0000-0000-000000000003'
       });
@@ -510,7 +508,7 @@ describe('executeApiMeasurementSession', () => {
     });
 
     it('should include measurement count in summary', async () => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
+      setActiveConnection(mockClient);
       mockClient.setMeasureNotes.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.listMeasurements.mockResolvedValue([
@@ -521,17 +519,17 @@ describe('executeApiMeasurementSession', () => {
         status: 200
       });
 
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
       // Take one measurement
-      await executeApiMeasurementSession({
+      await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'left'
       });
 
-      const result = await executeApiMeasurementSession({
+      const result = await run({
         action: 'stop_session',
         session_id: sessionId
       });
@@ -542,16 +540,16 @@ describe('executeApiMeasurementSession', () => {
     });
 
     it('should remove session from active sessions', async () => {
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       const sessionId = session.data?.session_id || '';
 
-      await executeApiMeasurementSession({
+      await run({
         action: 'stop_session',
         session_id: sessionId
       });
 
       // Verify session no longer exists
-      const statusResult = await executeApiMeasurementSession({
+      const statusResult = await run({
         action: 'get_status',
         session_id: sessionId
       });
@@ -561,61 +559,10 @@ describe('executeApiMeasurementSession', () => {
     });
   });
 
-  describe('Error handling', () => {
-    it('should handle validation_error for invalid action', async () => {
-      const result = await executeApiMeasurementSession({
-        action: 'invalid_action' as any
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('validation_error');
-      expect(result.message).toContain('Invalid input');
-    });
-
-    it('should handle REWApiError', async () => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
-      mockClient.setMeasureNotes.mockRejectedValue(
-        new REWApiError('Connection refused', 'CONNECTION_REFUSED', 0)
-      );
-
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
-      const sessionId = session.data?.session_id || '';
-
-      const result = await executeApiMeasurementSession({
-        action: 'measure',
-        session_id: sessionId,
-        channel: 'left'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_refused');
-      expect(result.suggestion).toContain('REW is running with API enabled');
-    });
-
-    it('should handle unknown errors', async () => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
-      mockClient.setMeasureNotes.mockRejectedValue(
-        new Error('Unexpected error')
-      );
-
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
-      const sessionId = session.data?.session_id || '';
-
-      const result = await executeApiMeasurementSession({
-        action: 'measure',
-        session_id: sessionId,
-        channel: 'left'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unexpected error');
-    });
-  });
 
   describe('Full workflow', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
+      setActiveConnection(mockClient);
       mockClient.setMeasureNotes.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({
@@ -626,7 +573,7 @@ describe('executeApiMeasurementSession', () => {
 
     it('should execute complete L/R/Sub workflow', async () => {
       // Start session
-      const session = await executeApiMeasurementSession({ action: 'start_session' });
+      const session = await run({ action: 'start_session' });
       expect(session.status).toBe('success');
       const sessionId = session.data?.session_id || '';
 
@@ -635,7 +582,7 @@ describe('executeApiMeasurementSession', () => {
         .mockResolvedValueOnce([])  // before measurement
         .mockResolvedValueOnce([{ uuid: 'left-uuid' }]);  // after measurement
 
-      const leftResult = await executeApiMeasurementSession({
+      const leftResult = await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'left'
@@ -650,7 +597,7 @@ describe('executeApiMeasurementSession', () => {
         .mockResolvedValueOnce([{ uuid: 'left-uuid' }])  // before measurement
         .mockResolvedValueOnce([{ uuid: 'left-uuid' }, { uuid: 'right-uuid' }]);  // after measurement
 
-      const rightResult = await executeApiMeasurementSession({
+      const rightResult = await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'right'
@@ -669,7 +616,7 @@ describe('executeApiMeasurementSession', () => {
           { uuid: 'sub-uuid' }
         ]);  // after measurement
 
-      const subResult = await executeApiMeasurementSession({
+      const subResult = await run({
         action: 'measure',
         session_id: sessionId,
         channel: 'sub'
@@ -680,7 +627,7 @@ describe('executeApiMeasurementSession', () => {
       expect(subResult.data?.measurements).toHaveLength(3);
 
       // Stop session
-      const stopResult = await executeApiMeasurementSession({
+      const stopResult = await run({
         action: 'stop_session',
         session_id: sessionId
       });

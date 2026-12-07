@@ -6,9 +6,9 @@
  */
 
 import { z } from 'zod';
-import { getActiveApiClient } from './api-connect.js';
-import { REWApiError } from '../api/rew-api-error.js';
+import type { REWApiClient } from '../api/rew-client.js';
 import type { ToolResponse } from '../types/index.js';
+import { defineRewTool } from './runner.js';
 
 // Input schema
 export const ApiCheckLevelsInputSchema = z.object({
@@ -106,114 +106,74 @@ function checkChannelMismatch(rmsLevels: number[]): string | undefined {
 /**
  * Execute API check levels tool
  */
-export async function executeApiCheckLevels(input: ApiCheckLevelsInput): Promise<ToolResponse<ApiCheckLevelsResult>> {
+async function executeApiCheckLevels(input: ApiCheckLevelsInput, client: REWApiClient): Promise<ToolResponse<ApiCheckLevelsResult>> {
+  const targetRms = input.target_rms ?? -12;
+
   try {
-    const validated = ApiCheckLevelsInputSchema.parse(input);
-    const client = getActiveApiClient();
+    // Start input level monitoring
+    await client.startInputLevelMonitoring();
 
-    if (!client) {
+    // Get input levels
+    const levels = await client.getInputLevels('dBFS');
+
+    if (!levels) {
       return {
         status: 'error',
-        error_type: 'connection_error',
-        message: 'Not connected to REW API. Use rew_api_connect first.',
-        suggestion: 'Call rew_api_connect to establish connection'
+        error_type: 'api_error',
+        message: 'Failed to read input levels. Monitoring may not have started or no audio device is active.',
+        suggestion: 'Check that REW has an input device selected via rew_api_audio'
       };
     }
 
-    const targetRms = validated.target_rms ?? -12;
+    // Calculate average RMS and max peak across channels
+    const avgRms = levels.rms_levels.reduce((sum, val) => sum + val, 0) / levels.rms_levels.length;
+    const maxPeak = Math.max(...levels.peak_levels);
 
-    try {
-      // Start input level monitoring
-      await client.startInputLevelMonitoring();
+    // Determine zone
+    const zone = determineLevelZone(avgRms, maxPeak);
 
-      // Get input levels
-      const levels = await client.getInputLevels('dBFS');
+    // Generate feedback
+    const feedback = generateFeedback(zone, avgRms, targetRms);
 
-      if (!levels) {
-        return {
-          status: 'error',
-          error_type: 'api_error',
-          message: 'Failed to read input levels. Monitoring may not have started or no audio device is active.',
-          suggestion: 'Check that REW has an input device selected via rew_api_audio'
-        };
-      }
-
-      // Calculate average RMS and max peak across channels
-      const avgRms = levels.rms_levels.reduce((sum, val) => sum + val, 0) / levels.rms_levels.length;
-      const maxPeak = Math.max(...levels.peak_levels);
-
-      // Determine zone
-      const zone = determineLevelZone(avgRms, maxPeak);
-
-      // Generate feedback
-      const feedback = generateFeedback(zone, avgRms, targetRms);
-
-      // Check for channel mismatch
-      const mismatchWarning = checkChannelMismatch(levels.rms_levels);
-      if (mismatchWarning) {
-        feedback.warning = mismatchWarning;
-      }
-
-      // Determine if measurement should be blocked (SETV-02, SETV-03)
-      const shouldBlock = zone === 'CLIPPING' || zone === 'VERY_LOW';
-
-      return {
-        status: 'success',
-        data: {
-          zone,
-          should_block_measurement: shouldBlock,
-          levels: {
-            rms_db: avgRms,
-            peak_db: maxPeak,
-            channel_count: levels.rms_levels.length,
-            rms_per_channel: levels.rms_levels,
-            peak_per_channel: levels.peak_levels
-          },
-          feedback: {
-            status: feedback.status,
-            recommendation: feedback.recommendation,
-            warning: feedback.warning
-          }
-        }
-      };
-
-    } finally {
-      // Always stop monitoring in cleanup
-      await client.stopInputLevelMonitoring();
+    // Check for channel mismatch
+    const mismatchWarning = checkChannelMismatch(levels.rms_levels);
+    if (mismatchWarning) {
+      feedback.warning = mismatchWarning;
     }
 
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      return {
-        status: 'error',
-        error_type: 'validation_error',
-        message: `Invalid input: ${error.errors.map(e => e.message).join(', ')}`,
-        suggestion: 'Check input parameters'
-      };
-    }
-
-    if (error instanceof REWApiError) {
-      const suggestionMap: Record<string, string> = {
-        'NOT_FOUND': 'Check REW application for errors',
-        'CONNECTION_REFUSED': 'Ensure REW is running with API enabled. Check Preferences → API → Start',
-        'TIMEOUT': 'REW took too long to respond. Check if REW is busy or frozen',
-        'INTERNAL_ERROR': 'Check REW application for errors',
-        'INVALID_RESPONSE': 'Check REW application for errors'
-      };
-
-      return {
-        status: 'error',
-        error_type: error.code.toLowerCase(),
-        message: error.message,
-        suggestion: suggestionMap[error.code] || 'Check REW application for errors'
-      };
-    }
+    // Determine if measurement should be blocked (SETV-02, SETV-03)
+    const shouldBlock = zone === 'CLIPPING' || zone === 'VERY_LOW';
 
     return {
-      status: 'error',
-      error_type: 'internal_error',
-      message: error instanceof Error ? error.message : 'Unknown error occurred',
-      suggestion: 'Check REW API connection'
+      status: 'success',
+      data: {
+        zone,
+        should_block_measurement: shouldBlock,
+        levels: {
+          rms_db: avgRms,
+          peak_db: maxPeak,
+          channel_count: levels.rms_levels.length,
+          rms_per_channel: levels.rms_levels,
+          peak_per_channel: levels.peak_levels
+        },
+        feedback: {
+          status: feedback.status,
+          recommendation: feedback.recommendation,
+          warning: feedback.warning
+        }
+      }
     };
+
+  } finally {
+    // Always stop monitoring in cleanup
+    await client.stopInputLevelMonitoring();
   }
 }
+
+export const apiCheckLevelsTool = defineRewTool({
+  name: 'rew_api_check_levels',
+  title: 'Check REW Input Levels',
+  description: 'Check input levels for mic gain calibration. Reads RMS/peak dBFS and provides zone-based feedback (Clipping, Hot, Optimal, Low, Very Low) with adjustment guidance. Blocks measurement for clipping or very low conditions.',
+  inputSchema: ApiCheckLevelsInputSchema,
+  handler: executeApiCheckLevels
+});

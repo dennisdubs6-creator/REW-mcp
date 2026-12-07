@@ -10,7 +10,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { executeOptimizeRoom } from './optimize-room.js';
+import { optimizeRoomTool } from './optimize-room.js';
+import { runTool } from './runner.js';
 import type { StoredMeasurement, FrequencyResponseData } from '../types/index.js';
 
 // Mock measurementStore
@@ -21,6 +22,8 @@ vi.mock('../store/measurement.js', () => ({
 }));
 
 import { measurementStore } from '../store/measurement.js';
+
+const run = (input: unknown) => runTool(optimizeRoomTool, input);
 const mockMeasurementStoreGet = vi.mocked(measurementStore.get);
 
 // ============================================================================
@@ -83,7 +86,7 @@ describe('executeOptimizeRoom - get_recommendation', () => {
     const measurement = createMockMeasurement(8, 'test-1', 100);
     mockMeasurementStoreGet.mockReturnValue(measurement);
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'get_recommendation',
       measurement_id: 'test-1'
     });
@@ -98,7 +101,7 @@ describe('executeOptimizeRoom - get_recommendation', () => {
     const measurement = createMockMeasurement(8, 'test-1', 100);
     mockMeasurementStoreGet.mockReturnValue(measurement);
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'get_recommendation',
       measurement_id: 'test-1'
     });
@@ -111,7 +114,7 @@ describe('executeOptimizeRoom - get_recommendation', () => {
   it('should return error for missing measurement_id', async () => {
     mockMeasurementStoreGet.mockReturnValue(undefined);
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'get_recommendation',
       measurement_id: 'nonexistent'
     });
@@ -126,7 +129,7 @@ describe('executeOptimizeRoom - get_recommendation', () => {
     const measurement = createMockMeasurement(2, 'test-1'); // Low variance, no peaks
     mockMeasurementStoreGet.mockReturnValue(measurement);
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'get_recommendation',
       measurement_id: 'test-1'
     });
@@ -140,7 +143,7 @@ describe('executeOptimizeRoom - get_recommendation', () => {
     const measurement = createMockMeasurement(10, 'test-1', 100);
     mockMeasurementStoreGet.mockReturnValue(measurement);
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'get_recommendation',
       measurement_id: 'test-1'
     });
@@ -162,7 +165,7 @@ describe('executeOptimizeRoom - get_recommendation', () => {
       return undefined;
     });
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'get_recommendation',
       measurement_id: 'main',
       left_measurement_id: 'left',
@@ -180,7 +183,7 @@ describe('executeOptimizeRoom - get_recommendation', () => {
       return undefined;
     });
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'get_recommendation',
       measurement_id: 'main',
       left_measurement_id: 'left',
@@ -199,7 +202,7 @@ describe('executeOptimizeRoom - get_recommendation', () => {
       return undefined; // Sub measurement not found
     });
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'get_recommendation',
       measurement_id: 'main',
       sub_measurement_id: 'sub'
@@ -214,7 +217,7 @@ describe('executeOptimizeRoom - get_recommendation', () => {
     const measurement = createMockMeasurement(8, 'test-1', 50);
     mockMeasurementStoreGet.mockReturnValue(measurement);
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'get_recommendation',
       measurement_id: 'test-1',
       room_dimensions: {
@@ -238,7 +241,7 @@ describe('executeOptimizeRoom - validate_adjustment', () => {
   });
 
   it('should require pre_measurement_id and return error if missing', async () => {
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'validate_adjustment',
       measurement_id: 'post-measurement'
       // Missing pre_measurement_id
@@ -250,7 +253,7 @@ describe('executeOptimizeRoom - validate_adjustment', () => {
   });
 
   it('should require target_frequency_hz and target_category', async () => {
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'validate_adjustment',
       measurement_id: 'post-measurement',
       pre_measurement_id: 'pre-measurement'
@@ -273,7 +276,7 @@ describe('executeOptimizeRoom - validate_adjustment', () => {
       return undefined;
     });
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'validate_adjustment',
       measurement_id: 'post',
       pre_measurement_id: 'pre',
@@ -296,7 +299,7 @@ describe('executeOptimizeRoom - validate_adjustment', () => {
       return undefined;
     });
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'validate_adjustment',
       measurement_id: 'post',
       pre_measurement_id: 'pre',
@@ -318,7 +321,7 @@ describe('executeOptimizeRoom - validate_adjustment', () => {
       return undefined;
     });
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'validate_adjustment',
       measurement_id: 'post',
       pre_measurement_id: 'pre',
@@ -339,7 +342,7 @@ describe('executeOptimizeRoom - validate_adjustment', () => {
       return undefined;
     });
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'validate_adjustment',
       measurement_id: 'post',
       pre_measurement_id: 'pre',
@@ -360,7 +363,7 @@ describe('executeOptimizeRoom - validate_adjustment', () => {
       return undefined;
     });
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'validate_adjustment',
       measurement_id: 'post',
       pre_measurement_id: 'pre',
@@ -387,7 +390,7 @@ describe('executeOptimizeRoom - check_progress', () => {
     const measurement = createMockMeasurement(4, 'test-1');
     mockMeasurementStoreGet.mockReturnValue(measurement);
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'check_progress',
       measurement_id: 'test-1'
     });
@@ -402,7 +405,7 @@ describe('executeOptimizeRoom - check_progress', () => {
     const measurement = createMockMeasurement(2.8, 'test-1'); // Good smoothness
     mockMeasurementStoreGet.mockReturnValue(measurement);
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'check_progress',
       measurement_id: 'test-1'
     });
@@ -417,7 +420,7 @@ describe('executeOptimizeRoom - check_progress', () => {
     const measurement = createMockMeasurement(12.0, 'test-1'); // High variance
     mockMeasurementStoreGet.mockReturnValue(measurement);
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'check_progress',
       measurement_id: 'test-1'
     });
@@ -432,7 +435,7 @@ describe('executeOptimizeRoom - check_progress', () => {
     const measurement = createMockMeasurement(4, 'test-1');
     mockMeasurementStoreGet.mockReturnValue(measurement);
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'check_progress',
       measurement_id: 'test-1'
     });
@@ -454,7 +457,7 @@ describe('executeOptimizeRoom - check_progress', () => {
       return undefined;
     });
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'check_progress',
       measurement_id: 'main',
       left_measurement_id: 'left',
@@ -475,7 +478,7 @@ describe('executeOptimizeRoom - check_progress', () => {
       return undefined;
     });
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'check_progress',
       measurement_id: 'main',
       sub_measurement_id: 'sub'
@@ -488,7 +491,7 @@ describe('executeOptimizeRoom - check_progress', () => {
   it('should return error for missing measurement', async () => {
     mockMeasurementStoreGet.mockReturnValue(undefined);
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'check_progress',
       measurement_id: 'nonexistent'
     });
@@ -508,7 +511,7 @@ describe('executeOptimizeRoom - error handling', () => {
   });
 
   it('should return validation error for invalid action', async () => {
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'invalid_action' as any,
       measurement_id: 'test'
     });
@@ -518,7 +521,7 @@ describe('executeOptimizeRoom - error handling', () => {
   });
 
   it('should return validation error for missing measurement_id', async () => {
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'get_recommendation',
       measurement_id: undefined as any
     });
@@ -530,7 +533,7 @@ describe('executeOptimizeRoom - error handling', () => {
   it('should handle measurement_not_found with helpful message', async () => {
     mockMeasurementStoreGet.mockReturnValue(undefined);
 
-    const result = await executeOptimizeRoom({
+    const result = await run({
       action: 'get_recommendation',
       measurement_id: 'nonexistent'
     });

@@ -5,55 +5,37 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { executeApiSPLMeter } from './api-spl-meter.js';
+import { apiSplMeterTool } from './api-spl-meter.js';
+import { runTool } from './runner.js';
+import { fakeClient } from './fake-client.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import { z } from 'zod';
 
-// Mock getActiveApiClient
-vi.mock('./api-connect.js', () => ({
-  getActiveApiClient: vi.fn()
-}));
-
-import { getActiveApiClient } from './api-connect.js';
-const mockGetActiveApiClient = vi.mocked(getActiveApiClient);
 
 describe('executeApiSPLMeter', () => {
   // Mock REW client
-  const mockClient = {
+  const mockClient = fakeClient({
     setSPLMeterConfig: vi.fn(),
     executeSPLMeterCommand: vi.fn(),
     getSPLMeterLevels: vi.fn(),
     getSPLMeterConfig: vi.fn()
-  };
+  });
+
+  const run = (input: unknown) => runTool(apiSplMeterTool, input, mockClient);
 
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  describe('Connection handling', () => {
-    it('should return connection_error when client is not connected', async () => {
-      mockGetActiveApiClient.mockReturnValue(null);
-
-      const result = await executeApiSPLMeter({
-        action: 'start'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_error');
-      expect(result.message).toContain('Not connected to REW API');
-      expect(result.suggestion).toContain('rew_api_connect');
-    });
-  });
 
   describe('start action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should start SPL meter without config', async () => {
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'start'
       });
 
@@ -72,7 +54,7 @@ describe('executeApiSPLMeter', () => {
       mockClient.setSPLMeterConfig.mockResolvedValue(true);
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'start',
         config: {
           weighting: 'A',
@@ -92,7 +74,7 @@ describe('executeApiSPLMeter', () => {
     it('should work with meter_id 2', async () => {
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'start',
         meter_id: 2
       });
@@ -105,7 +87,7 @@ describe('executeApiSPLMeter', () => {
     it('should work with meter_id 3', async () => {
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'start',
         meter_id: 3
       });
@@ -117,7 +99,7 @@ describe('executeApiSPLMeter', () => {
     it('should work with meter_id 4', async () => {
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'start',
         meter_id: 4
       });
@@ -129,7 +111,7 @@ describe('executeApiSPLMeter', () => {
     it('should return failure when start command fails', async () => {
       mockClient.executeSPLMeterCommand.mockResolvedValue(false);
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'start'
       });
 
@@ -141,13 +123,12 @@ describe('executeApiSPLMeter', () => {
 
   describe('stop action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should stop SPL meter successfully', async () => {
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'stop'
       });
 
@@ -164,7 +145,7 @@ describe('executeApiSPLMeter', () => {
     it('should stop specific meter by ID', async () => {
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'stop',
         meter_id: 3
       });
@@ -177,7 +158,7 @@ describe('executeApiSPLMeter', () => {
     it('should return failure when stop command fails', async () => {
       mockClient.executeSPLMeterCommand.mockResolvedValue(false);
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'stop',
         meter_id: 2
       });
@@ -190,13 +171,12 @@ describe('executeApiSPLMeter', () => {
 
   describe('read action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return failure when getSPLMeterLevels returns null', async () => {
       mockClient.getSPLMeterLevels.mockResolvedValue(null);
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'read'
       });
 
@@ -216,7 +196,7 @@ describe('executeApiSPLMeter', () => {
         filter: 'Slow'
       });
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'read'
       });
 
@@ -241,7 +221,7 @@ describe('executeApiSPLMeter', () => {
         filter: 'Fast'
       });
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'read'
       });
 
@@ -257,7 +237,7 @@ describe('executeApiSPLMeter', () => {
         filter: 'Impulse'
       });
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'read'
       });
 
@@ -273,7 +253,7 @@ describe('executeApiSPLMeter', () => {
         filter: 'Slow'
       });
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'read',
         meter_id: 4
       });
@@ -285,7 +265,6 @@ describe('executeApiSPLMeter', () => {
 
   describe('configure action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return current config when config not provided', async () => {
@@ -295,7 +274,7 @@ describe('executeApiSPLMeter', () => {
         filter: 'Slow'
       });
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'configure'
       });
 
@@ -318,7 +297,7 @@ describe('executeApiSPLMeter', () => {
     it('should handle null config from getSPLMeterConfig', async () => {
       mockClient.getSPLMeterConfig.mockResolvedValue(null);
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'configure'
       });
 
@@ -328,7 +307,7 @@ describe('executeApiSPLMeter', () => {
     it('should set config when provided', async () => {
       mockClient.setSPLMeterConfig.mockResolvedValue(true);
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'configure',
         config: {
           mode: 'Leq',
@@ -355,7 +334,7 @@ describe('executeApiSPLMeter', () => {
     it('should configure specific meter by ID', async () => {
       mockClient.setSPLMeterConfig.mockResolvedValue(true);
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'configure',
         meter_id: 2,
         config: {
@@ -372,7 +351,7 @@ describe('executeApiSPLMeter', () => {
     it('should return failure when setSPLMeterConfig fails', async () => {
       mockClient.setSPLMeterConfig.mockResolvedValue(false);
 
-      const result = await executeApiSPLMeter({
+      const result = await run({
         action: 'configure',
         config: {
           weighting: 'A'
@@ -382,123 +361,6 @@ describe('executeApiSPLMeter', () => {
       expect(result.status).toBe('success');
       expect(result.data?.success).toBe(false);
       expect(result.data?.message).toContain('Failed to configure SPL meter 1');
-    });
-  });
-
-  describe('Error handling', () => {
-    beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
-    });
-
-    it('should handle ZodError with validation_error type', async () => {
-      const result = await executeApiSPLMeter({
-        action: 'start',
-        meter_id: 0 // Below minimum of 1
-      } as any);
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('validation_error');
-      expect(result.message).toContain('Invalid input');
-      expect(result.suggestion).toContain('Check input parameters');
-    });
-
-    it('should handle REWApiError with connection_refused code', async () => {
-      mockClient.executeSPLMeterCommand.mockRejectedValue(
-        new REWApiError('Connection refused', 'CONNECTION_REFUSED')
-      );
-
-      const result = await executeApiSPLMeter({
-        action: 'start'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_refused');
-      expect(result.message).toBe('Connection refused');
-      expect(result.suggestion).toContain('REW is running with API enabled');
-    });
-
-    it('should handle REWApiError with not_found code', async () => {
-      mockClient.getSPLMeterLevels.mockRejectedValue(
-        new REWApiError('Endpoint not found', 'NOT_FOUND')
-      );
-
-      const result = await executeApiSPLMeter({
-        action: 'read'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('not_found');
-      expect(result.suggestion).toContain('Check REW application for errors');
-    });
-
-    it('should handle REWApiError with timeout code', async () => {
-      mockClient.getSPLMeterConfig.mockRejectedValue(
-        new REWApiError('Request timeout', 'TIMEOUT')
-      );
-
-      const result = await executeApiSPLMeter({
-        action: 'configure'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('timeout');
-      expect(result.suggestion).toContain('REW is busy or frozen');
-    });
-
-    it('should handle REWApiError with internal_error code', async () => {
-      mockClient.executeSPLMeterCommand.mockRejectedValue(
-        new REWApiError('Internal server error', 'INTERNAL_ERROR')
-      );
-
-      const result = await executeApiSPLMeter({
-        action: 'stop'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.suggestion).toContain('Check REW application for errors');
-    });
-
-    it('should handle REWApiError with invalid_response code', async () => {
-      mockClient.getSPLMeterLevels.mockRejectedValue(
-        new REWApiError('Invalid response format', 'INVALID_RESPONSE')
-      );
-
-      const result = await executeApiSPLMeter({
-        action: 'read'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('invalid_response');
-      expect(result.suggestion).toContain('Check REW application for errors');
-    });
-
-    it('should handle unknown Error type', async () => {
-      mockClient.executeSPLMeterCommand.mockRejectedValue(
-        new Error('Unexpected error')
-      );
-
-      const result = await executeApiSPLMeter({
-        action: 'start'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unexpected error');
-      expect(result.suggestion).toContain('Check REW API connection');
-    });
-
-    it('should handle unknown error without Error instance', async () => {
-      mockClient.getSPLMeterLevels.mockRejectedValue('String error');
-
-      const result = await executeApiSPLMeter({
-        action: 'read'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unknown error occurred');
-      expect(result.suggestion).toContain('Check REW API connection');
     });
   });
 });

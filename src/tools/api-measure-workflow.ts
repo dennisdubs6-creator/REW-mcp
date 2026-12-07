@@ -6,11 +6,11 @@
  */
 
 import { z } from 'zod';
-import { getActiveApiClient } from './api-connect.js';
-import { REWApiError } from '../api/rew-api-error.js';
+import type { REWApiClient } from '../api/rew-client.js';
 import type { ToolResponse } from '../types/index.js';
-import { type REWClientLike, type SweepConfig } from '../api/schemas.js';
+import { type SweepConfig } from '../api/schemas.js';
 import { tuiEventBus } from '../events/index.js';
+import { defineRewTool } from './runner.js';
 
 // Input schema for workflow
 export const ApiMeasureWorkflowInputSchema = z.object({
@@ -114,99 +114,46 @@ export interface ApiMeasureWorkflowResult {
 /**
  * Execute workflow tool
  */
-export async function executeApiMeasureWorkflow(
-  input: ApiMeasureWorkflowInput
-): Promise<ToolResponse<ApiMeasureWorkflowResult>> {
-  try {
-    const validated = ApiMeasureWorkflowInputSchema.parse(input);
-    const client = getActiveApiClient();
-
-    if (!client) {
-      return {
-        status: 'error',
-        error_type: 'connection_error',
-        message: 'Not connected to REW API. Use rew_api_connect first.',
-        suggestion: 'Call rew_api_connect to establish connection'
-      };
+async function executeApiMeasureWorkflow(input: ApiMeasureWorkflowInput, client: REWApiClient): Promise<ToolResponse<ApiMeasureWorkflowResult>> {
+  switch (input.action) {
+    case 'get_status': {
+      return await getWorkflowStatus(client);
     }
 
-    switch (validated.action) {
-      case 'get_status': {
-        return await getWorkflowStatus(client);
-      }
-
-      case 'setup': {
-        return await setupWorkflow(client, validated.setup);
-      }
-
-      case 'check_levels': {
-        return await checkLevels(client, validated.measurement);
-      }
-
-      case 'calibrate_level': {
-        return await calibrateLevel(client, validated.measurement);
-      }
-
-      case 'measure': {
-        return await executeMeasurement(client, validated.measurement);
-      }
-
-      case 'measure_sequence': {
-        return await executeMeasurementSequence(client, validated.measurement, validated.sequence);
-      }
-
-      default:
-        return {
-          status: 'error',
-          error_type: 'validation_error',
-          message: `Unknown action: ${validated.action}`
-        };
+    case 'setup': {
+      return await setupWorkflow(client, input.setup);
     }
 
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      return {
-        status: 'error',
-        error_type: 'validation_error',
-        message: `Invalid input: ${error.errors.map(e => e.message).join(', ')}`
-      };
+    case 'check_levels': {
+      return await checkLevels(client, input.measurement);
     }
 
-    if (error instanceof REWApiError) {
-      tuiEventBus.emit('health:api_error', {
-        code: error.code,
-        httpStatus: error.httpStatus,
-        message: error.message,
-      });
-
-      const suggestionMap: Record<string, string> = {
-        'NOT_FOUND': 'Check REW application for errors',
-        'CONNECTION_REFUSED': 'Ensure REW is running with API enabled. Check Preferences → API → Start',
-        'TIMEOUT': 'REW took too long to respond. Check if REW is busy or frozen',
-        'INTERNAL_ERROR': 'Check REW application for errors',
-        'INVALID_RESPONSE': 'Check REW application for errors'
-      };
-
-      return {
-        status: 'error',
-        error_type: error.code.toLowerCase(),
-        message: error.message,
-        suggestion: suggestionMap[error.code] || 'Check REW application for errors'
-      };
+    case 'calibrate_level': {
+      return await calibrateLevel(client, input.measurement);
     }
 
-    return {
-      status: 'error',
-      error_type: 'internal_error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    };
+    case 'measure': {
+      return await executeMeasurement(client, input.measurement);
+    }
+
+    case 'measure_sequence': {
+      return await executeMeasurementSequence(client, input.measurement, input.sequence);
+    }
   }
 }
+
+export const apiMeasureWorkflowTool = defineRewTool({
+  name: 'rew_api_measure_workflow',
+  title: 'REW Measurement Workflow',
+  description: 'Complete measurement workflow orchestration. Actions: setup (auto-configure devices), check_levels (verify signal chain), calibrate_level (target SPL), measure (single sweep), measure_sequence (L/R or multi-position). Handles device selection, blocking mode, and result retrieval automatically. Note: Sweep measurements require REW Pro license.',
+  inputSchema: ApiMeasureWorkflowInputSchema,
+  handler: executeApiMeasureWorkflow
+});
 
 /**
  * Get current workflow status
  */
-async function getWorkflowStatus(client: REWClientLike): Promise<ToolResponse<ApiMeasureWorkflowResult>> {
+async function getWorkflowStatus(client: REWApiClient): Promise<ToolResponse<ApiMeasureWorkflowResult>> {
   const [
     measurements,
     blocking,
@@ -285,7 +232,7 @@ async function getWorkflowStatus(client: REWClientLike): Promise<ToolResponse<Ap
  * Setup workflow - configure devices
  */
 async function setupWorkflow(
-  client: REWClientLike, 
+  client: REWApiClient, 
   options?: ApiMeasureWorkflowInput['setup']
 ): Promise<ToolResponse<ApiMeasureWorkflowResult>> {
   const warnings: string[] = [];
@@ -360,7 +307,7 @@ async function setupWorkflow(
  * Check input/output levels
  */
 async function checkLevels(
-  client: REWClientLike,
+  client: REWApiClient,
   options?: ApiMeasureWorkflowInput['measurement']
 ): Promise<ToolResponse<ApiMeasureWorkflowResult>> {
   // Start generator with pink noise for level check
@@ -408,7 +355,7 @@ async function checkLevels(
  * Auto-calibrate to target SPL
  */
 async function calibrateLevel(
-  client: REWClientLike,
+  client: REWApiClient,
   options?: ApiMeasureWorkflowInput['measurement']
 ): Promise<ToolResponse<ApiMeasureWorkflowResult>> {
   const targetSPL = options?.target_spl_db || 75;
@@ -469,7 +416,7 @@ async function calibrateLevel(
  * Execute a single measurement
  */
 async function executeMeasurement(
-  client: REWClientLike,
+  client: REWApiClient,
   options?: ApiMeasureWorkflowInput['measurement']
 ): Promise<ToolResponse<ApiMeasureWorkflowResult>> {
   // Get current measurement count to detect new measurement
@@ -577,7 +524,7 @@ async function executeMeasurement(
  * Execute a sequence of measurements
  */
 async function executeMeasurementSequence(
-  client: REWClientLike,
+  client: REWApiClient,
   measurementOptions?: ApiMeasureWorkflowInput['measurement'],
   sequenceOptions?: ApiMeasureWorkflowInput['sequence']
 ): Promise<ToolResponse<ApiMeasureWorkflowResult>> {

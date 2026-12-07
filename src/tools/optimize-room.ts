@@ -28,6 +28,7 @@ import {
 import type { ToolResponse, RoomDimensions } from '../types/index.js';
 import type { IssueInput, PrioritizedIssue } from '../interpretation/types.js';
 import type { PlacementRecommendation } from '../optimization/types.js';
+import { defineTool } from './runner.js';
 
 // ============================================================================
 // Input Schema
@@ -95,46 +96,26 @@ export type OptimizeRoomResult =
 /**
  * Execute optimization guidance tool
  */
-export async function executeOptimizeRoom(
-  input: OptimizeRoomInput
-): Promise<ToolResponse<OptimizeRoomResult>> {
-  try {
-    const validated = OptimizeRoomInputSchema.parse(input);
+async function executeOptimizeRoom(input: OptimizeRoomInput): Promise<ToolResponse<OptimizeRoomResult>> {
+  switch (input.action) {
+    case 'get_recommendation':
+      return await getRecommendation(input);
 
-    switch (validated.action) {
-      case 'get_recommendation':
-        return await getRecommendation(validated);
+    case 'validate_adjustment':
+      return await validateAdjustmentAction(input);
 
-      case 'validate_adjustment':
-        return await validateAdjustmentAction(validated);
-
-      case 'check_progress':
-        return await checkProgressAction(validated);
-
-      default:
-        return {
-          status: 'error',
-          error_type: 'validation_error',
-          message: `Unknown action: ${(validated as any).action}`
-        };
-    }
-
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      return {
-        status: 'error',
-        error_type: 'validation_error',
-        message: `Invalid input: ${error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')}`
-      };
-    }
-
-    return {
-      status: 'error',
-      error_type: 'internal_error',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    };
+    case 'check_progress':
+      return await checkProgressAction(input);
   }
 }
+
+export const optimizeRoomTool = defineTool({
+  name: 'rew_optimize_room',
+  title: 'Room Optimization Guidance',
+  description: 'Get placement recommendations, validate adjustments, and track optimization progress. Actions: get_recommendation (next issue to fix), validate_adjustment (check if change helped), check_progress (overall status toward +-3dB target). One recommendation at a time for scientific approach.',
+  inputSchema: OptimizeRoomInputSchema,
+  handler: executeOptimizeRoom
+});
 
 // ============================================================================
 // Action: get_recommendation

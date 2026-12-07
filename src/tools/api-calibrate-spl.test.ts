@@ -7,27 +7,24 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { executeApiCalibrateSPL } from './api-calibrate-spl.js';
+import { apiCalibrateSplTool } from './api-calibrate-spl.js';
+import { runTool } from './runner.js';
+import { fakeClient } from './fake-client.js';
 import { REWApiError } from '../api/rew-api-error.js';
 
-// Mock getActiveApiClient
-vi.mock('./api-connect.js', () => ({
-  getActiveApiClient: vi.fn()
-}));
-
-import { getActiveApiClient } from './api-connect.js';
-const mockGetActiveApiClient = vi.mocked(getActiveApiClient);
 
 describe('executeApiCalibrateSPL', () => {
   // Mock client structure
-  const mockClient = {
+  const mockClient = fakeClient({
     setGeneratorSignal: vi.fn(),
     setGeneratorLevel: vi.fn(),
     executeGeneratorCommand: vi.fn(),
     setSPLMeterConfig: vi.fn(),
     executeSPLMeterCommand: vi.fn(),
     getSPLMeterLevels: vi.fn()
-  };
+  });
+
+  const run = (input: unknown) => runTool(apiCalibrateSplTool, input, mockClient);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -38,22 +35,9 @@ describe('executeApiCalibrateSPL', () => {
     vi.useRealTimers();
   });
 
-  describe('Connection handling', () => {
-    it('should return connection_error when not connected', async () => {
-      mockGetActiveApiClient.mockReturnValue(null);
-
-      const result = await executeApiCalibrateSPL({ action: 'start' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_error');
-      expect(result.message).toContain('Not connected to REW API');
-      expect(result.suggestion).toContain('rew_api_connect');
-    });
-  });
 
   describe('start action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should configure generator with pink noise', async () => {
@@ -63,7 +47,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.setSPLMeterConfig.mockResolvedValue(true);
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const promise = executeApiCalibrateSPL({ action: 'start' });
+      const promise = run({ action: 'start' });
       await vi.advanceTimersByTimeAsync(3000);
       await promise;
 
@@ -77,7 +61,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.setSPLMeterConfig.mockResolvedValue(true);
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const promise = executeApiCalibrateSPL({ action: 'start' });
+      const promise = run({ action: 'start' });
       await vi.advanceTimersByTimeAsync(3000);
       await promise;
 
@@ -91,7 +75,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.setSPLMeterConfig.mockResolvedValue(true);
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const promise = executeApiCalibrateSPL({ action: 'start' });
+      const promise = run({ action: 'start' });
 
       // After 1.9s, SPL meter config should not be called yet
       await vi.advanceTimersByTimeAsync(1900);
@@ -112,7 +96,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.setSPLMeterConfig.mockResolvedValue(true);
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const promise = executeApiCalibrateSPL({ action: 'start', weighting: 'C' });
+      const promise = run({ action: 'start', weighting: 'C' });
       await vi.advanceTimersByTimeAsync(3000);
       await promise;
 
@@ -129,7 +113,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.setSPLMeterConfig.mockResolvedValue(true);
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const promise = executeApiCalibrateSPL({ action: 'start' });
+      const promise = run({ action: 'start' });
 
       // After 2.5s (2s gen delay + 0.5s), result should not be ready
       await vi.advanceTimersByTimeAsync(2500);
@@ -150,7 +134,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.setSPLMeterConfig.mockResolvedValue(true);
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const promise = executeApiCalibrateSPL({
+      const promise = run({
         action: 'start',
         target_spl: 85,
         tolerance_db: 1.0,
@@ -172,7 +156,7 @@ describe('executeApiCalibrateSPL', () => {
     it('should return error when setGeneratorSignal fails', async () => {
       mockClient.setGeneratorSignal.mockResolvedValue(false);
 
-      const result = await executeApiCalibrateSPL({ action: 'start' });
+      const result = await run({ action: 'start' });
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('api_error');
@@ -183,7 +167,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.setGeneratorSignal.mockResolvedValue(true);
       mockClient.setGeneratorLevel.mockResolvedValue(false);
 
-      const result = await executeApiCalibrateSPL({ action: 'start' });
+      const result = await run({ action: 'start' });
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('api_error');
@@ -195,7 +179,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.setGeneratorLevel.mockResolvedValue(true);
       mockClient.executeGeneratorCommand.mockResolvedValue(false);
 
-      const result = await executeApiCalibrateSPL({ action: 'start' });
+      const result = await run({ action: 'start' });
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('api_error');
@@ -208,7 +192,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
       mockClient.setSPLMeterConfig.mockResolvedValue(false);
 
-      const promise = executeApiCalibrateSPL({ action: 'start' });
+      const promise = run({ action: 'start' });
       await vi.advanceTimersByTimeAsync(3000);
       const result = await promise;
 
@@ -225,7 +209,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.setSPLMeterConfig.mockResolvedValue(true);
       mockClient.executeSPLMeterCommand.mockResolvedValue(false);
 
-      const promise = executeApiCalibrateSPL({ action: 'start' });
+      const promise = run({ action: 'start' });
       await vi.advanceTimersByTimeAsync(3000);
       const result = await promise;
 
@@ -238,7 +222,6 @@ describe('executeApiCalibrateSPL', () => {
 
   describe('check action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should read SPL meter and return current level', async () => {
@@ -250,7 +233,7 @@ describe('executeApiCalibrateSPL', () => {
         filter: 'Slow'
       });
 
-      const result = await executeApiCalibrateSPL({ action: 'check', target_spl: 85 });
+      const result = await run({ action: 'check', target_spl: 85 });
 
       expect(result.status).toBe('success');
       expect(result.data?.action).toBe('check');
@@ -266,7 +249,7 @@ describe('executeApiCalibrateSPL', () => {
         filter: 'Slow'
       });
 
-      const result = await executeApiCalibrateSPL({ action: 'check', target_spl: 85 });
+      const result = await run({ action: 'check', target_spl: 85 });
 
       // target=85, current=82, adjustment=+3
       expect(result.data?.calibration_status?.adjustment_db).toBe(3);
@@ -281,7 +264,7 @@ describe('executeApiCalibrateSPL', () => {
         filter: 'Slow'
       });
 
-      const result = await executeApiCalibrateSPL({
+      const result = await run({
         action: 'check',
         target_spl: 85,
         tolerance_db: 1.0
@@ -300,7 +283,7 @@ describe('executeApiCalibrateSPL', () => {
         filter: 'Slow'
       });
 
-      const result = await executeApiCalibrateSPL({
+      const result = await run({
         action: 'check',
         target_spl: 85,
         tolerance_db: 1.0
@@ -318,7 +301,7 @@ describe('executeApiCalibrateSPL', () => {
         filter: 'Slow'
       });
 
-      const result = await executeApiCalibrateSPL({ action: 'check', target_spl: 85 });
+      const result = await run({ action: 'check', target_spl: 85 });
 
       expect(result.data?.calibration_status?.guidance).toContain('Too quiet');
       expect(result.data?.calibration_status?.guidance).toContain('Increase');
@@ -334,7 +317,7 @@ describe('executeApiCalibrateSPL', () => {
         filter: 'Slow'
       });
 
-      const result = await executeApiCalibrateSPL({ action: 'check', target_spl: 85 });
+      const result = await run({ action: 'check', target_spl: 85 });
 
       expect(result.data?.calibration_status?.guidance).toContain('Too loud');
       expect(result.data?.calibration_status?.guidance).toContain('Decrease');
@@ -344,7 +327,7 @@ describe('executeApiCalibrateSPL', () => {
     it('should return success with failure message when SPL meter read fails', async () => {
       mockClient.getSPLMeterLevels.mockResolvedValue(null);
 
-      const result = await executeApiCalibrateSPL({ action: 'check' });
+      const result = await run({ action: 'check' });
 
       expect(result.status).toBe('success');
       expect(result.data?.success).toBe(false);
@@ -361,7 +344,7 @@ describe('executeApiCalibrateSPL', () => {
         filter: 'Slow'
       });
 
-      await executeApiCalibrateSPL({ action: 'check', meter_id: 2 });
+      await run({ action: 'check', meter_id: 2 });
 
       expect(mockClient.getSPLMeterLevels).toHaveBeenCalledWith(2);
     });
@@ -375,7 +358,7 @@ describe('executeApiCalibrateSPL', () => {
         filter: 'Slow'
       });
 
-      const result = await executeApiCalibrateSPL({ action: 'check' });
+      const result = await run({ action: 'check' });
 
       expect(result.data?.calibration_status?.weighting).toBe('A');
     });
@@ -383,14 +366,13 @@ describe('executeApiCalibrateSPL', () => {
 
   describe('stop action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should stop generator', async () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      await executeApiCalibrateSPL({ action: 'stop' });
+      await run({ action: 'stop' });
 
       expect(mockClient.executeGeneratorCommand).toHaveBeenCalledWith('Stop');
     });
@@ -399,7 +381,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      await executeApiCalibrateSPL({ action: 'stop', meter_id: 2 });
+      await run({ action: 'stop', meter_id: 2 });
 
       expect(mockClient.executeSPLMeterCommand).toHaveBeenCalledWith(2, 'Stop');
     });
@@ -408,7 +390,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const result = await executeApiCalibrateSPL({ action: 'stop' });
+      const result = await run({ action: 'stop' });
 
       expect(result.status).toBe('success');
       expect(result.data?.action).toBe('stop');
@@ -421,7 +403,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(false);
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const result = await executeApiCalibrateSPL({ action: 'stop' });
+      const result = await run({ action: 'stop' });
 
       expect(result.data?.success).toBe(false);
       expect(result.data?.message).toContain('warnings');
@@ -431,7 +413,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
       mockClient.executeSPLMeterCommand.mockResolvedValue(false);
 
-      const result = await executeApiCalibrateSPL({ action: 'stop' });
+      const result = await run({ action: 'stop' });
 
       expect(result.data?.success).toBe(false);
       expect(result.data?.message).toContain('warnings');
@@ -440,11 +422,10 @@ describe('executeApiCalibrateSPL', () => {
 
   describe('Validation errors', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should handle validation error for invalid action', async () => {
-      const result = await executeApiCalibrateSPL({ action: 'invalid' } as any);
+      const result = await run({ action: 'invalid' } as any);
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('validation_error');
@@ -452,124 +433,30 @@ describe('executeApiCalibrateSPL', () => {
     });
 
     it('should handle validation error for target_spl out of range', async () => {
-      const result = await executeApiCalibrateSPL({ action: 'check', target_spl: 150 } as any);
+      const result = await run({ action: 'check', target_spl: 150 } as any);
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('validation_error');
     });
 
     it('should handle validation error for invalid weighting', async () => {
-      const result = await executeApiCalibrateSPL({ action: 'start', weighting: 'X' } as any);
+      const result = await run({ action: 'start', weighting: 'X' } as any);
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('validation_error');
     });
 
     it('should handle validation error for meter_id out of range', async () => {
-      const result = await executeApiCalibrateSPL({ action: 'check', meter_id: 5 } as any);
+      const result = await run({ action: 'check', meter_id: 5 } as any);
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('validation_error');
     });
   });
 
-  describe('REWApiError handling', () => {
-    beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
-    });
-
-    it('should handle REWApiError with CONNECTION_REFUSED', async () => {
-      mockClient.setGeneratorSignal.mockRejectedValue(
-        new REWApiError('Connection refused', 'CONNECTION_REFUSED', 0)
-      );
-
-      const result = await executeApiCalibrateSPL({ action: 'start' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_refused');
-      expect(result.suggestion).toContain('REW is running with API enabled');
-    });
-
-    it('should handle REWApiError with NOT_FOUND', async () => {
-      mockClient.getSPLMeterLevels.mockRejectedValue(
-        new REWApiError('Not found', 'NOT_FOUND', 404)
-      );
-
-      const result = await executeApiCalibrateSPL({ action: 'check' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('not_found');
-      expect(result.suggestion).toContain('Check REW application');
-    });
-
-    it('should handle REWApiError with TIMEOUT', async () => {
-      mockClient.executeGeneratorCommand.mockRejectedValue(
-        new REWApiError('Request timeout', 'TIMEOUT', 408)
-      );
-
-      const result = await executeApiCalibrateSPL({ action: 'stop' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('timeout');
-      expect(result.suggestion).toContain('busy or frozen');
-    });
-
-    it('should handle REWApiError with INTERNAL_ERROR', async () => {
-      mockClient.setGeneratorLevel.mockRejectedValue(
-        new REWApiError('Internal error', 'INTERNAL_ERROR', 500)
-      );
-      mockClient.setGeneratorSignal.mockResolvedValue(true);
-
-      const result = await executeApiCalibrateSPL({ action: 'start' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-    });
-
-    it('should handle REWApiError with INVALID_RESPONSE', async () => {
-      mockClient.getSPLMeterLevels.mockRejectedValue(
-        new REWApiError('Invalid response', 'INVALID_RESPONSE', 200)
-      );
-
-      const result = await executeApiCalibrateSPL({ action: 'check' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('invalid_response');
-    });
-  });
-
-  describe('Unknown error handling', () => {
-    beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
-    });
-
-    it('should handle unknown Error type', async () => {
-      mockClient.executeGeneratorCommand.mockRejectedValue(
-        new Error('Unexpected error')
-      );
-
-      const result = await executeApiCalibrateSPL({ action: 'stop' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unexpected error');
-      expect(result.suggestion).toContain('Check REW API connection');
-    });
-
-    it('should handle non-Error thrown values', async () => {
-      mockClient.setGeneratorSignal.mockRejectedValue('String error');
-
-      const result = await executeApiCalibrateSPL({ action: 'start' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unknown error occurred');
-    });
-  });
 
   describe('Default parameter values', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should use default target_spl of 85', async () => {
@@ -581,7 +468,7 @@ describe('executeApiCalibrateSPL', () => {
         filter: 'Slow'
       });
 
-      const result = await executeApiCalibrateSPL({ action: 'check' });
+      const result = await run({ action: 'check' });
 
       expect(result.data?.calibration_status?.target_spl).toBe(85);
     });
@@ -595,7 +482,7 @@ describe('executeApiCalibrateSPL', () => {
         filter: 'Slow'
       });
 
-      const result = await executeApiCalibrateSPL({ action: 'check' });
+      const result = await run({ action: 'check' });
 
       expect(result.data?.calibration_status?.tolerance_db).toBe(1.0);
       expect(result.data?.calibration_status?.within_tolerance).toBe(true);
@@ -608,7 +495,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.setSPLMeterConfig.mockResolvedValue(true);
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      const promise = executeApiCalibrateSPL({ action: 'start' });
+      const promise = run({ action: 'start' });
       await vi.advanceTimersByTimeAsync(3000);
       const result = await promise;
 
@@ -623,7 +510,7 @@ describe('executeApiCalibrateSPL', () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
       mockClient.executeSPLMeterCommand.mockResolvedValue(true);
 
-      await executeApiCalibrateSPL({ action: 'stop' });
+      await run({ action: 'stop' });
 
       expect(mockClient.executeSPLMeterCommand).toHaveBeenCalledWith(1, 'Stop');
     });

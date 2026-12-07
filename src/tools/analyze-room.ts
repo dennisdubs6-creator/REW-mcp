@@ -34,6 +34,7 @@ import {
 } from '../interpretation/glm-comparison.js';
 import { detectPeaks, detectNulls } from '../analysis/peaks-nulls.js';
 import { analyzeSubIntegration } from '../analysis/sub-integration.js';
+import { defineTool } from './runner.js';
 
 // Input schema
 export const AnalyzeRoomInputSchema = z.object({
@@ -98,256 +99,245 @@ export interface AnalyzeRoomResult {
 /**
  * Execute unified room analysis tool
  */
-export async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolResponse<AnalyzeRoomResult>> {
-  try {
-    const validated = AnalyzeRoomInputSchema.parse(input);
+async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolResponse<AnalyzeRoomResult>> {
+  // Get primary measurement
+  const primaryMeasurement = measurementStore.get(input.measurement_id);
+  if (!primaryMeasurement) {
+    return {
+      status: 'error',
+      error_type: 'measurement_not_found',
+      message: `Primary measurement '${input.measurement_id}' not found`
+    };
+  }
 
-    // Get primary measurement
-    const primaryMeasurement = measurementStore.get(validated.measurement_id);
-    if (!primaryMeasurement) {
-      return {
-        status: 'error',
-        error_type: 'measurement_not_found',
-        message: `Primary measurement '${validated.measurement_id}' not found`
-      };
-    }
+  const analysisSections: AnalyzeRoomResult['analysis_sections'] = {};
+  const allIssues: IssueInput[] = [];
 
-    const analysisSections: AnalyzeRoomResult['analysis_sections'] = {};
-    const allIssues: IssueInput[] = [];
+  // 1. Peaks and Nulls Analysis (always run on primary measurement)
+  const peaks = detectPeaks(primaryMeasurement.frequency_response);
+  const nulls = detectNulls(primaryMeasurement.frequency_response);
+  const peaksNullsInterpretation = interpretPeaksNulls(peaks, nulls);
 
-    // 1. Peaks and Nulls Analysis (always run on primary measurement)
-    const peaks = detectPeaks(primaryMeasurement.frequency_response);
-    const nulls = detectNulls(primaryMeasurement.frequency_response);
-    const peaksNullsInterpretation = interpretPeaksNulls(peaks, nulls);
+  analysisSections.peaks_nulls = {
+    summary: peaksNullsInterpretation.summary,
+    data: peaksNullsInterpretation.data,
+    severity: peaksNullsInterpretation.severity,
+    confidence: peaksNullsInterpretation.confidence
+  };
 
-    analysisSections.peaks_nulls = {
-      summary: peaksNullsInterpretation.summary,
-      data: peaksNullsInterpretation.data,
+  // Collect issues from peaks/nulls recommendations
+  peaksNullsInterpretation.recommendations.forEach(rec => {
+    allIssues.push({
+      issue: rec.action,
       severity: peaksNullsInterpretation.severity,
-      confidence: peaksNullsInterpretation.confidence
+      fixability: rec.fixability,
+      category: rec.category
+    });
+  });
+
+  // 2. Room Modes Analysis (if dimensions provided)
+  if (input.room_dimensions) {
+    const roomModesInterpretation = interpretRoomModes(
+      peaks,
+      input.room_dimensions as RoomDimensions
+    );
+
+    analysisSections.room_modes = {
+      summary: roomModesInterpretation.summary,
+      data: roomModesInterpretation.data,
+      severity: roomModesInterpretation.severity,
+      confidence: roomModesInterpretation.confidence
     };
 
-    // Collect issues from peaks/nulls recommendations
-    peaksNullsInterpretation.recommendations.forEach(rec => {
+    // Collect issues from room modes recommendations
+    roomModesInterpretation.recommendations.forEach(rec => {
       allIssues.push({
         issue: rec.action,
-        severity: peaksNullsInterpretation.severity,
+        severity: roomModesInterpretation.severity,
         fixability: rec.fixability,
         category: rec.category
       });
     });
+  }
 
-    // 2. Room Modes Analysis (if dimensions provided)
-    if (validated.room_dimensions) {
-      const roomModesInterpretation = interpretRoomModes(
-        peaks,
-        validated.room_dimensions as RoomDimensions
-      );
-
-      analysisSections.room_modes = {
-        summary: roomModesInterpretation.summary,
-        data: roomModesInterpretation.data,
-        severity: roomModesInterpretation.severity,
-        confidence: roomModesInterpretation.confidence
-      };
-
-      // Collect issues from room modes recommendations
-      roomModesInterpretation.recommendations.forEach(rec => {
-        allIssues.push({
-          issue: rec.action,
-          severity: roomModesInterpretation.severity,
-          fixability: rec.fixability,
-          category: rec.category
-        });
-      });
-    }
-
-    // 3. Sub Integration Analysis (if sub measurement provided)
-    if (validated.sub_measurement_id) {
-      const subMeasurement = measurementStore.get(validated.sub_measurement_id);
-      if (!subMeasurement) {
-        return {
-          status: 'error',
-          error_type: 'measurement_not_found',
-          message: `Sub measurement '${validated.sub_measurement_id}' not found`
-        };
-      }
-
-      // Analyze sub integration
-      const subAnalysis = analyzeSubIntegration(
-        primaryMeasurement.frequency_response,
-        subMeasurement.frequency_response
-      );
-
-      const subIntegrationInterpretation = interpretSubIntegration(subAnalysis);
-
-      analysisSections.sub_integration = {
-        summary: subIntegrationInterpretation.summary,
-        data: subIntegrationInterpretation.data,
-        severity: subIntegrationInterpretation.severity,
-        confidence: subIntegrationInterpretation.confidence
-      };
-
-      // Collect issues from sub integration recommendations
-      subIntegrationInterpretation.recommendations.forEach(rec => {
-        allIssues.push({
-          issue: rec.action,
-          severity: subIntegrationInterpretation.severity,
-          fixability: rec.fixability,
-          category: rec.category
-        });
-      });
-    }
-
-    // 4. L/R Symmetry Analysis (if both L and R measurements provided)
-    if (validated.left_measurement_id && validated.right_measurement_id) {
-      const leftMeasurement = measurementStore.get(validated.left_measurement_id);
-      const rightMeasurement = measurementStore.get(validated.right_measurement_id);
-
-      if (!leftMeasurement) {
-        return {
-          status: 'error',
-          error_type: 'measurement_not_found',
-          message: `Left measurement '${validated.left_measurement_id}' not found`
-        };
-      }
-
-      if (!rightMeasurement) {
-        return {
-          status: 'error',
-          error_type: 'measurement_not_found',
-          message: `Right measurement '${validated.right_measurement_id}' not found`
-        };
-      }
-
-      const lrSymmetryInterpretation = interpretLRSymmetry(
-        leftMeasurement.frequency_response,
-        rightMeasurement.frequency_response
-      );
-
-      analysisSections.lr_symmetry = {
-        summary: lrSymmetryInterpretation.summary,
-        data: lrSymmetryInterpretation.data,
-        severity: lrSymmetryInterpretation.severity,
-        confidence: lrSymmetryInterpretation.confidence
-      };
-
-      // Collect issues from L/R symmetry recommendations
-      lrSymmetryInterpretation.recommendations.forEach(rec => {
-        allIssues.push({
-          issue: rec.action,
-          severity: lrSymmetryInterpretation.severity,
-          fixability: rec.fixability,
-          category: rec.category
-        });
-      });
-    }
-
-    // 5. GLM Comparison Analysis (always run - full or heuristic mode)
-    if (validated.pre_measurement_id) {
-      // Full comparison mode
-      const preMeasurement = measurementStore.get(validated.pre_measurement_id);
-      if (!preMeasurement) {
-        return {
-          status: 'error',
-          error_type: 'measurement_not_found',
-          message: `Pre-GLM measurement '${validated.pre_measurement_id}' not found`
-        };
-      }
-
-      const glmComparison = compareGLMCalibration(preMeasurement, primaryMeasurement);
-
-      analysisSections.glm_comparison = {
-        summary: generateGLMSummary(glmComparison),
-        data: glmComparison,
-        confidence: 'high'
-      };
-
-      // Collect issues from GLM persistent problems for prioritization
-      glmComparison.glm_persistent.forEach(persistent => {
-        allIssues.push({
-          issue: persistent.issue,
-          severity: persistent.severity as any, // GLMBeyondScope uses string
-          fixability: 'placement', // Most GLM-unfixable issues benefit from placement
-          category: 'glm_beyond_scope'
-        });
-      });
-
-    } else {
-      // Post-only heuristic mode
-      const glmHeuristic = analyzePostOnly(primaryMeasurement);
-
-      analysisSections.glm_comparison = {
-        summary: generateGLMSummary(glmHeuristic),
-        data: glmHeuristic,
-        confidence: 'medium'
-      };
-
-      // Collect issues from heuristic persistent problems
-      glmHeuristic.glm_persistent.forEach(persistent => {
-        allIssues.push({
-          issue: persistent.issue,
-          severity: persistent.severity as any,
-          fixability: 'placement',
-          category: 'glm_beyond_scope'
-        });
-      });
-    }
-
-    // Prioritize all collected issues
-    const prioritized: PrioritizedIssue[] = prioritizeIssues(allIssues);
-
-    // Take top 5 recommendations
-    const topRecommendations = prioritized.slice(0, 5).map((issue, idx) => ({
-      priority: idx + 1,
-      action: issue.issue,
-      expected_impact: issue.recommendation.expected_impact,
-      fixability: issue.fixability,
-      category: issue.category,
-      priority_score: issue.priority_score
-    }));
-
-    // Generate overall summary
-    const overallSummary = generateOverallSummary(analysisSections, topRecommendations.length);
-
-    // Determine overall severity (worst of all sections)
-    const overallSeverity = determineOverallSeverity(analysisSections);
-
-    const result: AnalyzeRoomResult = {
-      overall_summary: overallSummary,
-      overall_severity: overallSeverity,
-      top_recommendations: topRecommendations,
-      analysis_sections: analysisSections
-    };
-
-    tuiEventBus.emit('analysis:room_complete', {
-      overall_summary: result.overall_summary,
-      overall_severity: result.overall_severity,
-      top_recommendations: result.top_recommendations,
-      analysis_sections: result.analysis_sections,
-    });
-
-    return {
-      status: 'success',
-      data: result
-    };
-
-  } catch (error) {
-    if (error instanceof z.ZodError) {
+  // 3. Sub Integration Analysis (if sub measurement provided)
+  if (input.sub_measurement_id) {
+    const subMeasurement = measurementStore.get(input.sub_measurement_id);
+    if (!subMeasurement) {
       return {
         status: 'error',
-        error_type: 'validation_error',
-        message: `Invalid input: ${error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')}`
+        error_type: 'measurement_not_found',
+        message: `Sub measurement '${input.sub_measurement_id}' not found`
       };
     }
 
-    return {
-      status: 'error',
-      error_type: 'internal_error',
-      message: error instanceof Error ? error.message : 'Unknown error'
+    // Analyze sub integration
+    const subAnalysis = analyzeSubIntegration(
+      primaryMeasurement.frequency_response,
+      subMeasurement.frequency_response
+    );
+
+    const subIntegrationInterpretation = interpretSubIntegration(subAnalysis);
+
+    analysisSections.sub_integration = {
+      summary: subIntegrationInterpretation.summary,
+      data: subIntegrationInterpretation.data,
+      severity: subIntegrationInterpretation.severity,
+      confidence: subIntegrationInterpretation.confidence
     };
+
+    // Collect issues from sub integration recommendations
+    subIntegrationInterpretation.recommendations.forEach(rec => {
+      allIssues.push({
+        issue: rec.action,
+        severity: subIntegrationInterpretation.severity,
+        fixability: rec.fixability,
+        category: rec.category
+      });
+    });
   }
+
+  // 4. L/R Symmetry Analysis (if both L and R measurements provided)
+  if (input.left_measurement_id && input.right_measurement_id) {
+    const leftMeasurement = measurementStore.get(input.left_measurement_id);
+    const rightMeasurement = measurementStore.get(input.right_measurement_id);
+
+    if (!leftMeasurement) {
+      return {
+        status: 'error',
+        error_type: 'measurement_not_found',
+        message: `Left measurement '${input.left_measurement_id}' not found`
+      };
+    }
+
+    if (!rightMeasurement) {
+      return {
+        status: 'error',
+        error_type: 'measurement_not_found',
+        message: `Right measurement '${input.right_measurement_id}' not found`
+      };
+    }
+
+    const lrSymmetryInterpretation = interpretLRSymmetry(
+      leftMeasurement.frequency_response,
+      rightMeasurement.frequency_response
+    );
+
+    analysisSections.lr_symmetry = {
+      summary: lrSymmetryInterpretation.summary,
+      data: lrSymmetryInterpretation.data,
+      severity: lrSymmetryInterpretation.severity,
+      confidence: lrSymmetryInterpretation.confidence
+    };
+
+    // Collect issues from L/R symmetry recommendations
+    lrSymmetryInterpretation.recommendations.forEach(rec => {
+      allIssues.push({
+        issue: rec.action,
+        severity: lrSymmetryInterpretation.severity,
+        fixability: rec.fixability,
+        category: rec.category
+      });
+    });
+  }
+
+  // 5. GLM Comparison Analysis (always run - full or heuristic mode)
+  if (input.pre_measurement_id) {
+    // Full comparison mode
+    const preMeasurement = measurementStore.get(input.pre_measurement_id);
+    if (!preMeasurement) {
+      return {
+        status: 'error',
+        error_type: 'measurement_not_found',
+        message: `Pre-GLM measurement '${input.pre_measurement_id}' not found`
+      };
+    }
+
+    const glmComparison = compareGLMCalibration(preMeasurement, primaryMeasurement);
+
+    analysisSections.glm_comparison = {
+      summary: generateGLMSummary(glmComparison),
+      data: glmComparison,
+      confidence: 'high'
+    };
+
+    // Collect issues from GLM persistent problems for prioritization
+    glmComparison.glm_persistent.forEach(persistent => {
+      allIssues.push({
+        issue: persistent.issue,
+        severity: persistent.severity as any, // GLMBeyondScope uses string
+        fixability: 'placement', // Most GLM-unfixable issues benefit from placement
+        category: 'glm_beyond_scope'
+      });
+    });
+
+  } else {
+    // Post-only heuristic mode
+    const glmHeuristic = analyzePostOnly(primaryMeasurement);
+
+    analysisSections.glm_comparison = {
+      summary: generateGLMSummary(glmHeuristic),
+      data: glmHeuristic,
+      confidence: 'medium'
+    };
+
+    // Collect issues from heuristic persistent problems
+    glmHeuristic.glm_persistent.forEach(persistent => {
+      allIssues.push({
+        issue: persistent.issue,
+        severity: persistent.severity as any,
+        fixability: 'placement',
+        category: 'glm_beyond_scope'
+      });
+    });
+  }
+
+  // Prioritize all collected issues
+  const prioritized: PrioritizedIssue[] = prioritizeIssues(allIssues);
+
+  // Take top 5 recommendations
+  const topRecommendations = prioritized.slice(0, 5).map((issue, idx) => ({
+    priority: idx + 1,
+    action: issue.issue,
+    expected_impact: issue.recommendation.expected_impact,
+    fixability: issue.fixability,
+    category: issue.category,
+    priority_score: issue.priority_score
+  }));
+
+  // Generate overall summary
+  const overallSummary = generateOverallSummary(analysisSections, topRecommendations.length);
+
+  // Determine overall severity (worst of all sections)
+  const overallSeverity = determineOverallSeverity(analysisSections);
+
+  const result: AnalyzeRoomResult = {
+    overall_summary: overallSummary,
+    overall_severity: overallSeverity,
+    top_recommendations: topRecommendations,
+    analysis_sections: analysisSections
+  };
+
+  tuiEventBus.emit('analysis:room_complete', {
+    overall_summary: result.overall_summary,
+    overall_severity: result.overall_severity,
+    top_recommendations: result.top_recommendations,
+    analysis_sections: result.analysis_sections,
+  });
+
+  return {
+    status: 'success',
+    data: result
+  };
 }
+
+export const analyzeRoomTool = defineTool({
+  name: 'rew_analyze_room',
+  title: 'Unified Room Analysis',
+  description: 'Comprehensive room analysis combining peaks/nulls, room modes, sub integration, and L/R symmetry. Returns top 5 prioritized recommendations based on fixability-first scoring (60% fixability + 40% severity). Automatically handles missing optional inputs.',
+  inputSchema: AnalyzeRoomInputSchema,
+  handler: executeAnalyzeRoom
+});
 
 /**
  * Generate overall summary from all analysis sections

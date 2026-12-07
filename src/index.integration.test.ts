@@ -158,18 +158,11 @@ describe('MCP Server Integration', () => {
       expect(result.status).toBe('error');
     });
 
-    it('should set isError: true for unknown tool', async () => {
-      // Unknown tools are caught by the error handler and return isError: true
-      const response = await mcpClient.callTool({
+    it('should reject an unknown tool with a protocol error', async () => {
+      await expect(mcpClient.callTool({
         name: 'rew_nonexistent_tool',
         arguments: {}
-      });
-
-      expect(response.isError).toBe(true);
-      const result = JSON.parse(response.content[0].text as string);
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toContain('Unknown tool');
+      })).rejects.toThrow('Unknown tool: rew_nonexistent_tool');
     });
 
     it('should set isError: false when tool succeeds', async () => {

@@ -2252,20 +2252,3 @@ export class REWApiClient {
 export function createREWApiClient(config?: Partial<REWApiConfig>): REWApiClient {
   return new REWApiClient(config);
 }
-
-// Default client instance
-let defaultClient: REWApiClient | null = null;
-
-export function getDefaultClient(): REWApiClient {
-  if (!defaultClient) {
-    defaultClient = new REWApiClient();
-  }
-  return defaultClient;
-}
-
-export function resetDefaultClient(): void {
-  if (defaultClient) {
-    defaultClient.disconnect();
-    defaultClient = null;
-  }
-}

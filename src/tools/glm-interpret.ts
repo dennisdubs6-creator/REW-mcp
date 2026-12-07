@@ -7,6 +7,7 @@
 import { z } from 'zod';
 import { measurementStore } from '../store/measurement.js';
 import type { ToolResponse, GLMCorrection, GLMBeyondScope, ConfidenceLevel } from '../types/index.js';
+import { defineTool } from './runner.js';
 
 // Input schema
 export const GLMInterpretInputSchema = z.object({
@@ -56,56 +57,47 @@ export interface GLMInterpretResult {
 /**
  * Execute GLM interpretation tool
  */
-export async function executeGLMInterpret(input: GLMInterpretInput): Promise<ToolResponse<GLMInterpretResult>> {
-  try {
-    const validated = GLMInterpretInputSchema.parse(input);
-    
-    // For now, implement basic single measurement interpretation
-    // Full comparison interpretation would require storing comparison results
-    
-    if (validated.measurement_id) {
-      const measurement = measurementStore.get(validated.measurement_id);
-      if (!measurement) {
-        return {
-          status: 'error',
-          error_type: 'measurement_not_found',
-          message: `Measurement with ID '${validated.measurement_id}' not found`
-        };
-      }
-      
-      // Analyze from GLM perspective
-      const result = interpretSingleMeasurement(measurement, validated.glm_version);
-      
-      return {
-        status: 'success',
-        data: result
-      };
-    }
-    
-    // Placeholder for comparison interpretation
-    return {
-      status: 'error',
-      error_type: 'not_implemented',
-      message: 'Comparison-based interpretation not yet implemented',
-      suggestion: 'Provide measurement_id for single measurement interpretation'
-    };
-    
-  } catch (error) {
-    if (error instanceof z.ZodError) {
+async function executeGLMInterpret(input: GLMInterpretInput): Promise<ToolResponse<GLMInterpretResult>> {
+  
+  // For now, implement basic single measurement interpretation
+  // Full comparison interpretation would require storing comparison results
+  
+  if (input.measurement_id) {
+    const measurement = measurementStore.get(input.measurement_id);
+    if (!measurement) {
       return {
         status: 'error',
-        error_type: 'validation_error',
-        message: `Invalid input: ${error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')}`
+        error_type: 'measurement_not_found',
+        message: `Measurement with ID '${input.measurement_id}' not found`
       };
     }
     
+    // Analyze from GLM perspective
+    const result = interpretSingleMeasurement(measurement, input.glm_version);
+    
     return {
-      status: 'error',
-      error_type: 'internal_error',
-      message: error instanceof Error ? error.message : 'Unknown error'
+      status: 'success',
+      data: result
     };
   }
+  
+  // Placeholder for comparison interpretation
+  return {
+    status: 'error',
+    error_type: 'not_implemented',
+    message: 'Comparison-based interpretation not yet implemented',
+    suggestion: 'Provide measurement_id for single measurement interpretation'
+  };
+  
 }
+
+export const glmInterpretTool = defineTool({
+  name: 'rew_interpret_with_glm_context',
+  title: 'GLM-Aware Interpretation',
+  description: 'Interpret measurement analysis results considering Genelec GLM\'s capabilities and limitations. Explains what GLM can address, what requires physical solutions, and provides calibration-aware recommendations.',
+  inputSchema: GLMInterpretInputSchema,
+  handler: executeGLMInterpret
+});
 
 /**
  * Interpret a single measurement from GLM perspective

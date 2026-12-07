@@ -6,20 +6,16 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { executeApiGenerator } from './api-generator.js';
+import { apiGeneratorTool } from './api-generator.js';
+import { runTool } from './runner.js';
+import { fakeClient } from './fake-client.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import { z } from 'zod';
 
-// Mock getActiveApiClient
-vi.mock('./api-connect.js', () => ({
-  getActiveApiClient: vi.fn()
-}));
-import { getActiveApiClient } from './api-connect.js';
-const mockGetActiveApiClient = vi.mocked(getActiveApiClient);
 
 describe('executeApiGenerator', () => {
   // Mock client structure
-  const mockClient = {
+  const mockClient = fakeClient({
     getGeneratorStatus: vi.fn(),
     getGeneratorSignal: vi.fn(),
     getGeneratorLevel: vi.fn(),
@@ -30,28 +26,17 @@ describe('executeApiGenerator', () => {
     setGeneratorSignal: vi.fn(),
     setGeneratorLevel: vi.fn(),
     setGeneratorFrequency: vi.fn()
-  };
+  });
+
+  const run = (input: unknown) => runTool(apiGeneratorTool, input, mockClient);
 
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  describe('Connection handling', () => {
-    it('should return connection_error when no active client', async () => {
-      mockGetActiveApiClient.mockReturnValue(null);
-
-      const result = await executeApiGenerator({ action: 'status' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_error');
-      expect(result.message).toContain('Not connected to REW API');
-      expect(result.suggestion).toContain('rew_api_connect');
-    });
-  });
 
   describe('status action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return complete generator status when playing', async () => {
@@ -63,7 +48,7 @@ describe('executeApiGenerator', () => {
       });
       mockClient.getGeneratorFrequency.mockResolvedValue(1000);
 
-      const result = await executeApiGenerator({ action: 'status' });
+      const result = await run({ action: 'status' });
 
       expect(result.status).toBe('success');
       expect(result.data?.action).toBe('status');
@@ -84,7 +69,7 @@ describe('executeApiGenerator', () => {
       });
       mockClient.getGeneratorFrequency.mockResolvedValue(500);
 
-      const result = await executeApiGenerator({ action: 'status' });
+      const result = await run({ action: 'status' });
 
       expect(result.status).toBe('success');
       expect(result.data?.generator_status?.playing).toBe(false);
@@ -99,7 +84,7 @@ describe('executeApiGenerator', () => {
       });
       mockClient.getGeneratorFrequency.mockResolvedValue(null);
 
-      const result = await executeApiGenerator({ action: 'status' });
+      const result = await run({ action: 'status' });
 
       expect(result.status).toBe('success');
       expect(result.data?.generator_status?.playing).toBe(false);
@@ -115,7 +100,7 @@ describe('executeApiGenerator', () => {
       });
       mockClient.getGeneratorFrequency.mockResolvedValue(1000);
 
-      const result = await executeApiGenerator({ action: 'status' });
+      const result = await run({ action: 'status' });
 
       expect(result.data?.generator_status?.signal).toBe('Pink noise');
     });
@@ -129,7 +114,7 @@ describe('executeApiGenerator', () => {
       });
       mockClient.getGeneratorFrequency.mockResolvedValue(1000);
 
-      const result = await executeApiGenerator({ action: 'status' });
+      const result = await run({ action: 'status' });
 
       expect(result.data?.generator_status?.level_db).toBe(-15);
     });
@@ -137,7 +122,6 @@ describe('executeApiGenerator', () => {
 
   describe('list_signals action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return available signals list', async () => {
@@ -148,7 +132,7 @@ describe('executeApiGenerator', () => {
         'Sweep'
       ]);
 
-      const result = await executeApiGenerator({ action: 'list_signals' });
+      const result = await run({ action: 'list_signals' });
 
       expect(result.status).toBe('success');
       expect(result.data?.action).toBe('list_signals');
@@ -161,7 +145,7 @@ describe('executeApiGenerator', () => {
     it('should handle empty signals list', async () => {
       mockClient.getGeneratorSignals.mockResolvedValue([]);
 
-      const result = await executeApiGenerator({ action: 'list_signals' });
+      const result = await run({ action: 'list_signals' });
 
       expect(result.status).toBe('success');
       expect(result.data?.message).toContain('0 signals available');
@@ -171,13 +155,12 @@ describe('executeApiGenerator', () => {
 
   describe('start action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should call executeGeneratorCommand with Play when successful', async () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
 
-      const result = await executeApiGenerator({ action: 'start' });
+      const result = await run({ action: 'start' });
 
       expect(result.status).toBe('success');
       expect(result.data?.action).toBe('start');
@@ -189,7 +172,7 @@ describe('executeApiGenerator', () => {
     it('should return failure message when executeGeneratorCommand returns false', async () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(false);
 
-      const result = await executeApiGenerator({ action: 'start' });
+      const result = await run({ action: 'start' });
 
       expect(result.status).toBe('success');
       expect(result.data?.success).toBe(false);
@@ -199,13 +182,12 @@ describe('executeApiGenerator', () => {
 
   describe('stop action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should call executeGeneratorCommand with Stop when successful', async () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
 
-      const result = await executeApiGenerator({ action: 'stop' });
+      const result = await run({ action: 'stop' });
 
       expect(result.status).toBe('success');
       expect(result.data?.action).toBe('stop');
@@ -217,7 +199,7 @@ describe('executeApiGenerator', () => {
     it('should return failure message when executeGeneratorCommand returns false', async () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(false);
 
-      const result = await executeApiGenerator({ action: 'stop' });
+      const result = await run({ action: 'stop' });
 
       expect(result.status).toBe('success');
       expect(result.data?.success).toBe(false);
@@ -227,11 +209,10 @@ describe('executeApiGenerator', () => {
 
   describe('set_signal action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return validation error when signal not provided', async () => {
-      const result = await executeApiGenerator({ action: 'set_signal' });
+      const result = await run({ action: 'set_signal' });
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('validation_error');
@@ -242,7 +223,7 @@ describe('executeApiGenerator', () => {
     it('should return success when setGeneratorSignal succeeds', async () => {
       mockClient.setGeneratorSignal.mockResolvedValue(true);
 
-      const result = await executeApiGenerator({
+      const result = await run({
         action: 'set_signal',
         signal: 'Pink noise'
       });
@@ -257,7 +238,7 @@ describe('executeApiGenerator', () => {
     it('should return success with failure message when setGeneratorSignal returns false', async () => {
       mockClient.setGeneratorSignal.mockResolvedValue(false);
 
-      const result = await executeApiGenerator({
+      const result = await run({
         action: 'set_signal',
         signal: 'Invalid Signal'
       });
@@ -271,11 +252,10 @@ describe('executeApiGenerator', () => {
 
   describe('set_level action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return validation error when level_db not provided', async () => {
-      const result = await executeApiGenerator({ action: 'set_level' });
+      const result = await run({ action: 'set_level' });
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('validation_error');
@@ -286,7 +266,7 @@ describe('executeApiGenerator', () => {
     it('should return success when setGeneratorLevel succeeds', async () => {
       mockClient.setGeneratorLevel.mockResolvedValue(true);
 
-      const result = await executeApiGenerator({
+      const result = await run({
         action: 'set_level',
         level_db: -18
       });
@@ -301,7 +281,7 @@ describe('executeApiGenerator', () => {
     it('should handle level_db = 0 (valid edge case)', async () => {
       mockClient.setGeneratorLevel.mockResolvedValue(true);
 
-      const result = await executeApiGenerator({
+      const result = await run({
         action: 'set_level',
         level_db: 0
       });
@@ -314,7 +294,7 @@ describe('executeApiGenerator', () => {
     it('should return success with failure message when setGeneratorLevel returns false', async () => {
       mockClient.setGeneratorLevel.mockResolvedValue(false);
 
-      const result = await executeApiGenerator({
+      const result = await run({
         action: 'set_level',
         level_db: -25
       });
@@ -327,11 +307,10 @@ describe('executeApiGenerator', () => {
 
   describe('set_frequency action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return validation error when frequency_hz not provided', async () => {
-      const result = await executeApiGenerator({ action: 'set_frequency' });
+      const result = await run({ action: 'set_frequency' });
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('validation_error');
@@ -342,7 +321,7 @@ describe('executeApiGenerator', () => {
     it('should return success when setGeneratorFrequency succeeds', async () => {
       mockClient.setGeneratorFrequency.mockResolvedValue(true);
 
-      const result = await executeApiGenerator({
+      const result = await run({
         action: 'set_frequency',
         frequency_hz: 1000
       });
@@ -357,13 +336,13 @@ describe('executeApiGenerator', () => {
     it('should handle edge case frequencies (20 Hz, 20000 Hz)', async () => {
       mockClient.setGeneratorFrequency.mockResolvedValue(true);
 
-      const result20 = await executeApiGenerator({
+      const result20 = await run({
         action: 'set_frequency',
         frequency_hz: 20
       });
       expect(result20.data?.message).toContain('20 Hz');
 
-      const result20k = await executeApiGenerator({
+      const result20k = await run({
         action: 'set_frequency',
         frequency_hz: 20000
       });
@@ -373,7 +352,7 @@ describe('executeApiGenerator', () => {
     it('should return success with failure message when setGeneratorFrequency returns false', async () => {
       mockClient.setGeneratorFrequency.mockResolvedValue(false);
 
-      const result = await executeApiGenerator({
+      const result = await run({
         action: 'set_frequency',
         frequency_hz: 500
       });
@@ -382,122 +361,6 @@ describe('executeApiGenerator', () => {
       expect(result.data?.success).toBe(false);
       expect(result.data?.message).toContain('Failed to set frequency');
       expect(result.data?.message).toContain('may not support frequency');
-    });
-  });
-
-  describe('Error handling', () => {
-    beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
-    });
-
-    it('should return validation_error for invalid action (ZodError)', async () => {
-      // @ts-expect-error - Testing invalid action
-      const result = await executeApiGenerator({ action: 'invalid_action' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('validation_error');
-      expect(result.message).toContain('Invalid input');
-      expect(result.suggestion).toContain('Check input parameters');
-    });
-
-    it('should return validation_error for missing required action', async () => {
-      // @ts-expect-error - Testing missing action
-      const result = await executeApiGenerator({});
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('validation_error');
-      expect(result.message).toContain('Invalid input');
-    });
-
-    it('should return typed error for REWApiError with NOT_FOUND', async () => {
-      mockClient.getGeneratorStatus.mockRejectedValue(
-        new REWApiError('Not found', 'NOT_FOUND', 404)
-      );
-
-      const result = await executeApiGenerator({ action: 'status' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('not_found');
-      expect(result.message).toBe('Not found');
-      expect(result.suggestion).toContain('Check REW application');
-    });
-
-    it('should return typed error for REWApiError with CONNECTION_REFUSED', async () => {
-      mockClient.executeGeneratorCommand.mockRejectedValue(
-        new REWApiError('Connection refused', 'CONNECTION_REFUSED', 0)
-      );
-
-      const result = await executeApiGenerator({ action: 'start' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_refused');
-      expect(result.suggestion).toContain('REW is running with API enabled');
-    });
-
-    it('should return typed error for REWApiError with TIMEOUT', async () => {
-      mockClient.setGeneratorSignal.mockRejectedValue(
-        new REWApiError('Request timed out', 'TIMEOUT', 0)
-      );
-
-      const result = await executeApiGenerator({
-        action: 'set_signal',
-        signal: 'Pink noise'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('timeout');
-      expect(result.suggestion).toContain('REW is busy or frozen');
-    });
-
-    it('should return typed error for REWApiError with INTERNAL_ERROR', async () => {
-      mockClient.setGeneratorLevel.mockRejectedValue(
-        new REWApiError('Internal error', 'INTERNAL_ERROR', 500)
-      );
-
-      const result = await executeApiGenerator({
-        action: 'set_level',
-        level_db: -18
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.suggestion).toContain('Check REW application');
-    });
-
-    it('should return typed error for REWApiError with INVALID_RESPONSE', async () => {
-      mockClient.setGeneratorFrequency.mockRejectedValue(
-        new REWApiError('Invalid response format', 'INVALID_RESPONSE', 0)
-      );
-
-      const result = await executeApiGenerator({
-        action: 'set_frequency',
-        frequency_hz: 1000
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('invalid_response');
-      expect(result.suggestion).toContain('Check REW application');
-    });
-
-    it('should return internal_error for unknown error types', async () => {
-      mockClient.getGeneratorSignals.mockRejectedValue(new Error('Unexpected error'));
-
-      const result = await executeApiGenerator({ action: 'list_signals' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unexpected error');
-      expect(result.suggestion).toContain('Check REW API connection');
-    });
-
-    it('should handle non-Error thrown values', async () => {
-      mockClient.executeGeneratorCommand.mockRejectedValue('String error');
-
-      const result = await executeApiGenerator({ action: 'stop' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unknown error occurred');
     });
   });
 });

@@ -6,9 +6,9 @@
  */
 
 import { z } from 'zod';
-import { getActiveApiClient } from './api-connect.js';
-import { REWApiError } from '../api/rew-api-error.js';
+import type { REWApiClient } from '../api/rew-client.js';
 import type { ToolResponse } from '../types/index.js';
+import { defineRewTool } from './runner.js';
 
 // Input schema
 export const ApiSPLMeterInputSchema = z.object({
@@ -55,182 +55,134 @@ export interface ApiSPLMeterResult {
 /**
  * Execute API SPL meter tool
  */
-export async function executeApiSPLMeter(input: ApiSPLMeterInput): Promise<ToolResponse<ApiSPLMeterResult>> {
-  try {
-    const validated = ApiSPLMeterInputSchema.parse(input);
-    const client = getActiveApiClient();
+async function executeApiSPLMeter(input: ApiSPLMeterInput, client: REWApiClient): Promise<ToolResponse<ApiSPLMeterResult>> {
+  const meterId = input.meter_id;
 
-    if (!client) {
+  switch (input.action) {
+    case 'list_meters': {
+      const meters = await client.getSPLMeters();
+
       return {
-        status: 'error',
-        error_type: 'connection_error',
-        message: 'Not connected to REW API. Use rew_api_connect first.',
-        suggestion: 'Call rew_api_connect to establish connection'
+        status: 'success',
+        data: {
+          action: 'list_meters',
+          success: true,
+          message: `${Array.isArray(meters) ? meters.length : 0} SPL meters available`,
+          meter_id: meterId,
+          meters: Array.isArray(meters) ? meters : []
+        }
       };
     }
 
-    const meterId = validated.meter_id;
-
-    switch (validated.action) {
-      case 'list_meters': {
-        const meters = await client.getSPLMeters();
-
-        return {
-          status: 'success',
-          data: {
-            action: 'list_meters',
-            success: true,
-            message: `${Array.isArray(meters) ? meters.length : 0} SPL meters available`,
-            meter_id: meterId,
-            meters: Array.isArray(meters) ? meters : []
-          }
-        };
+    case 'start': {
+      // Configure first if config provided
+      if (input.config) {
+        await client.setSPLMeterConfig(meterId, input.config);
       }
 
-      case 'start': {
-        // Configure first if config provided
-        if (validated.config) {
-          await client.setSPLMeterConfig(meterId, validated.config);
+      const success = await client.executeSPLMeterCommand(meterId, 'Start');
+
+      return {
+        status: 'success',
+        data: {
+          action: 'start',
+          success,
+          message: success 
+            ? `SPL meter ${meterId} started`
+            : `Failed to start SPL meter ${meterId}`,
+          meter_id: meterId
         }
+      };
+    }
 
-        const success = await client.executeSPLMeterCommand(meterId, 'Start');
+    case 'stop': {
+      const success = await client.executeSPLMeterCommand(meterId, 'Stop');
 
-        return {
-          status: 'success',
-          data: {
-            action: 'start',
-            success,
-            message: success 
-              ? `SPL meter ${meterId} started`
-              : `Failed to start SPL meter ${meterId}`,
-            meter_id: meterId
-          }
-        };
-      }
-
-      case 'stop': {
-        const success = await client.executeSPLMeterCommand(meterId, 'Stop');
-
-        return {
-          status: 'success',
-          data: {
-            action: 'stop',
-            success,
-            message: success 
-              ? `SPL meter ${meterId} stopped`
-              : `Failed to stop SPL meter ${meterId}`,
-            meter_id: meterId
-          }
-        };
-      }
-
-      case 'read': {
-        const levels = await client.getSPLMeterLevels(meterId);
-
-        if (!levels) {
-          return {
-            status: 'success',
-            data: {
-              action: 'read',
-              success: false,
-              message: `Failed to read SPL meter ${meterId}. Meter may not be running.`,
-              meter_id: meterId
-            }
-          };
+      return {
+        status: 'success',
+        data: {
+          action: 'stop',
+          success,
+          message: success 
+            ? `SPL meter ${meterId} stopped`
+            : `Failed to stop SPL meter ${meterId}`,
+          meter_id: meterId
         }
+      };
+    }
 
+    case 'read': {
+      const levels = await client.getSPLMeterLevels(meterId);
+
+      if (!levels) {
         return {
           status: 'success',
           data: {
             action: 'read',
-            success: true,
-            message: `SPL: ${levels.spl.toFixed(1)} dB${levels.weighting}`,
-            meter_id: meterId,
-            levels: {
-              spl_db: levels.spl,
-              leq_db: levels.leq,
-              sel_db: levels.sel,
-              weighting: levels.weighting,
-              filter: levels.filter
-            }
+            success: false,
+            message: `Failed to read SPL meter ${meterId}. Meter may not be running.`,
+            meter_id: meterId
           }
         };
       }
 
-      case 'configure': {
-        if (!validated.config) {
-          // Just read current config
-          const config = await client.getSPLMeterConfig(meterId);
-
-          return {
-            status: 'success',
-            data: {
-              action: 'configure',
-              success: true,
-              message: 'Current SPL meter configuration',
-              meter_id: meterId,
-              config: config || {}
-            }
-          };
+      return {
+        status: 'success',
+        data: {
+          action: 'read',
+          success: true,
+          message: `SPL: ${levels.spl.toFixed(1)} dB${levels.weighting}`,
+          meter_id: meterId,
+          levels: {
+            spl_db: levels.spl,
+            leq_db: levels.leq,
+            sel_db: levels.sel,
+            weighting: levels.weighting,
+            filter: levels.filter
+          }
         }
+      };
+    }
 
-        const success = await client.setSPLMeterConfig(meterId, validated.config);
+    case 'configure': {
+      if (!input.config) {
+        // Just read current config
+        const config = await client.getSPLMeterConfig(meterId);
 
         return {
           status: 'success',
           data: {
             action: 'configure',
-            success,
-            message: success 
-              ? `SPL meter ${meterId} configured`
-              : `Failed to configure SPL meter ${meterId}`,
+            success: true,
+            message: 'Current SPL meter configuration',
             meter_id: meterId,
-            config: validated.config
+            config: config || {}
           }
         };
       }
 
-      default:
-        return {
-          status: 'error',
-          error_type: 'validation_error',
-          message: `Unknown action: ${validated.action}`,
-          suggestion: 'Use one of: list_meters, start, stop, read, configure'
-        };
-    }
-
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      return {
-        status: 'error',
-        error_type: 'validation_error',
-        message: `Invalid input: ${error.errors.map(e => e.message).join(', ')}`,
-        suggestion: 'Check input parameters'
-      };
-    }
-
-    if (error instanceof REWApiError) {
-      const suggestionMap: Record<string, string> = {
-        'NOT_FOUND': 'Check REW application for errors',
-        'CONNECTION_REFUSED': 'Ensure REW is running with API enabled. Check Preferences → API → Start',
-        'TIMEOUT': 'REW took too long to respond. Check if REW is busy or frozen',
-        'INTERNAL_ERROR': 'Check REW application for errors',
-        'INVALID_RESPONSE': 'Check REW application for errors'
-      };
+      const success = await client.setSPLMeterConfig(meterId, input.config);
 
       return {
-        status: 'error',
-        error_type: error.code.toLowerCase(),
-        message: error.message,
-        suggestion: suggestionMap[error.code] || 'Check REW application for errors'
+        status: 'success',
+        data: {
+          action: 'configure',
+          success,
+          message: success 
+            ? `SPL meter ${meterId} configured`
+            : `Failed to configure SPL meter ${meterId}`,
+          meter_id: meterId,
+          config: input.config
+        }
       };
     }
-
-    return {
-      status: 'error',
-      error_type: 'internal_error',
-      message: error instanceof Error ? error.message : 'Unknown error occurred',
-      suggestion: 'Check REW API connection'
-    };
   }
 }
+
+export const apiSplMeterTool = defineRewTool({
+  name: 'rew_api_spl_meter',
+  title: 'Control REW SPL Meter',
+  description: 'Control REW SPL meter via API for live level monitoring. Supports A/C/Z weighting, Slow/Fast/Impulse response. Actions: start, stop, read, configure.',
+  inputSchema: ApiSPLMeterInputSchema,
+  handler: executeApiSPLMeter
+});

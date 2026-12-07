@@ -6,9 +6,9 @@
  */
 
 import { z } from 'zod';
-import { getActiveApiClient } from './api-connect.js';
-import { REWApiError } from '../api/rew-api-error.js';
+import type { REWApiClient } from '../api/rew-client.js';
 import type { ToolResponse } from '../types/index.js';
+import { defineRewTool } from './runner.js';
 
 // Input schema
 export const ApiRTAInputSchema = z.object({
@@ -44,179 +44,137 @@ export interface ApiRTAResult {
 /**
  * Execute API RTA tool
  */
-export async function executeApiRTA(input: ApiRTAInput): Promise<ToolResponse<ApiRTAResult>> {
-  try {
-    const validated = ApiRTAInputSchema.parse(input);
-    const client = getActiveApiClient();
+async function executeApiRTA(input: ApiRTAInput, client: REWApiClient): Promise<ToolResponse<ApiRTAResult>> {
+  switch (input.action) {
+    case 'start': {
+      const result = await client.executeRTACommand('Start');
 
-    if (!client) {
       return {
-        status: 'error',
-        error_type: 'connection_error',
-        message: 'Not connected to REW API. Use rew_api_connect first.',
-        suggestion: 'Call rew_api_connect to establish connection'
+        status: 'success',
+        data: {
+          action: 'start',
+          success: result.success,
+          message: result.success ? 'RTA started' : `Failed to start RTA: HTTP ${result.status}`
+        }
       };
     }
 
-    switch (validated.action) {
-      case 'start': {
-        const result = await client.executeRTACommand('Start');
+    case 'stop': {
+      const result = await client.executeRTACommand('Stop');
 
-        return {
-          status: 'success',
-          data: {
-            action: 'start',
-            success: result.success,
-            message: result.success ? 'RTA started' : `Failed to start RTA: HTTP ${result.status}`
-          }
-        };
-      }
-
-      case 'stop': {
-        const result = await client.executeRTACommand('Stop');
-
-        return {
-          status: 'success',
-          data: {
-            action: 'stop',
-            success: result.success,
-            message: result.success ? 'RTA stopped' : `Failed to stop RTA: HTTP ${result.status}`
-          }
-        };
-      }
-
-      case 'capture': {
-        const result = await client.executeRTACommand('Capture');
-
-        return {
-          status: 'success',
-          data: {
-            action: 'capture',
-            success: result.success,
-            message: result.success ? 'RTA data captured' : `Failed to capture RTA data: HTTP ${result.status}`
-          }
-        };
-      }
-
-      case 'reset': {
-        const result = await client.executeRTACommand('Reset');
-
-        return {
-          status: 'success',
-          data: {
-            action: 'reset',
-            success: result.success,
-            message: result.success ? 'RTA reset' : `Failed to reset RTA: HTTP ${result.status}`
-          }
-        };
-      }
-
-      case 'configure': {
-        if (validated.config) {
-          const success = await client.setRTAConfiguration(validated.config);
-
-          return {
-            status: 'success',
-            data: {
-              action: 'configure',
-              success,
-              message: success ? 'RTA configuration updated' : 'Failed to update RTA configuration',
-              configuration: validated.config
-            }
-          };
+      return {
+        status: 'success',
+        data: {
+          action: 'stop',
+          success: result.success,
+          message: result.success ? 'RTA stopped' : `Failed to stop RTA: HTTP ${result.status}`
         }
+      };
+    }
 
-        // No config provided — read current configuration
-        const config = await client.getRTAConfiguration();
+    case 'capture': {
+      const result = await client.executeRTACommand('Capture');
+
+      return {
+        status: 'success',
+        data: {
+          action: 'capture',
+          success: result.success,
+          message: result.success ? 'RTA data captured' : `Failed to capture RTA data: HTTP ${result.status}`
+        }
+      };
+    }
+
+    case 'reset': {
+      const result = await client.executeRTACommand('Reset');
+
+      return {
+        status: 'success',
+        data: {
+          action: 'reset',
+          success: result.success,
+          message: result.success ? 'RTA reset' : `Failed to reset RTA: HTTP ${result.status}`
+        }
+      };
+    }
+
+    case 'configure': {
+      if (input.config) {
+        const success = await client.setRTAConfiguration(input.config);
 
         return {
           status: 'success',
           data: {
             action: 'configure',
-            success: true,
-            message: 'Current RTA configuration',
-            configuration: config
+            success,
+            message: success ? 'RTA configuration updated' : 'Failed to update RTA configuration',
+            configuration: input.config
           }
         };
       }
 
-      case 'read_levels': {
-        const levels = await client.getRTALevels();
+      // No config provided — read current configuration
+      const config = await client.getRTAConfiguration();
 
-        return {
-          status: 'success',
-          data: {
-            action: 'read_levels',
-            success: true,
-            message: 'RTA levels retrieved',
-            levels
-          }
-        };
-      }
-
-      case 'read_captured': {
-        const capturedData = await client.getRTACapturedData();
-
-        return {
-          status: 'success',
-          data: {
-            action: 'read_captured',
-            success: true,
-            message: 'RTA captured data retrieved',
-            captured_data: capturedData
-          }
-        };
-      }
-
-      case 'read_distortion': {
-        const distortion = await client.getRTADistortion();
-
-        return {
-          status: 'success',
-          data: {
-            action: 'read_distortion',
-            success: true,
-            message: 'RTA distortion data retrieved',
-            distortion
-          }
-        };
-      }
-
-      default:
-        return {
-          status: 'error',
-          error_type: 'validation_error',
-          message: `Unknown action: ${validated.action}`,
-          suggestion: 'Use one of: start, stop, capture, reset, configure, read_levels, read_captured, read_distortion'
-        };
-    }
-
-  } catch (error) {
-    if (error instanceof z.ZodError) {
       return {
-        status: 'error',
-        error_type: 'validation_error',
-        message: `Invalid input: ${error.errors.map(e => e.message).join(', ')}`,
-        suggestion: 'Check input parameters'
+        status: 'success',
+        data: {
+          action: 'configure',
+          success: true,
+          message: 'Current RTA configuration',
+          configuration: config
+        }
       };
     }
 
-    if (error instanceof REWApiError) {
+    case 'read_levels': {
+      const levels = await client.getRTALevels();
+
       return {
-        status: 'error',
-        error_type: error.code.toLowerCase(),
-        message: error.message,
-        suggestion: error.code === 'CONNECTION_REFUSED'
-          ? 'Ensure REW is running with API enabled'
-          : 'Check REW application for errors'
+        status: 'success',
+        data: {
+          action: 'read_levels',
+          success: true,
+          message: 'RTA levels retrieved',
+          levels
+        }
       };
     }
 
-    return {
-      status: 'error',
-      error_type: 'internal_error',
-      message: error instanceof Error ? error.message : 'Unknown error occurred',
-      suggestion: 'Check REW API connection'
-    };
+    case 'read_captured': {
+      const capturedData = await client.getRTACapturedData();
+
+      return {
+        status: 'success',
+        data: {
+          action: 'read_captured',
+          success: true,
+          message: 'RTA captured data retrieved',
+          captured_data: capturedData
+        }
+      };
+    }
+
+    case 'read_distortion': {
+      const distortion = await client.getRTADistortion();
+
+      return {
+        status: 'success',
+        data: {
+          action: 'read_distortion',
+          success: true,
+          message: 'RTA distortion data retrieved',
+          distortion
+        }
+      };
+    }
   }
 }
+
+export const apiRtaTool = defineRewTool({
+  name: 'rew_api_rta',
+  title: 'Real-Time Analyzer',
+  description: 'Control REW Real-Time Analyzer via API. Actions: start, stop, capture, reset, configure, read_levels, read_captured, read_distortion.',
+  inputSchema: ApiRTAInputSchema,
+  handler: executeApiRTA
+});

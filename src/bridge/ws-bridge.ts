@@ -8,7 +8,7 @@
 
 import { WebSocketServer, WebSocket } from 'ws';
 import { tuiEventBus } from '../events/index.js';
-import { getActiveApiClient } from '../tools/api-connect.js';
+import { getActiveConnection } from '../api/connection.js';
 import type { TuiEvent, TuiEventMap, TuiEventType } from '../events/types.js';
 
 // ---------------------------------------------------------------------------
@@ -69,7 +69,7 @@ function sendSnapshot(client: WebSocket): void {
 // ---------------------------------------------------------------------------
 
 async function runHeartbeat(): Promise<void> {
-  const client = getActiveApiClient();
+  const client = getActiveConnection();
   if (!client) return;
 
   const start = Date.now();

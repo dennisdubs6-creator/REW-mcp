@@ -6,20 +6,15 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { executeApiMeasureWorkflow } from './api-measure-workflow.js';
+import { apiMeasureWorkflowTool } from './api-measure-workflow.js';
+import { runTool } from './runner.js';
+import { fakeClient } from './fake-client.js';
 import { REWApiError } from '../api/rew-api-error.js';
 
-// Mock getActiveApiClient
-vi.mock('./api-connect.js', () => ({
-  getActiveApiClient: vi.fn()
-}));
-
-import { getActiveApiClient } from './api-connect.js';
-const mockGetActiveApiClient = vi.mocked(getActiveApiClient);
 
 describe('executeApiMeasureWorkflow', () => {
   // Comprehensive mock REW client
-  const mockClient = {
+  const mockClient = fakeClient({
     listMeasurements: vi.fn(),
     getBlockingMode: vi.fn(),
     setBlockingMode: vi.fn(),
@@ -42,7 +37,9 @@ describe('executeApiMeasureWorkflow', () => {
     setMeasureNotes: vi.fn(),
     setSweepConfig: vi.fn(),
     getSPLMeterLevels: vi.fn()
-  };
+  });
+
+  const run = (input: unknown) => runTool(apiMeasureWorkflowTool, input, mockClient);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -53,24 +50,9 @@ describe('executeApiMeasureWorkflow', () => {
     vi.useRealTimers();
   });
 
-  describe('Connection handling', () => {
-    it('should return connection_error when client is not connected', async () => {
-      mockGetActiveApiClient.mockReturnValue(null);
-
-      const result = await executeApiMeasureWorkflow({
-        action: 'get_status'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_error');
-      expect(result.message).toContain('Not connected to REW API');
-      expect(result.suggestion).toContain('rew_api_connect');
-    });
-  });
 
   describe('get_status action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return WorkflowStatus with all fields', async () => {
@@ -90,7 +72,7 @@ describe('executeApiMeasureWorkflow', () => {
         }
       });
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'get_status'
       });
 
@@ -119,7 +101,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.getMeasureLevel.mockResolvedValue(null);
       mockClient.getInputCalibration.mockResolvedValue(null);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'get_status'
       });
 
@@ -142,7 +124,7 @@ describe('executeApiMeasureWorkflow', () => {
         }
       });
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'get_status'
       });
 
@@ -159,7 +141,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.getMeasureLevel.mockResolvedValue(null);
       mockClient.getInputCalibration.mockResolvedValue(null);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'get_status'
       });
 
@@ -180,7 +162,7 @@ describe('executeApiMeasureWorkflow', () => {
         }
       });
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'get_status'
       });
 
@@ -199,7 +181,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.getMeasureLevel.mockResolvedValue(null);
       mockClient.getInputCalibration.mockResolvedValue(null);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'get_status'
       });
 
@@ -209,7 +191,6 @@ describe('executeApiMeasureWorkflow', () => {
 
   describe('setup action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should get available devices and detect recommended input', async () => {
@@ -228,7 +209,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setSampleRate.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'setup'
       });
 
@@ -248,7 +229,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setSampleRate.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'setup'
       });
 
@@ -267,7 +248,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setSampleRate.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'setup'
       });
 
@@ -286,7 +267,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setSampleRate.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'setup'
       });
 
@@ -306,7 +287,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setSampleRate.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'setup'
       });
 
@@ -322,7 +303,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setSampleRate.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'setup',
         setup: {
           input_device: 'Mic B'
@@ -342,7 +323,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setSampleRate.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'setup',
         setup: {
           output_device: 'Speaker B'
@@ -361,7 +342,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setSampleRate.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'setup',
         setup: {
           sample_rate: 96000
@@ -381,7 +362,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setSampleRate.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'setup'
       });
 
@@ -397,7 +378,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setSampleRate.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'setup'
       });
 
@@ -413,7 +394,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setJavaOutputDevice.mockResolvedValue(true);
       mockClient.setSampleRate.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'setup',
         setup: {
           use_blocking: false
@@ -432,7 +413,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setSampleRate.mockResolvedValue(true);
       mockClient.setBlockingMode.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'setup'
       });
 
@@ -444,7 +425,6 @@ describe('executeApiMeasureWorkflow', () => {
 
   describe('check_levels action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should set generator to pink noise and run check levels', async () => {
@@ -453,7 +433,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'check_levels'
       });
 
@@ -471,7 +451,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'check_levels',
         measurement: {
           level_dbfs: -20
@@ -487,7 +467,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'check_levels',
         measurement: {
           level_dbfs: -2
@@ -505,7 +485,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'check_levels',
         measurement: {
           level_dbfs: -35
@@ -523,7 +503,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'check_levels',
         measurement: {
           level_dbfs: -5
@@ -541,7 +521,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
 
-      await executeApiMeasureWorkflow({
+      await run({
         action: 'check_levels'
       });
 
@@ -551,7 +531,6 @@ describe('executeApiMeasureWorkflow', () => {
 
   describe('calibrate_level action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should start at -20 dBFS and read SPL meter', async () => {
@@ -560,7 +539,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
       mockClient.getSPLMeterLevels.mockResolvedValue({ spl: 70, leq: 69, sel: 71 });
 
-      const promise = executeApiMeasureWorkflow({
+      const promise = run({
         action: 'calibrate_level',
         measurement: {
           target_spl_db: 75
@@ -584,7 +563,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
       mockClient.getSPLMeterLevels.mockResolvedValue({ spl: 70, leq: 69, sel: 71 });
 
-      const promise = executeApiMeasureWorkflow({
+      const promise = run({
         action: 'calibrate_level',
         measurement: {
           target_spl_db: 75
@@ -608,7 +587,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
       mockClient.getSPLMeterLevels.mockResolvedValue({ spl: 95, leq: 94, sel: 96 });
 
-      const promise = executeApiMeasureWorkflow({
+      const promise = run({
         action: 'calibrate_level',
         measurement: {
           target_spl_db: 75
@@ -629,7 +608,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
       mockClient.getSPLMeterLevels.mockResolvedValue({ spl: 50, leq: 49, sel: 51 });
 
-      const promise = executeApiMeasureWorkflow({
+      const promise = run({
         action: 'calibrate_level',
         measurement: {
           target_spl_db: 75
@@ -650,7 +629,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
       mockClient.getSPLMeterLevels.mockResolvedValue(null);
 
-      const promise = executeApiMeasureWorkflow({
+      const promise = run({
         action: 'calibrate_level',
         measurement: {
           target_spl_db: 75
@@ -671,7 +650,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
       mockClient.getSPLMeterLevels.mockResolvedValue({ spl: 75, leq: 74, sel: 76 });
 
-      const promise = executeApiMeasureWorkflow({
+      const promise = run({
         action: 'calibrate_level'
       });
 
@@ -688,7 +667,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeGeneratorCommand.mockResolvedValue(true);
       mockClient.getSPLMeterLevels.mockResolvedValue(null);
 
-      const promise = executeApiMeasureWorkflow({
+      const promise = run({
         action: 'calibrate_level'
       });
 
@@ -702,7 +681,6 @@ describe('executeApiMeasureWorkflow', () => {
 
   describe('measure action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should get measurement count before executing', async () => {
@@ -712,7 +690,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
 
-      await executeApiMeasureWorkflow({
+      await run({
         action: 'measure'
       });
 
@@ -725,7 +703,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
 
-      await executeApiMeasureWorkflow({
+      await run({
         action: 'measure',
         measurement: {
           level_dbfs: -18
@@ -741,7 +719,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
 
-      await executeApiMeasureWorkflow({
+      await run({
         action: 'measure',
         measurement: {
           start_freq_hz: 10,
@@ -761,7 +739,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
 
-      await executeApiMeasureWorkflow({
+      await run({
         action: 'measure',
         measurement: {
           name: 'Test measurement'
@@ -776,7 +754,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
 
-      await executeApiMeasureWorkflow({
+      await run({
         action: 'measure'
       });
 
@@ -788,7 +766,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({ success: false, status: 403 });
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'measure'
       });
 
@@ -808,7 +786,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'measure',
         measurement: {
           name: 'New Measurement'
@@ -826,7 +804,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'measure'
       });
 
@@ -839,7 +817,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setBlockingMode.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({ success: false, status: 500 });
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'measure'
       });
 
@@ -851,7 +829,6 @@ describe('executeApiMeasureWorkflow', () => {
 
   describe('measure_sequence action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should use default L/R sequence when not provided', async () => {
@@ -860,7 +837,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setMeasureNotes.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
 
-      const promise = executeApiMeasureWorkflow({
+      const promise = run({
         action: 'measure_sequence'
       });
 
@@ -880,7 +857,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setMeasureLevel.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
 
-      const promise = executeApiMeasureWorkflow({
+      const promise = run({
         action: 'measure_sequence',
         measurement: {
           level_dbfs: -15
@@ -910,7 +887,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setMeasureNotes.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
 
-      const promise = executeApiMeasureWorkflow({
+      const promise = run({
         action: 'measure_sequence',
         sequence: {
           measurements: [
@@ -935,7 +912,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.executeMeasureCommand
         .mockResolvedValueOnce({ success: false, status: 403 });
 
-      const result = await executeApiMeasureWorkflow({
+      const result = await run({
         action: 'measure_sequence',
         sequence: {
           measurements: [
@@ -961,7 +938,7 @@ describe('executeApiMeasureWorkflow', () => {
       mockClient.setMeasureNotes.mockResolvedValue(true);
       mockClient.executeMeasureCommand.mockResolvedValue({ success: true, status: 200 });
 
-      const promise = executeApiMeasureWorkflow({
+      const promise = run({
         action: 'measure_sequence',
         sequence: {
           measurements: [
@@ -988,7 +965,7 @@ describe('executeApiMeasureWorkflow', () => {
         .mockResolvedValueOnce({ success: false, status: 500 })
         .mockResolvedValueOnce({ success: true, status: 200 });
 
-      const promise = executeApiMeasureWorkflow({
+      const promise = run({
         action: 'measure_sequence',
         sequence: {
           measurements: [
@@ -1008,76 +985,6 @@ describe('executeApiMeasureWorkflow', () => {
       expect(result.data?.measurements?.[0].success).toBe(true);
       expect(result.data?.measurements?.[1].success).toBe(false);
       expect(result.data?.measurements?.[2].success).toBe(true);
-    });
-  });
-
-  describe('Error handling', () => {
-    beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
-    });
-
-    it('should handle ZodError with validation_error type', async () => {
-      const result = await executeApiMeasureWorkflow({
-        action: 'invalid_action' // Invalid action
-      } as any);
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('validation_error');
-      expect(result.message).toContain('Invalid input');
-    });
-
-    it('should handle REWApiError with connection_refused code', async () => {
-      mockClient.listMeasurements.mockRejectedValue(
-        new REWApiError('Connection refused', 'CONNECTION_REFUSED')
-      );
-
-      const result = await executeApiMeasureWorkflow({
-        action: 'get_status'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_refused');
-      expect(result.suggestion).toContain('REW is running with API enabled');
-    });
-
-    it('should handle REWApiError with timeout code', async () => {
-      mockClient.listMeasurements.mockRejectedValue(
-        new REWApiError('Request timeout', 'TIMEOUT')
-      );
-
-      const result = await executeApiMeasureWorkflow({
-        action: 'get_status'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('timeout');
-      expect(result.suggestion).toContain('REW is busy or frozen');
-    });
-
-    it('should handle unknown Error type', async () => {
-      mockClient.listMeasurements.mockRejectedValue(
-        new Error('Unexpected error')
-      );
-
-      const result = await executeApiMeasureWorkflow({
-        action: 'get_status'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unexpected error');
-    });
-
-    it('should handle unknown error without Error instance', async () => {
-      mockClient.listMeasurements.mockRejectedValue('String error');
-
-      const result = await executeApiMeasureWorkflow({
-        action: 'get_status'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unknown error');
     });
   });
 });

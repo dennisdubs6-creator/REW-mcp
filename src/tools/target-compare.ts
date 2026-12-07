@@ -14,6 +14,7 @@ import {
   type TargetDeviationResult
 } from '../analysis/target-curves.js';
 import type { ToolResponse } from '../types/index.js';
+import { defineTool } from './runner.js';
 
 // Input schema
 export const TargetCompareInputSchema = z.object({
@@ -134,104 +135,90 @@ function generateRecommendations(result: TargetDeviationResult): string[] {
 /**
  * Execute target compare tool
  */
-export async function executeTargetCompare(input: TargetCompareInput): Promise<ToolResponse<TargetCompareToolResult>> {
-  try {
-    // Validate input
-    const validated = TargetCompareInputSchema.parse(input);
-
-    // Get measurement
-    const measurement = measurementStore.get(validated.measurement_id);
-    if (!measurement) {
-      return {
-        status: 'error',
-        error_type: 'measurement_not_found',
-        message: `Measurement not found: ${validated.measurement_id}`,
-        suggestion: 'Use rew_ingest_measurement to load the measurement first'
-      };
-    }
-
-    // Check for frequency response data
-    if (measurement.frequency_response.frequencies_hz.length === 0) {
-      return {
-        status: 'error',
-        error_type: 'insufficient_data',
-        message: 'Measurement has no frequency response data',
-        suggestion: 'Ensure the measurement contains frequency response data'
-      };
-    }
-
-    // Get or create target curve
-    let targetCurve;
-    if (validated.target_type === 'custom') {
-      if (!validated.custom_curve_points || validated.custom_curve_points.length < 2) {
-        return {
-          status: 'error',
-          error_type: 'validation_error',
-          message: 'Custom curve requires at least 2 frequency/dB points',
-          suggestion: 'Provide custom_curve_points array with frequency_hz and level_db values'
-        };
-      }
-      targetCurve = createCustomCurve('Custom', validated.custom_curve_points);
-    } else {
-      targetCurve = getBuiltInCurve(validated.target_type);
-    }
-
-    // Calculate deviation
-    const result = calculateTargetDeviation(
-      measurement.frequency_response,
-      targetCurve,
-      {
-        alignment_frequency_hz: validated.alignment_frequency_hz,
-        evaluation_range_hz: validated.evaluation_range_hz as [number, number]
-      }
-    );
-
-    // Generate recommendations
-    const recommendations = generateRecommendations(result);
-
-    // Build tool result
-    const toolResult: TargetCompareToolResult = {
-      measurement_id: validated.measurement_id,
-      analysis_type: 'target_comparison',
-      target_used: result.target_used,
-      alignment_offset_db: result.alignment_offset_db,
-      deviation_statistics: {
-        average_deviation_db: result.deviation_statistics.average_deviation_db,
-        max_positive_deviation_db: result.deviation_statistics.max_positive_deviation_db,
-        max_negative_deviation_db: result.deviation_statistics.max_negative_deviation_db,
-        rms_deviation_db: result.deviation_statistics.rms_deviation_db
-      },
-      by_band: result.by_band.map(b => ({
-        band_name: b.band_name,
-        range_hz: b.range_hz,
-        average_deviation_db: b.average_deviation_db,
-        assessment: b.assessment
-      })),
-      worst_deviations: result.worst_deviations,
-      overall_grade: result.overall_grade,
-      recommendations
-    };
-
+async function executeTargetCompare(input: TargetCompareInput): Promise<ToolResponse<TargetCompareToolResult>> {
+  // Get measurement
+  const measurement = measurementStore.get(input.measurement_id);
+  if (!measurement) {
     return {
-      status: 'success',
-      data: toolResult
+      status: 'error',
+      error_type: 'measurement_not_found',
+      message: `Measurement not found: ${input.measurement_id}`,
+      suggestion: 'Use rew_ingest_measurement to load the measurement first'
     };
+  }
 
-  } catch (error) {
-    if (error instanceof z.ZodError) {
+  // Check for frequency response data
+  if (measurement.frequency_response.frequencies_hz.length === 0) {
+    return {
+      status: 'error',
+      error_type: 'insufficient_data',
+      message: 'Measurement has no frequency response data',
+      suggestion: 'Ensure the measurement contains frequency response data'
+    };
+  }
+
+  // Get or create target curve
+  let targetCurve;
+  if (input.target_type === 'custom') {
+    if (!input.custom_curve_points || input.custom_curve_points.length < 2) {
       return {
         status: 'error',
         error_type: 'validation_error',
-        message: `Invalid input: ${error.errors.map(e => e.message).join(', ')}`,
-        suggestion: 'Check that all required fields are provided and valid'
+        message: 'Custom curve requires at least 2 frequency/dB points',
+        suggestion: 'Provide custom_curve_points array with frequency_hz and level_db values'
       };
     }
-
-    return {
-      status: 'error',
-      error_type: 'internal_error',
-      message: error instanceof Error ? error.message : 'Unknown error occurred',
-      suggestion: 'Check server logs for details'
-    };
+    targetCurve = createCustomCurve('Custom', input.custom_curve_points);
+  } else {
+    targetCurve = getBuiltInCurve(input.target_type);
   }
+
+  // Calculate deviation
+  const result = calculateTargetDeviation(
+    measurement.frequency_response,
+    targetCurve,
+    {
+      alignment_frequency_hz: input.alignment_frequency_hz,
+      evaluation_range_hz: input.evaluation_range_hz as [number, number]
+    }
+  );
+
+  // Generate recommendations
+  const recommendations = generateRecommendations(result);
+
+  // Build tool result
+  const toolResult: TargetCompareToolResult = {
+    measurement_id: input.measurement_id,
+    analysis_type: 'target_comparison',
+    target_used: result.target_used,
+    alignment_offset_db: result.alignment_offset_db,
+    deviation_statistics: {
+      average_deviation_db: result.deviation_statistics.average_deviation_db,
+      max_positive_deviation_db: result.deviation_statistics.max_positive_deviation_db,
+      max_negative_deviation_db: result.deviation_statistics.max_negative_deviation_db,
+      rms_deviation_db: result.deviation_statistics.rms_deviation_db
+    },
+    by_band: result.by_band.map(b => ({
+      band_name: b.band_name,
+      range_hz: b.range_hz,
+      average_deviation_db: b.average_deviation_db,
+      assessment: b.assessment
+    })),
+    worst_deviations: result.worst_deviations,
+    overall_grade: result.overall_grade,
+    recommendations
+  };
+
+  return {
+    status: 'success',
+    data: toolResult
+  };
 }
+
+export const targetCompareTool = defineTool({
+  name: 'rew_compare_to_target',
+  title: 'Compare to Target Curve',
+  description: 'Compare a measurement against a target response curve. Supports flat, REW room curve (LF rise + HF fall), Harman curve, or custom curves. Provides deviation statistics and recommendations.',
+  inputSchema: TargetCompareInputSchema,
+  handler: executeTargetCompare
+});

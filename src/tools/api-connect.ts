@@ -6,9 +6,11 @@
  */
 
 import { z } from 'zod';
-import { createREWApiClient, REWApiClient } from '../api/rew-client.js';
+import { createREWApiClient } from '../api/rew-client.js';
+import { getActiveConnection, setActiveConnection } from '../api/connection.js';
 import type { ToolResponse } from '../types/index.js';
 import { tuiEventBus } from '../events/index.js';
+import { defineTool } from './runner.js';
 
 // Input schema
 export const ApiConnectInputSchema = z.object({
@@ -39,107 +41,81 @@ export interface ApiConnectResult {
   };
 }
 
-// Store active client connection
-let activeClient: REWApiClient | null = null;
-
-/**
- * Get the active API client (for use by other tools)
- */
-export function getActiveApiClient(): REWApiClient | null {
-  return activeClient;
-}
-
 /**
  * Execute API connect tool
  */
-export async function executeApiConnect(input: ApiConnectInput): Promise<ToolResponse<ApiConnectResult>> {
-  try {
-    // Validate input
-    const validated = ApiConnectInputSchema.parse(input);
+async function executeApiConnect(input: ApiConnectInput): Promise<ToolResponse<ApiConnectResult>> {
+  // Drop the existing connection, if any
+  getActiveConnection()?.disconnect();
+  setActiveConnection(null);
 
-    // Disconnect existing client if any
-    if (activeClient) {
-      activeClient.disconnect();
-    }
+  const client = createREWApiClient({
+    host: input.host,
+    port: input.port,
+    timeout: input.timeout_ms
+  });
 
-    // Create new client
-    activeClient = createREWApiClient({
-      host: validated.host,
-      port: validated.port,
-      timeout: validated.timeout_ms
-    });
+  const testedUrl = `http://${input.host}:${input.port}`;
 
-    const testedUrl = `http://${validated.host}:${validated.port}`;
+  // First run a health check to get diagnostics
+  const healthCheck = await client.healthCheck();
 
-    // First run a health check to get diagnostics
-    const healthCheck = await activeClient.healthCheck();
+  // Attempt full connection
+  const connectionStatus = await client.connect();
 
-    // Attempt full connection
-    const connectionStatus = await activeClient.connect();
-
-    if (!connectionStatus.connected) {
-      activeClient = null;
-      
-      return {
-        status: 'success',
-        data: {
-          status: 'error',
-          measurements_available: 0,
-          api_capabilities: {
-            pro_features: false,
-            blocking_mode: false
-          },
-          error_message: connectionStatus.error_message || 'Failed to connect to REW API',
-          diagnostics: {
-            server_responding: healthCheck.server_responding,
-            openapi_available: healthCheck.openapi_available,
-            api_version: healthCheck.api_version,
-            tested_url: testedUrl
-          }
-        }
-      };
-    }
-
-    const connectResult = {
-      status: 'success' as const,
+  if (!connectionStatus.connected) {
+    return {
+      status: 'success',
       data: {
-        status: 'connected' as const,
-        rew_version: connectionStatus.rew_version,
-        measurements_available: connectionStatus.measurements_available,
-        api_capabilities: connectionStatus.api_capabilities,
+        status: 'error',
+        measurements_available: 0,
+        api_capabilities: {
+          pro_features: false,
+          blocking_mode: false
+        },
+        error_message: connectionStatus.error_message || 'Failed to connect to REW API',
         diagnostics: {
-          server_responding: true,
+          server_responding: healthCheck.server_responding,
           openapi_available: healthCheck.openapi_available,
           api_version: healthCheck.api_version,
           tested_url: testedUrl
         }
       }
     };
-
-    tuiEventBus.emit('health:rew_connected', {
-      rew_version: connectResult.data.rew_version,
-      measurements_available: connectResult.data.measurements_available,
-      api_capabilities: connectResult.data.api_capabilities,
-      diagnostics: connectResult.data.diagnostics,
-    });
-
-    return connectResult;
-
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      return {
-        status: 'error',
-        error_type: 'validation_error',
-        message: `Invalid input: ${error.errors.map(e => e.message).join(', ')}`,
-        suggestion: 'Check that port and timeout values are within valid ranges'
-      };
-    }
-
-    return {
-      status: 'error',
-      error_type: 'internal_error',
-      message: error instanceof Error ? error.message : 'Unknown error occurred',
-      suggestion: 'Check server logs for details'
-    };
   }
+
+  setActiveConnection(client);
+
+  const connectResult = {
+    status: 'success' as const,
+    data: {
+      status: 'connected' as const,
+      rew_version: connectionStatus.rew_version,
+      measurements_available: connectionStatus.measurements_available,
+      api_capabilities: connectionStatus.api_capabilities,
+      diagnostics: {
+        server_responding: true,
+        openapi_available: healthCheck.openapi_available,
+        api_version: healthCheck.api_version,
+        tested_url: testedUrl
+      }
+    }
+  };
+
+  tuiEventBus.emit('health:rew_connected', {
+    rew_version: connectResult.data.rew_version,
+    measurements_available: connectResult.data.measurements_available,
+    api_capabilities: connectResult.data.api_capabilities,
+    diagnostics: connectResult.data.diagnostics,
+  });
+
+  return connectResult;
 }
+
+export const apiConnectTool = defineTool({
+  name: 'rew_api_connect',
+  title: 'Connect to REW API',
+  description: 'Connect to a running REW instance\'s REST API. REW must be launched with -api flag or have API enabled in preferences. Default port is 4735.',
+  inputSchema: ApiConnectInputSchema,
+  handler: executeApiConnect
+});

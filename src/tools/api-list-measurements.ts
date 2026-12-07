@@ -5,9 +5,9 @@
  */
 
 import { z } from 'zod';
-import { getActiveApiClient } from './api-connect.js';
-import { REWApiError } from '../api/rew-api-error.js';
+import type { REWApiClient } from '../api/rew-client.js';
 import type { ToolResponse } from '../types/index.js';
+import { defineRewTool } from './runner.js';
 
 // Input schema (no required parameters)
 export const ApiListMeasurementsInputSchema = z.object({
@@ -35,74 +35,32 @@ export interface ApiListMeasurementsResult {
 /**
  * Execute API list measurements tool
  */
-export async function executeApiListMeasurements(input: ApiListMeasurementsInput): Promise<ToolResponse<ApiListMeasurementsResult>> {
-  try {
-    // Validate input
-    const validated = ApiListMeasurementsInputSchema.parse(input);
+async function executeApiListMeasurements(input: ApiListMeasurementsInput, client: REWApiClient): Promise<ToolResponse<ApiListMeasurementsResult>> {
+  // List measurements
+  const measurements = await client.listMeasurements();
 
-    // Get active API client
-    const client = getActiveApiClient();
-    if (!client || !client.isConnected()) {
-      return {
-        status: 'error',
-        error_type: 'not_connected',
-        message: 'Not connected to REW API',
-        suggestion: 'Use rew_api_connect to establish a connection first'
-      };
-    }
-
-    // List measurements
-    const measurements = await client.listMeasurements();
-
-    // Filter if requested
-    let filteredMeasurements = measurements;
-    if (validated.filter_type === 'frequency_response') {
-      filteredMeasurements = measurements.filter(m => m.has_fr);
-    } else if (validated.filter_type === 'impulse_response') {
-      filteredMeasurements = measurements.filter(m => m.has_ir);
-    }
-
-    return {
-      status: 'success',
-      data: {
-        connected: true,
-        measurement_count: filteredMeasurements.length,
-        measurements: filteredMeasurements
-      }
-    };
-
-  } catch (error) {
-    if (error instanceof z.ZodError) {
-      return {
-        status: 'error',
-        error_type: 'validation_error',
-        message: `Invalid input: ${error.errors.map(e => e.message).join(', ')}`,
-        suggestion: 'Check that all required fields are provided and valid'
-      };
-    }
-
-    if (error instanceof REWApiError) {
-      const suggestionMap: Record<string, string> = {
-        'NOT_FOUND': 'Check REW application for errors',
-        'CONNECTION_REFUSED': 'Ensure REW is running with API enabled. Check Preferences → API → Start',
-        'TIMEOUT': 'REW took too long to respond. Check if REW is busy or frozen',
-        'INTERNAL_ERROR': 'Check REW application for errors',
-        'INVALID_RESPONSE': 'Check REW application for errors'
-      };
-
-      return {
-        status: 'error',
-        error_type: error.code.toLowerCase(),
-        message: error.message,
-        suggestion: suggestionMap[error.code] || 'Check REW application for errors'
-      };
-    }
-
-    return {
-      status: 'error',
-      error_type: 'internal_error',
-      message: error instanceof Error ? error.message : 'Unknown error occurred',
-      suggestion: 'Check server logs for details'
-    };
+  // Filter if requested
+  let filteredMeasurements = measurements;
+  if (input.filter_type === 'frequency_response') {
+    filteredMeasurements = measurements.filter(m => m.has_fr);
+  } else if (input.filter_type === 'impulse_response') {
+    filteredMeasurements = measurements.filter(m => m.has_ir);
   }
+
+  return {
+    status: 'success',
+    data: {
+      connected: true,
+      measurement_count: filteredMeasurements.length,
+      measurements: filteredMeasurements
+    }
+  };
 }
+
+export const apiListMeasurementsTool = defineRewTool({
+  name: 'rew_api_list_measurements',
+  title: 'List REW Measurements',
+  description: 'List all measurements available in the connected REW instance. Requires prior connection via rew_api_connect.',
+  inputSchema: ApiListMeasurementsInputSchema,
+  handler: executeApiListMeasurements
+});

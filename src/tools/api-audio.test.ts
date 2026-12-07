@@ -6,20 +6,16 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { executeApiAudio } from './api-audio.js';
+import { apiAudioTool } from './api-audio.js';
+import { runTool } from './runner.js';
+import { fakeClient } from './fake-client.js';
 import { REWApiError } from '../api/rew-api-error.js';
 import { z } from 'zod';
 
-// Mock getActiveApiClient
-vi.mock('./api-connect.js', () => ({
-  getActiveApiClient: vi.fn()
-}));
-import { getActiveApiClient } from './api-connect.js';
-const mockGetActiveApiClient = vi.mocked(getActiveApiClient);
 
 describe('executeApiAudio', () => {
   // Mock client structure
-  const mockClient = {
+  const mockClient = fakeClient({
     getAudioStatus: vi.fn(),
     getAudioDriver: vi.fn(),
     getSampleRate: vi.fn(),
@@ -32,28 +28,17 @@ describe('executeApiAudio', () => {
     setJavaInputDevice: vi.fn(),
     setJavaOutputDevice: vi.fn(),
     setSampleRate: vi.fn()
-  };
+  });
+
+  const run = (input: unknown) => runTool(apiAudioTool, input, mockClient);
 
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  describe('Connection handling', () => {
-    it('should return connection_error when no active client', async () => {
-      mockGetActiveApiClient.mockReturnValue(null);
-
-      const result = await executeApiAudio({ action: 'status' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_error');
-      expect(result.message).toContain('Not connected to REW API');
-      expect(result.suggestion).toContain('rew_api_connect');
-    });
-  });
 
   describe('status action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return complete audio status with all fields populated', async () => {
@@ -68,7 +53,7 @@ describe('executeApiAudio', () => {
         offset: 94.0
       });
 
-      const result = await executeApiAudio({ action: 'status' });
+      const result = await run({ action: 'status' });
 
       expect(result.status).toBe('success');
       expect(result.data?.action).toBe('status');
@@ -90,7 +75,7 @@ describe('executeApiAudio', () => {
       mockClient.getJavaOutputDevice.mockResolvedValue(null);
       mockClient.getInputCalibration.mockResolvedValue(null);
 
-      const result = await executeApiAudio({ action: 'status' });
+      const result = await run({ action: 'status' });
 
       expect(result.status).toBe('success');
       expect(result.data?.audio_status?.enabled).toBe(false);
@@ -108,7 +93,7 @@ describe('executeApiAudio', () => {
       mockClient.getJavaOutputDevice.mockResolvedValue('Built-in Output');
       mockClient.getInputCalibration.mockResolvedValue(null);
 
-      const result = await executeApiAudio({ action: 'status' });
+      const result = await run({ action: 'status' });
 
       expect(result.data?.audio_status?.driver).toBe('CoreAudio');
     });
@@ -116,7 +101,6 @@ describe('executeApiAudio', () => {
 
   describe('list_devices action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return all device lists and sample rates', async () => {
@@ -124,7 +108,7 @@ describe('executeApiAudio', () => {
       mockClient.getJavaOutputDevices.mockResolvedValue(['Output 1', 'Output 2']);
       mockClient.getAvailableSampleRates.mockResolvedValue([44100, 48000, 96000]);
 
-      const result = await executeApiAudio({ action: 'list_devices' });
+      const result = await run({ action: 'list_devices' });
 
       expect(result.status).toBe('success');
       expect(result.data?.action).toBe('list_devices');
@@ -141,7 +125,7 @@ describe('executeApiAudio', () => {
       mockClient.getJavaOutputDevices.mockResolvedValue([]);
       mockClient.getAvailableSampleRates.mockResolvedValue([]);
 
-      const result = await executeApiAudio({ action: 'list_devices' });
+      const result = await run({ action: 'list_devices' });
 
       expect(result.status).toBe('success');
       expect(result.data?.message).toContain('0 input devices');
@@ -154,11 +138,10 @@ describe('executeApiAudio', () => {
 
   describe('set_input action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return validation error when device not provided', async () => {
-      const result = await executeApiAudio({ action: 'set_input' });
+      const result = await run({ action: 'set_input' });
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('validation_error');
@@ -169,7 +152,7 @@ describe('executeApiAudio', () => {
     it('should return success when setJavaInputDevice succeeds', async () => {
       mockClient.setJavaInputDevice.mockResolvedValue(true);
 
-      const result = await executeApiAudio({
+      const result = await run({
         action: 'set_input',
         device: 'Built-in Microphone'
       });
@@ -184,7 +167,7 @@ describe('executeApiAudio', () => {
     it('should return success with failure message when setJavaInputDevice returns false', async () => {
       mockClient.setJavaInputDevice.mockResolvedValue(false);
 
-      const result = await executeApiAudio({
+      const result = await run({
         action: 'set_input',
         device: 'Invalid Device'
       });
@@ -198,11 +181,10 @@ describe('executeApiAudio', () => {
 
   describe('set_output action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return validation error when device not provided', async () => {
-      const result = await executeApiAudio({ action: 'set_output' });
+      const result = await run({ action: 'set_output' });
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('validation_error');
@@ -213,7 +195,7 @@ describe('executeApiAudio', () => {
     it('should return success when setJavaOutputDevice succeeds', async () => {
       mockClient.setJavaOutputDevice.mockResolvedValue(true);
 
-      const result = await executeApiAudio({
+      const result = await run({
         action: 'set_output',
         device: 'Built-in Output'
       });
@@ -228,7 +210,7 @@ describe('executeApiAudio', () => {
     it('should return success with failure message when setJavaOutputDevice returns false', async () => {
       mockClient.setJavaOutputDevice.mockResolvedValue(false);
 
-      const result = await executeApiAudio({
+      const result = await run({
         action: 'set_output',
         device: 'Invalid Device'
       });
@@ -242,11 +224,10 @@ describe('executeApiAudio', () => {
 
   describe('set_sample_rate action', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should return validation error when sample_rate not provided', async () => {
-      const result = await executeApiAudio({ action: 'set_sample_rate' });
+      const result = await run({ action: 'set_sample_rate' });
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('validation_error');
@@ -257,7 +238,7 @@ describe('executeApiAudio', () => {
     it('should return success when setSampleRate succeeds', async () => {
       mockClient.setSampleRate.mockResolvedValue(true);
 
-      const result = await executeApiAudio({
+      const result = await run({
         action: 'set_sample_rate',
         sample_rate: 96000
       });
@@ -272,7 +253,7 @@ describe('executeApiAudio', () => {
     it('should return success with failure message when setSampleRate returns false', async () => {
       mockClient.setSampleRate.mockResolvedValue(false);
 
-      const result = await executeApiAudio({
+      const result = await run({
         action: 'set_sample_rate',
         sample_rate: 192000
       });
@@ -281,123 +262,6 @@ describe('executeApiAudio', () => {
       expect(result.data?.success).toBe(false);
       expect(result.data?.message).toContain('Failed to set sample rate');
       expect(result.data?.message).toContain('not be supported');
-    });
-  });
-
-  describe('Error handling', () => {
-    beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
-    });
-
-    it('should return validation_error for invalid action (ZodError)', async () => {
-      // @ts-expect-error - Testing invalid action
-      const result = await executeApiAudio({ action: 'invalid_action' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('validation_error');
-      expect(result.message).toContain('Invalid input');
-      expect(result.suggestion).toContain('Check input parameters');
-    });
-
-    it('should return validation_error for missing required action', async () => {
-      // @ts-expect-error - Testing missing action
-      const result = await executeApiAudio({});
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('validation_error');
-      expect(result.message).toContain('Invalid input');
-    });
-
-    it('should return typed error for REWApiError with NOT_FOUND', async () => {
-      mockClient.getAudioStatus.mockRejectedValue(new REWApiError('Not found', 'NOT_FOUND', 404));
-
-      const result = await executeApiAudio({ action: 'status' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('not_found');
-      expect(result.message).toBe('Not found');
-      expect(result.suggestion).toContain('Check REW application');
-    });
-
-    it('should return typed error for REWApiError with CONNECTION_REFUSED', async () => {
-      mockClient.getAudioStatus.mockRejectedValue(
-        new REWApiError('Connection refused', 'CONNECTION_REFUSED', 0)
-      );
-
-      const result = await executeApiAudio({ action: 'status' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_refused');
-      expect(result.suggestion).toContain('REW is running with API enabled');
-    });
-
-    it('should return typed error for REWApiError with TIMEOUT', async () => {
-      mockClient.getJavaInputDevices.mockRejectedValue(
-        new REWApiError('Request timed out', 'TIMEOUT', 0)
-      );
-
-      const result = await executeApiAudio({ action: 'list_devices' });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('timeout');
-      expect(result.suggestion).toContain('REW is busy or frozen');
-    });
-
-    it('should return typed error for REWApiError with INTERNAL_ERROR', async () => {
-      mockClient.setJavaInputDevice.mockRejectedValue(
-        new REWApiError('Internal error', 'INTERNAL_ERROR', 500)
-      );
-
-      const result = await executeApiAudio({
-        action: 'set_input',
-        device: 'Test Device'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.suggestion).toContain('Check REW application');
-    });
-
-    it('should return typed error for REWApiError with INVALID_RESPONSE', async () => {
-      mockClient.setJavaOutputDevice.mockRejectedValue(
-        new REWApiError('Invalid response format', 'INVALID_RESPONSE', 0)
-      );
-
-      const result = await executeApiAudio({
-        action: 'set_output',
-        device: 'Test Device'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('invalid_response');
-      expect(result.suggestion).toContain('Check REW application');
-    });
-
-    it('should return internal_error for unknown error types', async () => {
-      mockClient.setSampleRate.mockRejectedValue(new Error('Unexpected error'));
-
-      const result = await executeApiAudio({
-        action: 'set_sample_rate',
-        sample_rate: 48000
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unexpected error');
-      expect(result.suggestion).toContain('Check REW API connection');
-    });
-
-    it('should handle non-Error thrown values', async () => {
-      mockClient.setJavaInputDevice.mockRejectedValue('String error');
-
-      const result = await executeApiAudio({
-        action: 'set_input',
-        device: 'Test Device'
-      });
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unknown error occurred');
     });
   });
 });

@@ -6,45 +6,29 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { executeApiCheckLevels } from './api-check-levels.js';
+import { apiCheckLevelsTool } from './api-check-levels.js';
+import { runTool } from './runner.js';
+import { fakeClient } from './fake-client.js';
 import { REWApiError } from '../api/rew-api-error.js';
 
-// Mock getActiveApiClient
-vi.mock('./api-connect.js', () => ({
-  getActiveApiClient: vi.fn()
-}));
-
-import { getActiveApiClient } from './api-connect.js';
-const mockGetActiveApiClient = vi.mocked(getActiveApiClient);
 
 describe('executeApiCheckLevels', () => {
   // Mock client structure
-  const mockClient = {
+  const mockClient = fakeClient({
     startInputLevelMonitoring: vi.fn(),
     stopInputLevelMonitoring: vi.fn(),
     getInputLevels: vi.fn()
-  };
+  });
+
+  const run = (input: unknown) => runTool(apiCheckLevelsTool, input, mockClient);
 
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  describe('Connection handling', () => {
-    it('should return connection_error when not connected', async () => {
-      mockGetActiveApiClient.mockReturnValue(null);
-
-      const result = await executeApiCheckLevels({});
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_error');
-      expect(result.message).toContain('Not connected to REW API');
-      expect(result.suggestion).toContain('rew_api_connect');
-    });
-  });
 
   describe('Zone determination', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
       mockClient.startInputLevelMonitoring.mockResolvedValue(true);
       mockClient.stopInputLevelMonitoring.mockResolvedValue(true);
     });
@@ -57,7 +41,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
 
       expect(result.status).toBe('success');
       expect(result.data?.zone).toBe('CLIPPING');
@@ -73,7 +57,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
 
       expect(result.status).toBe('success');
       expect(result.data?.zone).toBe('HOT');
@@ -90,7 +74,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
 
       expect(result.status).toBe('success');
       expect(result.data?.zone).toBe('OPTIMAL');
@@ -107,7 +91,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
 
       expect(result.status).toBe('success');
       expect(result.data?.zone).toBe('LOW');
@@ -124,7 +108,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
 
       expect(result.status).toBe('success');
       expect(result.data?.zone).toBe('VERY_LOW');
@@ -136,7 +120,6 @@ describe('executeApiCheckLevels', () => {
 
   describe('Zone boundary tests', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
       mockClient.startInputLevelMonitoring.mockResolvedValue(true);
       mockClient.stopInputLevelMonitoring.mockResolvedValue(true);
     });
@@ -149,7 +132,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
       expect(result.data?.zone).toBe('OPTIMAL');
     });
 
@@ -161,7 +144,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
       expect(result.data?.zone).toBe('OPTIMAL');
     });
 
@@ -173,7 +156,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
       expect(result.data?.zone).toBe('LOW');
     });
 
@@ -185,7 +168,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
       expect(result.data?.zone).toBe('LOW');
     });
 
@@ -197,7 +180,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
       expect(result.data?.zone).toBe('VERY_LOW');
     });
 
@@ -209,14 +192,13 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
       expect(result.data?.zone).toBe('CLIPPING');
     });
   });
 
   describe('Level calculation', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
       mockClient.startInputLevelMonitoring.mockResolvedValue(true);
       mockClient.stopInputLevelMonitoring.mockResolvedValue(true);
     });
@@ -229,7 +211,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
 
       expect(result.data?.levels.rms_db).toBe(-12);
       expect(result.data?.zone).toBe('OPTIMAL');
@@ -243,7 +225,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
 
       expect(result.data?.levels.peak_db).toBe(-5);
     });
@@ -256,7 +238,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
 
       expect(result.data?.levels.channel_count).toBe(2);
       expect(result.data?.levels.rms_per_channel).toEqual([-12, -14]);
@@ -266,7 +248,6 @@ describe('executeApiCheckLevels', () => {
 
   describe('Channel mismatch detection', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
       mockClient.startInputLevelMonitoring.mockResolvedValue(true);
       mockClient.stopInputLevelMonitoring.mockResolvedValue(true);
     });
@@ -279,7 +260,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
 
       expect(result.data?.feedback.warning).toContain('L/R channel imbalance');
       expect(result.data?.feedback.warning).toContain('6.0 dB');
@@ -293,7 +274,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
 
       expect(result.data?.feedback.warning).toBeUndefined();
     });
@@ -306,7 +287,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
 
       expect(result.data?.feedback.warning).toBeUndefined();
     });
@@ -314,7 +295,6 @@ describe('executeApiCheckLevels', () => {
 
   describe('Target RMS handling', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
       mockClient.startInputLevelMonitoring.mockResolvedValue(true);
       mockClient.stopInputLevelMonitoring.mockResolvedValue(true);
     });
@@ -327,7 +307,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
 
       // HOT zone recommendation should mention -12 target
       expect(result.data?.feedback.recommendation).toContain('-12 dBFS');
@@ -341,7 +321,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      const result = await executeApiCheckLevels({ target_rms: -18 });
+      const result = await run({ target_rms: -18 });
 
       // Level is -25, target is -18, so 7 dB increase needed
       expect(result.data?.feedback.recommendation).toContain('-18 dBFS');
@@ -350,7 +330,6 @@ describe('executeApiCheckLevels', () => {
 
   describe('Cleanup handling', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should stop monitoring on success', async () => {
@@ -363,7 +342,7 @@ describe('executeApiCheckLevels', () => {
         time_span_seconds: 0.5
       });
 
-      await executeApiCheckLevels({});
+      await run({});
 
       expect(mockClient.stopInputLevelMonitoring).toHaveBeenCalled();
     });
@@ -373,7 +352,7 @@ describe('executeApiCheckLevels', () => {
       mockClient.stopInputLevelMonitoring.mockResolvedValue(true);
       mockClient.getInputLevels.mockRejectedValue(new Error('Test error'));
 
-      await executeApiCheckLevels({});
+      await run({});
 
       expect(mockClient.stopInputLevelMonitoring).toHaveBeenCalled();
     });
@@ -381,7 +360,6 @@ describe('executeApiCheckLevels', () => {
 
   describe('Level reading failure', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
       mockClient.startInputLevelMonitoring.mockResolvedValue(true);
       mockClient.stopInputLevelMonitoring.mockResolvedValue(true);
     });
@@ -389,7 +367,7 @@ describe('executeApiCheckLevels', () => {
     it('should return api_error when getInputLevels returns null', async () => {
       mockClient.getInputLevels.mockResolvedValue(null);
 
-      const result = await executeApiCheckLevels({});
+      const result = await run({});
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('api_error');
@@ -398,98 +376,16 @@ describe('executeApiCheckLevels', () => {
     });
   });
 
-  describe('Error handling', () => {
+  describe('Validation errors', () => {
     beforeEach(() => {
-      mockGetActiveApiClient.mockReturnValue(mockClient as any);
     });
 
     it('should handle validation error for invalid target_rms', async () => {
-      const result = await executeApiCheckLevels({ target_rms: 10 } as any);
+      const result = await run({ target_rms: 10 } as any);
 
       expect(result.status).toBe('error');
       expect(result.error_type).toBe('validation_error');
       expect(result.message).toContain('Invalid input');
-    });
-
-    it('should handle REWApiError with CONNECTION_REFUSED', async () => {
-      mockClient.startInputLevelMonitoring.mockRejectedValue(
-        new REWApiError('Connection refused', 'CONNECTION_REFUSED', 0)
-      );
-
-      const result = await executeApiCheckLevels({});
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('connection_refused');
-      expect(result.suggestion).toContain('REW is running with API enabled');
-    });
-
-    it('should handle REWApiError with NOT_FOUND', async () => {
-      mockClient.startInputLevelMonitoring.mockRejectedValue(
-        new REWApiError('Not found', 'NOT_FOUND', 404)
-      );
-
-      const result = await executeApiCheckLevels({});
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('not_found');
-      expect(result.suggestion).toContain('Check REW application');
-    });
-
-    it('should handle REWApiError with TIMEOUT', async () => {
-      mockClient.startInputLevelMonitoring.mockRejectedValue(
-        new REWApiError('Request timeout', 'TIMEOUT', 408)
-      );
-
-      const result = await executeApiCheckLevels({});
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('timeout');
-      expect(result.suggestion).toContain('busy or frozen');
-    });
-
-    it('should handle REWApiError with INTERNAL_ERROR', async () => {
-      mockClient.startInputLevelMonitoring.mockRejectedValue(
-        new REWApiError('Internal error', 'INTERNAL_ERROR', 500)
-      );
-
-      const result = await executeApiCheckLevels({});
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-    });
-
-    it('should handle REWApiError with INVALID_RESPONSE', async () => {
-      mockClient.startInputLevelMonitoring.mockRejectedValue(
-        new REWApiError('Invalid response', 'INVALID_RESPONSE', 200)
-      );
-
-      const result = await executeApiCheckLevels({});
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('invalid_response');
-    });
-
-    it('should handle unknown Error type', async () => {
-      mockClient.startInputLevelMonitoring.mockRejectedValue(
-        new Error('Unexpected error')
-      );
-
-      const result = await executeApiCheckLevels({});
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unexpected error');
-      expect(result.suggestion).toContain('Check REW API connection');
-    });
-
-    it('should handle non-Error thrown values', async () => {
-      mockClient.startInputLevelMonitoring.mockRejectedValue('String error');
-
-      const result = await executeApiCheckLevels({});
-
-      expect(result.status).toBe('error');
-      expect(result.error_type).toBe('internal_error');
-      expect(result.message).toBe('Unknown error occurred');
     });
   });
 });
