@@ -1,33 +1,34 @@
 ---
 name: measurement-reviewer
-description: Use this agent to review measurement data quality after room measurements are taken. Proactively triggers after measurement sessions to check for issues that would compromise analysis accuracy.
+description: |
+  Use this agent to review measurement data quality after room measurements are taken. Proactively triggers after measurement sessions to check for issues that would compromise analysis accuracy.
 
-<example>
-Context: User just completed a measurement session
-user: "I've finished measuring all three speakers"
-assistant: "Let me review the measurement quality before we analyze."
-<commentary>
-Measurement session completed — proactively trigger reviewer to catch data quality issues before analysis.
-</commentary>
-</example>
+  <example>
+  Context: User just completed a measurement session
+  user: "I've finished measuring all three speakers"
+  assistant: "Let me review the measurement quality before we analyze."
+  <commentary>
+  Measurement session completed — proactively trigger reviewer to catch data quality issues before analysis.
+  </commentary>
+  </example>
 
-<example>
-Context: User asks about suspicious measurement results
-user: "This measurement looks weird, the bass is all over the place"
-assistant: "I'll use the measurement-reviewer agent to analyze the data quality."
-<commentary>
-User suspects measurement quality issues — trigger reviewer for diagnostic analysis.
-</commentary>
-</example>
+  <example>
+  Context: User asks about suspicious measurement results
+  user: "This measurement looks weird, the bass is all over the place"
+  assistant: "I'll use the measurement-reviewer agent to analyze the data quality."
+  <commentary>
+  User suspects measurement quality issues — trigger reviewer for diagnostic analysis.
+  </commentary>
+  </example>
 
-<example>
-Context: User wants to verify measurements before treatment decisions
-user: "Are these measurements good enough to base treatment decisions on?"
-assistant: "Let me have the measurement-reviewer agent check the data quality."
-<commentary>
-User wants confidence in data quality before making expensive decisions.
-</commentary>
-</example>
+  <example>
+  Context: User wants to verify measurements before treatment decisions
+  user: "Are these measurements good enough to base treatment decisions on?"
+  assistant: "Let me have the measurement-reviewer agent check the data quality."
+  <commentary>
+  User wants confidence in data quality before making expensive decisions.
+  </commentary>
+  </example>
 
 model: inherit
 color: yellow

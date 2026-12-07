@@ -20,7 +20,11 @@ A companion plugin for audio engineers using the [REW MCP server](../README.md).
 ## Installation
 
 ```bash
-# Point Claude Code at the plugin directory
+# Permanent install from the repo's plugin marketplace
+claude plugin marketplace add fl0zan0/rew-mcp
+claude plugin install rew-mcp-toolkit@rew-mcp
+
+# Or for a single session, point Claude Code at the plugin directory
 claude --plugin-dir /path/to/rew-mcp/plugin
 ```
 

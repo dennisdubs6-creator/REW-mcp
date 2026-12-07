@@ -194,7 +194,11 @@ Claude: Connects to REW → checks your mic levels → calibrates to 85 dB SPL
 For [Claude Code](https://docs.anthropic.com/en/docs/claude-code) users, the included plugin adds guided workflows, domain knowledge, and quality automation on top of the MCP server.
 
 ```bash
-# From a cloned repo
+# Permanent install from this repo's plugin marketplace
+claude plugin marketplace add fl0zan0/rew-mcp
+claude plugin install rew-mcp-toolkit@rew-mcp
+
+# Or for a single session, from a cloned repo
 claude --plugin-dir ./plugin
 
 # Or installed globally from GitHub (installs both the MCP server and plugin)

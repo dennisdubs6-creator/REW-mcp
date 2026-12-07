@@ -1,0 +1,16 @@
+{
+  "name": "rew-mcp",
+  "owner": {
+    "name": "fl0zan0"
+  },
+  "metadata": {
+    "description": "Claude Code plugin for the REW MCP server."
+  },
+  "plugins": [
+    {
+      "name": "rew-mcp-toolkit",
+      "source": "./plugin",
+      "description": "Guided room-acoustics workflows, domain knowledge, measurement review, and workflow enforcement for the REW MCP server."
+    }
+  ]
+}
