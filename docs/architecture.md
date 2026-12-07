@@ -8,7 +8,7 @@
 
 1. `src/index.ts` creates the MCP server and registers tools, prompts, and resources.
 2. `src/api/rew-client.ts` talks to the local REW HTTP API on `localhost:4735`.
-3. Tool handlers in `src/tools/` validate input, call REW or internal analysis modules, and return structured results.
+3. The tool runner (`src/tools/runner.ts`) parses the input against the tool's schema, hands REW tools the active connection, and maps every failure to one error envelope. The tool's handler calls REW or internal analysis modules and returns a structured result.
 4. Domain logic in `src/analysis/`, `src/interpretation/`, and `src/optimization/` converts raw measurements into findings and recommendations.
 5. Session and measurement state is tracked in `src/session/`, `src/store/`, and `src/resources/` so MCP clients can continue multi-step workflows.
 
@@ -21,6 +21,8 @@ HTTP client, schemas, and REW-specific request and response validation.
 ### `src/tools/`
 
 MCP tool registrations and handlers for measurement control, data ingestion, acoustic analysis, and optimization workflows.
+
+Each tool file exports one tool descriptor (name, title, description, input schema, handler), built with `defineTool` for tools that work on stored measurements or `defineRewTool` for tools that need a connected REW client. `src/tools/index.ts` lists the descriptors; adding a tool means exporting a descriptor and adding it to that list. An unknown tool name is rejected as a JSON-RPC protocol error.
 
 ### `src/analysis/`
 

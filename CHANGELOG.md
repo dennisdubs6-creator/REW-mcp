@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Calling an unknown tool is now rejected as a JSON-RPC protocol error (`-32602`) rather than returned as an `internal_error` tool result.
+- Tool error messages are consistent across all tools: validation errors name the offending field, REW API errors carry the same suggestion text everywhere, and `rew_api_list_measurements` / `rew_api_get_measurement` report a missing connection as `connection_error` (previously `not_connected`).
+- Every REW tool now checks that the client is connected, not only that one exists.
+- All tools run through one tool runner (`src/tools/runner.ts`); each tool file exports a single descriptor.
 - Tightened the npm package contents to ship only public-facing documentation.
 - Updated the public docs to match the current tool and resource surface.
 - Migrated ESLint to flat config format (ESLint v10 compatibility).
