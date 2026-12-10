@@ -6,6 +6,8 @@
  * optimization (from rew-mcp).
  */
 
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { SERVER_VERSION } from "./version.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -29,12 +31,14 @@ const SERVER_INSTRUCTIONS = [
   "- Confirm with the user before destructive actions (`manage_measurement(action='delete')`, overwriting `.mdat` via `save_all_measurements`, `application(action='shutdown')`).",
 ].join("\n");
 
-export function createServer(options?: { baseUrl?: string }) {
+/** `dataDir` set: offline measurements and optimization sessions persist there. Unset: memory only. */
+export function createServer(options?: { baseUrl?: string; dataDir?: string }) {
   const client = new RewClient({
     baseUrl: options?.baseUrl ?? process.env.REW_API_URL ?? "http://127.0.0.1:4735",
   });
-  const store = new MeasurementStore();
-  const sessions = new SessionStore();
+  const dataDir = options?.dataDir;
+  const store = new MeasurementStore(dataDir && join(dataDir, "offline-measurements.json"));
+  const sessions = new SessionStore(dataDir && join(dataDir, "optimization-sessions.json"));
 
   const server = new McpServer(
     {
@@ -54,7 +58,9 @@ export function createServer(options?: { baseUrl?: string }) {
 }
 
 async function main() {
-  const { server } = createServer();
+  const { server } = createServer({
+    dataDir: process.env.DUBS_REW_MCP_DATA_DIR || join(homedir(), ".dubs-rew-mcp"),
+  });
   const transport = new StdioServerTransport();
 
   let shuttingDown = false;

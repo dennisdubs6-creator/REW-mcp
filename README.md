@@ -45,6 +45,8 @@ npm test
 }
 ```
 
+Offline measurements from `ingest_measurement` and `optimize_room` sessions are saved to `~/.dubs-rew-mcp/` (`offline-measurements.json`, `optimization-sessions.json`) and reloaded on start, so placement work can span days. Set `DUBS_REW_MCP_DATA_DIR` to use another folder. To reuse a custom offline ID, pass `replace: true` to `ingest_measurement`; to start fresh, delete the files while the server is stopped. Two servers running at once share the files and the last write wins.
+
 Override REW's API URL with `REW_API_URL` (defaults to `http://127.0.0.1:4735`). Keep the server key named `dubs-rew-mcp` if you also install the included Claude Code plugin (`plugin/`), because the `measurement-reviewer` agent allowlists `mcp__dubs-rew-mcp__*` read-only tools. The plugin needs server 1.1.0 or later: on older servers `measurement_data` could write IR windows, so rebuild the server when you update the plugin. The agent checks `serverVersion` from `status` and stops on older servers.
 
 ## Tool Surface (61 tools)
