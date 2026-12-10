@@ -237,6 +237,11 @@ export function interpretSubIntegration(
 
   let summary = `${crossoverSummary} ${timingSummary}`;
 
+  // A low-confidence analysis must say why, or the figures above read as fact
+  if (analysis.confidence === 'low' && analysis.warnings.length > 0) {
+    summary = `Low confidence: ${analysis.warnings.join('; ')}. ${summary}`;
+  }
+
   if (phaseInversion.is_inverted) {
     summary += ` ${phaseInversion.explanation}`;
   }

@@ -8,6 +8,21 @@ import type { TheoreticalMode, RoomDimensions, DetectedPeak, ModeCorrelation } f
 
 // Constants
 const SPEED_OF_SOUND = 343; // m/s at 20°C
+const METRES_PER_FOOT = 0.3048;
+
+/**
+ * Convert room dimensions given in feet to metres.
+ *
+ * Every function in this module takes dimensions in metres. Tools that accept
+ * feet convert here before calling them.
+ */
+export function roomDimensionsFeetToMetres(dimensions: RoomDimensions): RoomDimensions {
+  return {
+    length: dimensions.length * METRES_PER_FOOT,
+    width: dimensions.width * METRES_PER_FOOT,
+    height: dimensions.height * METRES_PER_FOOT
+  };
+}
 const MODE_CLUSTER_THRESHOLD_HZ = 5; // Modes within 5 Hz are considered clustered
 const MODE_GAP_THRESHOLD_HZ = 15; // Gaps larger than 15 Hz are flagged
 const MODE_GAP_SIGNIFICANT_HZ = 30; // Gaps larger than 30 Hz are significant
@@ -106,7 +121,7 @@ function calculateObliqueModes(
 }
 
 /**
- * Calculate all theoretical room modes
+ * Calculate all theoretical room modes. Dimensions are in metres.
  */
 export function calculateTheoreticalModes(
   dimensions: RoomDimensions,
@@ -199,7 +214,7 @@ export function correlatePeaksWithModes(
 }
 
 /**
- * Calculate Schroeder frequency
+ * Calculate Schroeder frequency. Dimensions are in metres.
  * Below this frequency, room modes dominate; above it, the room is more diffuse
  */
 export function calculateSchroederFrequency(

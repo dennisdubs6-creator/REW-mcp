@@ -7,7 +7,8 @@ import {
   calculateTheoreticalModes,
   correlatePeakWithModes,
   calculateSchroederFrequency,
-  assessModeDistribution
+  assessModeDistribution,
+  roomDimensionsFeetToMetres
 } from './room-modes.js';
 import { calculateQuickStats } from './peaks-nulls.js';
 import type { RoomDimensions, FrequencyResponseData } from '../types/index.js';
@@ -67,6 +68,16 @@ describe('Room Mode Calculation', () => {
       const modes = calculateTheoreticalModes(testRoom, 100);
       
       expect(modes.every(m => m.frequency_hz <= 100)).toBe(true);
+    });
+  });
+
+  describe('roomDimensionsFeetToMetres', () => {
+    it('should convert each dimension', () => {
+      const metres = roomDimensionsFeetToMetres({ length: 10, width: 20, height: 8 });
+
+      expect(metres.length).toBeCloseTo(3.048, 6);
+      expect(metres.width).toBeCloseTo(6.096, 6);
+      expect(metres.height).toBeCloseTo(2.4384, 6);
     });
   });
 

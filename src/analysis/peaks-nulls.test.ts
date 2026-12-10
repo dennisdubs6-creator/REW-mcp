@@ -54,6 +54,39 @@ describe('Peak and Null Detection', () => {
     });
   });
 
+  describe('unsmoothed sweeps', () => {
+    // 0.5 Hz grid, 80 dB with +/-8 dB point-to-point ripple from 5 kHz up,
+    // and one broad 10 dB room mode at 60 Hz
+    const frequencies_hz = Array.from({ length: 30000 }, (_, i) => 20 + i * 0.5);
+    const fr: FrequencyResponseData = {
+      frequencies_hz,
+      spl_db: frequencies_hz.map((f, i) => {
+        const mode = 10 * Math.exp(-Math.pow(Math.log2(f / 60) / 0.1, 2));
+        const ripple = f >= 5000 ? (i % 2 === 0 ? 8 : -8) : 0;
+        return 80 + mode + ripple;
+      }),
+      phase_degrees: frequencies_hz.map(() => 0)
+    };
+
+    it('should not report fine structure as peaks or nulls', () => {
+      expect(detectPeaks(fr).filter(p => p.frequency_hz >= 5000)).toEqual([]);
+      expect(detectNulls(fr).filter(n => n.frequency_hz >= 5000)).toEqual([]);
+    });
+
+    it('should still detect a room mode', () => {
+      const peaks = detectPeaks(fr);
+
+      expect(peaks).toHaveLength(1);
+      expect(peaks[0].frequency_hz).toBeCloseTo(60, 0);
+    });
+
+    it('should report fine structure when smoothing is disabled', () => {
+      const peaks = detectPeaks(fr, { smoothing_octave_fraction: 0 });
+
+      expect(peaks.filter(p => p.frequency_hz >= 5000).length).toBeGreaterThan(100);
+    });
+  });
+
   describe('detectNulls', () => {
     it('should detect a clear null', () => {
       const fr: FrequencyResponseData = {

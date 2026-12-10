@@ -33,7 +33,8 @@ import {
   type GLMComparisonResult
 } from '../interpretation/glm-comparison.js';
 import { detectPeaks, detectNulls } from '../analysis/peaks-nulls.js';
-import { analyzeSubIntegration } from '../analysis/sub-integration.js';
+import { analyzeSubIntegration, findMainsLowRolloff } from '../analysis/sub-integration.js';
+import { roomDimensionsFeetToMetres } from '../analysis/room-modes.js';
 import { defineTool } from './runner.js';
 
 // Input schema
@@ -137,9 +138,10 @@ async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolResponse
 
   // 2. Room Modes Analysis (if dimensions provided)
   if (input.room_dimensions) {
+    // The tool takes feet; mode calculation works in metres.
     const roomModesInterpretation = interpretRoomModes(
       peaks,
-      input.room_dimensions as RoomDimensions
+      roomDimensionsFeetToMetres(input.room_dimensions as RoomDimensions)
     );
 
     analysisSections.room_modes = {
@@ -171,9 +173,17 @@ async function executeAnalyzeRoom(input: AnalyzeRoomInput): Promise<ToolResponse
       };
     }
 
+    // The sub is compared against a speaker measured without it. The primary
+    // measurement often includes the sub, so prefer a left or right
+    // measurement that rolls off in the bass.
+    const mainsMeasurement = [input.left_measurement_id, input.right_measurement_id]
+      .map(id => (id ? measurementStore.get(id) : undefined))
+      .find(m => m && findMainsLowRolloff(m.frequency_response, -6) !== undefined)
+      ?? primaryMeasurement;
+
     // Analyze sub integration
     const subAnalysis = analyzeSubIntegration(
-      primaryMeasurement.frequency_response,
+      mainsMeasurement.frequency_response,
       subMeasurement.frequency_response
     );
 

@@ -9,7 +9,8 @@ import {
   calculateOptimalDelay,
   analyzePolarity,
   predictCombinedResponse,
-  analyzeSubIntegration
+  analyzeSubIntegration,
+  findMainsLowRolloff
 } from './sub-integration.js';
 import type { FrequencyResponseData } from '../types/index.js';
 
@@ -91,6 +92,52 @@ describe('Subwoofer Integration Analysis', () => {
       // Should be in a reasonable range around 100 Hz
       expect(crossover).toBeGreaterThan(60);
       expect(crossover).toBeLessThan(180);
+    });
+  });
+
+  describe('with full-range measurements', () => {
+    // 20 Hz - 20 kHz at 1/48 octave. Mains: flat 80 dB above an 80 Hz
+    // rolloff, with a narrow +10 dB peak at 19 kHz so that the loudest point
+    // is nowhere near the passband.
+    const freqs: number[] = [];
+    for (let f = 20; f <= 20000; f *= Math.pow(2, 1 / 48)) freqs.push(f);
+
+    const mains = createTestFR(freqs, freqs.map(f => {
+      const rolloff = f < 80 ? -12 * Math.log2(80 / f) : 0;
+      const hfPeak = Math.abs(Math.log2(f / 19000)) < 0.02 ? 10 : 0;
+      return 80 + rolloff + hfPeak;
+    }));
+    // The same speaker measured together with the sub: flat down to 20 Hz
+    const mainsWithSub = createTestFR(freqs, freqs.map(f =>
+      80 + (Math.abs(Math.log2(f / 19000)) < 0.02 ? 10 : 0)
+    ));
+    const sub = createSubResponse(80);
+
+    it('should find the crossover in the bass despite a louder treble peak', () => {
+      const crossover = estimateCrossoverFrequency(mains, sub);
+
+      expect(crossover).toBeGreaterThan(50);
+      expect(crossover).toBeLessThan(130);
+    });
+
+    it('should find no bass rolloff in a measurement that includes the sub', () => {
+      expect(findMainsLowRolloff(mains, -6)).toBeDefined();
+      expect(findMainsLowRolloff(mainsWithSub, -6)).toBeUndefined();
+    });
+
+    it('should fall back to the sub rolloff and warn when the mains do not roll off', () => {
+      const analysis = analyzeSubIntegration(mainsWithSub, sub);
+
+      expect(analysis.crossover_analysis.detected_crossover_hz).toBeGreaterThan(50);
+      expect(analysis.crossover_analysis.detected_crossover_hz).toBeLessThan(130);
+      expect(analysis.confidence).toBe('low');
+      expect(analysis.warnings.some(w => w.includes('does not roll off'))).toBe(true);
+    });
+
+    it('should not warn when the crossover is given', () => {
+      const analysis = analyzeSubIntegration(mainsWithSub, sub, { crossover_hz: 80 });
+
+      expect(analysis.warnings.some(w => w.includes('does not roll off'))).toBe(false);
     });
   });
 

@@ -6,6 +6,7 @@
  */
 
 import type { FrequencyResponseData, ImpulseResponseData, ConfidenceLevel } from '../types/index.js';
+import { smoothFractionalOctave } from './smoothing.js';
 
 export interface CrossoverAnalysis {
   detected_crossover_hz: number;
@@ -63,54 +64,76 @@ function linearToDb(linear: number): number {
   return 20 * Math.log10(Math.max(linear, 1e-10));
 }
 
+// Rolloff is read from a 1/3-octave smoothed response so that room modes and
+// the fine structure of an unsmoothed sweep are not mistaken for it.
+const ROLLOFF_SMOOTHING_FRACTION = 3;
+// A sub's level is taken from its loudest point in this range.
+const SUB_PASSBAND_HZ: [number, number] = [20, 200];
+// A main speaker's level is taken as its median over this range, and its
+// bass rolloff is looked for below the bottom of it.
+const MAINS_PASSBAND_HZ: [number, number] = [200, 2000];
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((x, y) => x - y);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
 /**
- * Find the -3dB or -6dB rolloff point
+ * Find where a sub rolls off at the top: the first frequency above its
+ * loudest point at which it has dropped by `dropDb` (negative, e.g. -6).
+ * Returns undefined if it never drops that far.
  */
-function findRolloffFrequency(
-  fr: FrequencyResponseData,
-  targetLevel: number,
-  searchDirection: 'ascending' | 'descending'
-): number {
-  const { frequencies_hz, spl_db } = fr;
-  
-  if (frequencies_hz.length === 0) return 0;
+function findSubHighRolloff(sub: FrequencyResponseData, dropDb: number): number | undefined {
+  const { frequencies_hz, spl_db } = smoothFractionalOctave(sub, ROLLOFF_SMOOTHING_FRACTION);
 
-  // Find max level
-  const maxLevel = Math.max(...spl_db);
-  const rolloffTarget = maxLevel + targetLevel; // targetLevel is negative (e.g., -3 or -6)
-
-  if (searchDirection === 'ascending') {
-    // For sub high rolloff: scan from low to high, find where level drops below target
-    // Start from the point of max level and scan upward
-    const maxIdx = spl_db.indexOf(maxLevel);
-    for (let i = maxIdx; i < frequencies_hz.length; i++) {
-      if (spl_db[i] <= rolloffTarget) {
-        // Return the frequency where it crosses the rolloff point
-        // Interpolate if possible for more accuracy
-        if (i > 0 && spl_db[i - 1] > rolloffTarget) {
-          return frequencies_hz[i - 1];
-        }
-        return frequencies_hz[i];
-      }
-    }
-    // If never crosses, return highest frequency
-    return frequencies_hz[frequencies_hz.length - 1];
-  } else {
-    // For mains low rolloff: scan from high to low, find where level drops below target
-    // Start from the point of max level and scan downward
-    const maxIdx = spl_db.indexOf(maxLevel);
-    for (let i = maxIdx; i >= 0; i--) {
-      if (spl_db[i] <= rolloffTarget) {
-        // Return the frequency where it crosses the rolloff point
-        if (i < frequencies_hz.length - 1 && spl_db[i + 1] > rolloffTarget) {
-          return frequencies_hz[i + 1];
-        }
-        return frequencies_hz[i];
-      }
-    }
-    // If never crosses, return lowest frequency
-    return frequencies_hz[0];
+  let maxIdx = -1;
+  for (let i = 0; i < frequencies_hz.length; i++) {
+    const inPassband = frequencies_hz[i] >= SUB_PASSBAND_HZ[0] && frequencies_hz[i] <= SUB_PASSBAND_HZ[1];
+    if (inPassband && (maxIdx < 0 || spl_db[i] > spl_db[maxIdx])) maxIdx = i;
   }
+  if (maxIdx < 0) return undefined;
+
+  const target = spl_db[maxIdx] + dropDb;
+  for (let i = maxIdx + 1; i < frequencies_hz.length; i++) {
+    if (spl_db[i] <= target) return frequencies_hz[i - 1];
+  }
+  return undefined;
+}
+
+/**
+ * Find where a main speaker rolls off in the bass: the highest frequency
+ * below its passband at which it has dropped by `dropDb` (negative, e.g. -6)
+ * and stays down on average below that.
+ *
+ * Returns undefined if it does not roll off, which is the case for a
+ * full-range speaker and for a measurement that already includes the sub.
+ */
+export function findMainsLowRolloff(mains: FrequencyResponseData, dropDb: number): number | undefined {
+  const { frequencies_hz, spl_db } = smoothFractionalOctave(mains, ROLLOFF_SMOOTHING_FRACTION);
+  if (frequencies_hz.length === 0) return undefined;
+
+  const passband = spl_db.filter(
+    (_, i) => frequencies_hz[i] >= MAINS_PASSBAND_HZ[0] && frequencies_hz[i] <= MAINS_PASSBAND_HZ[1]
+  );
+  const reference = passband.length > 0 ? median(passband) : Math.max(...spl_db);
+  const target = reference + dropDb;
+
+  // meanBelow[i] = mean level of points 0..i
+  const meanBelow = new Array<number>(frequencies_hz.length);
+  let sum = 0;
+  for (let i = 0; i < frequencies_hz.length; i++) {
+    sum += spl_db[i];
+    meanBelow[i] = sum / (i + 1);
+  }
+
+  for (let i = frequencies_hz.length - 1; i >= 0; i--) {
+    if (frequencies_hz[i] >= MAINS_PASSBAND_HZ[0]) continue;
+    if (spl_db[i] <= target && meanBelow[i] <= target) {
+      return frequencies_hz[Math.min(i + 1, frequencies_hz.length - 1)];
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -215,18 +238,19 @@ export function estimateCrossoverFrequency(
   mains: FrequencyResponseData,
   sub: FrequencyResponseData
 ): number {
-  // Find where sub rolls off (high end)
-  const subHighRolloff = findRolloffFrequency(sub, -6, 'ascending');
-  
-  // Find where mains rolls off (low end)
-  const mainsLowRolloff = findRolloffFrequency(mains, -6, 'descending');
-  
-  // Crossover is typically in the overlap region
-  // Use geometric mean of the rolloff points
-  if (subHighRolloff > 0 && mainsLowRolloff > 0) {
+  const subHighRolloff = findSubHighRolloff(sub, -6);
+  const mainsLowRolloff = findMainsLowRolloff(mains, -6);
+
+  // The crossover lies in the overlap region: geometric mean of the rolloffs
+  if (subHighRolloff !== undefined && mainsLowRolloff !== undefined) {
     return Math.sqrt(subHighRolloff * mainsLowRolloff);
   }
-  
+
+  // Mains that do not roll off say nothing about the crossover
+  if (subHighRolloff !== undefined) {
+    return subHighRolloff;
+  }
+
   // Fallback to typical crossover
   return 80;
 }
@@ -242,8 +266,11 @@ export function analyzeCrossover(
   const detectedCrossover = crossoverHz || estimateCrossoverFrequency(mains, sub);
   
   // Find rolloff points
-  const subHighRolloff = findRolloffFrequency(sub, -3, 'ascending');
-  const mainsLowRolloff = findRolloffFrequency(mains, -3, 'descending');
+  // A response that never rolls off is reported at the edge of its data
+  const subHighRolloff = findSubHighRolloff(sub, -3)
+    ?? sub.frequencies_hz[sub.frequencies_hz.length - 1] ?? 0;
+  const mainsLowRolloff = findMainsLowRolloff(mains, -3)
+    ?? mains.frequencies_hz[0] ?? 0;
   
   // Get phase at crossover
   const phaseMainsAtCrossover = interpolatePhase(mains, detectedCrossover);
@@ -505,6 +532,20 @@ export function analyzeSubIntegration(
     overallConfidence = 'medium';
   }
   
+  // Mains without a bass rolloff give no crossover and no meaningful phase
+  // comparison against the sub.
+  if (
+    !options.crossover_hz &&
+    mains.frequencies_hz.length > 0 &&
+    findMainsLowRolloff(mains, -6) === undefined
+  ) {
+    warnings.push(
+      'Mains measurement does not roll off in the bass (it may include the sub) - ' +
+      'crossover estimated from the sub alone; measure the mains without the sub for reliable phase and timing results'
+    );
+    overallConfidence = 'low';
+  }
+
   const currentDelayMs = options.current_sub_delay_ms || 0;
   const currentPolarity = options.current_sub_polarity || 'normal';
   

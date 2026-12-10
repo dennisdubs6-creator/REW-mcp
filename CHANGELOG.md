@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `rew_api_list_measurements` and `rew_api_connect` now handle REW's `/measurements` response, which is an object keyed by measurement index rather than an array; measurement names are read from `title`.
+- `rew_analyze_room` now treats `room_dimensions` as feet, as documented; it previously computed room modes and the Schroeder frequency as if they were metres.
+- Peak and null detection smooths the response over 1/12 octave first, so the fine structure of an unsmoothed sweep is no longer reported as dozens of narrow peaks and nulls. This applies to every tool that detects peaks and nulls.
+- Crossover detection reads speaker and sub rolloff from a smoothed response in the bass instead of from the loudest point of the whole curve. `rew_analyze_room` compares the sub against a left or right measurement taken without it when one is given, and reports low confidence when the mains measurement does not roll off.
 
 ### Changed
 

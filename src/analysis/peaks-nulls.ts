@@ -5,6 +5,22 @@
  */
 
 import type { DetectedPeak, DetectedNull, FrequencyResponseData, Severity } from '../types/index.js';
+import { smoothFractionalOctave } from './smoothing.js';
+
+/**
+ * Smoothing applied before looking for peaks and nulls, as a fraction of an
+ * octave. Narrow enough to keep room modes, wide enough to remove the fine
+ * structure of an unsmoothed sweep.
+ */
+const DETECTION_SMOOTHING_FRACTION = 12;
+
+export interface PeakNullDetectionOptions {
+  threshold_db?: number;
+  min_frequency_hz?: number;
+  max_frequency_hz?: number;
+  /** Smooth over 1/n octave before detection. Default 12; 0 disables. */
+  smoothing_octave_fraction?: number;
+}
 
 /**
  * Calculate local average SPL around a frequency
@@ -95,18 +111,17 @@ function isGLMAddressable(deviation: number, frequency: number): boolean {
  */
 export function detectPeaks(
   fr: FrequencyResponseData,
-  options: {
-    threshold_db?: number;
-    min_frequency_hz?: number;
-    max_frequency_hz?: number;
-  } = {}
+  options: PeakNullDetectionOptions = {}
 ): DetectedPeak[] {
   const threshold = options.threshold_db ?? 5.0;
   const minFreq = options.min_frequency_hz ?? 20;
   const maxFreq = options.max_frequency_hz ?? 20000;
   
   const peaks: DetectedPeak[] = [];
-  const { frequencies_hz, spl_db } = fr;
+  const { frequencies_hz, spl_db } = smoothFractionalOctave(
+    fr,
+    options.smoothing_octave_fraction ?? DETECTION_SMOOTHING_FRACTION
+  );
   
   // Find local maxima
   for (let i = 1; i < spl_db.length - 1; i++) {
@@ -142,18 +157,17 @@ export function detectPeaks(
  */
 export function detectNulls(
   fr: FrequencyResponseData,
-  options: {
-    threshold_db?: number;
-    min_frequency_hz?: number;
-    max_frequency_hz?: number;
-  } = {}
+  options: PeakNullDetectionOptions = {}
 ): DetectedNull[] {
   const threshold = options.threshold_db ?? -6.0;
   const minFreq = options.min_frequency_hz ?? 20;
   const maxFreq = options.max_frequency_hz ?? 20000;
   
   const nulls: DetectedNull[] = [];
-  const { frequencies_hz, spl_db } = fr;
+  const { frequencies_hz, spl_db } = smoothFractionalOctave(
+    fr,
+    options.smoothing_octave_fraction ?? DETECTION_SMOOTHING_FRACTION
+  );
   
   // Find local minima
   for (let i = 1; i < spl_db.length - 1; i++) {
