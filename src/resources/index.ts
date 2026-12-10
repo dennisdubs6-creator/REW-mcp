@@ -15,7 +15,7 @@ export function registerResources(
     "offline-measurements",
     "rew://measurements/offline",
     {
-      description: "Summary list of offline ingested REW text measurements in this session",
+      description: "Summary list of offline ingested REW text measurements (saved on disk across server restarts)",
       mimeType: "application/json",
     },
     async () => ({
@@ -45,7 +45,7 @@ export function registerResources(
     "optimization-sessions",
     "rew://optimization/sessions",
     {
-      description: "Active and past room placement optimization sessions and validation history",
+      description: "Active and past room placement optimization sessions and validation history (saved on disk across server restarts)",
       mimeType: "application/json",
     },
     async () => ({

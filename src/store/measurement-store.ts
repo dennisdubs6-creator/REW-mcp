@@ -12,22 +12,40 @@ import type {
   ImpulseResponseData,
   StoredMeasurement,
 } from "../analysis/types.js";
+import { loadJsonArray, maxCounter, writeJsonAtomic } from "./json-file.js";
 
 export class MeasurementStore {
   private readonly items = new Map<string, StoredMeasurement>();
   private counter = 0;
 
-  /** Stores a new measurement. Never replaces one: a taken custom ID is rejected, auto IDs skip taken ones. */
-  save(measurement: Omit<StoredMeasurement, "id"> & { id?: string }): StoredMeasurement {
-    if (measurement.id !== undefined && this.items.has(measurement.id)) {
+  /** With a file path, measurements are loaded from and saved to that JSON file; without one, memory only. */
+  constructor(private readonly filePath?: string) {
+    if (!filePath) return;
+    for (const m of loadJsonArray<StoredMeasurement>(filePath)) this.items.set(m.id, m);
+    this.counter = maxCounter(this.items.keys(), "local_");
+  }
+
+  private persist(): void {
+    if (this.filePath) writeJsonAtomic(this.filePath, this.list());
+  }
+
+  /**
+   * Stores a measurement. A taken custom ID is rejected unless `replace` is set; auto IDs skip taken ones.
+   */
+  save(
+    measurement: Omit<StoredMeasurement, "id"> & { id?: string },
+    opts: { replace?: boolean } = {},
+  ): StoredMeasurement {
+    if (measurement.id !== undefined && this.items.has(measurement.id) && !opts.replace) {
       throw new Error(
-        `Offline measurement ID '${measurement.id}' already exists. Choose another ID or omit it to auto-assign one.`,
+        `Offline measurement ID '${measurement.id}' already exists. Choose another ID, pass replace=true to overwrite it, or omit it to auto-assign one.`,
       );
     }
     let id = measurement.id;
-    while (id === undefined || this.items.has(id)) id = `local_${++this.counter}`;
+    while (id === undefined || (this.items.has(id) && id !== measurement.id)) id = `local_${++this.counter}`;
     const stored: StoredMeasurement = { ...measurement, id };
     this.items.set(id, stored);
+    this.persist();
     return stored;
   }
 
@@ -44,11 +62,14 @@ export class MeasurementStore {
   }
 
   delete(id: string): boolean {
-    return this.items.delete(id);
+    const deleted = this.items.delete(id);
+    if (deleted) this.persist();
+    return deleted;
   }
 
   clear(): void {
     this.items.clear();
+    this.persist();
   }
 }
 

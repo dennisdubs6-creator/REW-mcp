@@ -3,6 +3,7 @@
  */
 
 import type { RoomDimensionsM } from "../analysis/types.js";
+import { loadJsonArray, maxCounter, writeJsonAtomic } from "./json-file.js";
 
 export interface OptimizationStepRecord {
   step: number;
@@ -50,6 +51,18 @@ export class SessionStore {
   private readonly sessions = new Map<string, OptimizationSession>();
   private counter = 0;
 
+  /** With a file path, sessions are loaded from and saved to that JSON file; without one, memory only. */
+  constructor(private readonly filePath?: string) {
+    if (!filePath) return;
+    for (const s of loadJsonArray<OptimizationSession>(filePath)) this.sessions.set(s.id, s);
+    this.counter = maxCounter(this.sessions.keys(), "opt_");
+  }
+
+  /** Saves all sessions. Call after mutating a session returned by create/get/getLatest. */
+  persist(): void {
+    if (this.filePath) writeJsonAtomic(this.filePath, this.list());
+  }
+
   create(params: {
     room_dimensions_m?: RoomDimensionsM;
     target_type?: string;
@@ -68,6 +81,7 @@ export class SessionStore {
       history: [],
     };
     this.sessions.set(id, session);
+    this.persist();
     return session;
   }
 
@@ -86,5 +100,6 @@ export class SessionStore {
 
   clear(): void {
     this.sessions.clear();
+    this.persist();
   }
 }

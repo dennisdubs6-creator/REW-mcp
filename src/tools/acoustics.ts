@@ -283,6 +283,7 @@ export const acousticsTools = [
           roomDimensionsM: session.room_dimensions_m,
         });
         const next = buildNextRecommendation(session, diag);
+        sessions.persist();
         return { session_id: session.id, diagnosis: diag.overall_assessment, ...next };
       }
 
@@ -340,7 +341,9 @@ export const acousticsTools = [
           sub: subFr,
           roomDimensionsM: session.room_dimensions_m,
         });
-        return { session_id: session.id, ...buildNextRecommendation(session, diag) };
+        const next = buildNextRecommendation(session, diag);
+        sessions.persist();
+        return { session_id: session.id, ...next };
       }
 
       // validate_adjustment
@@ -405,6 +408,7 @@ export const acousticsTools = [
         }
       }
       session.updated_at = new Date().toISOString();
+      sessions.persist();
 
       return { session_id: session.id, step: session.history.length, ...validation };
     },
@@ -512,13 +516,17 @@ export const acousticsTools = [
     name: "ingest_measurement",
     annotations: ADDITIVE,
     description:
-      "Ingest a REW text export (.txt frequency response or impulse response — tab, space, semicolon, or comma delimited) into the local session store so every analysis tool works offline without REW running. Reports quick_stats honestly as not_measured for IR-only files.",
+      "Ingest a REW text export (.txt frequency response or impulse response — tab, space, semicolon, or comma delimited) into the local offline store so every analysis tool works offline without REW running. Ingested measurements are saved to disk and survive server restarts. Reports quick_stats honestly as not_measured for IR-only files.",
     inputSchema: {
       text: z.string().min(1).describe("Raw contents of the REW exported .txt file"),
       title: z.string().default("Ingested Measurement"),
       speakerId: z.string().optional().describe("e.g. 'L', 'R', 'Sub', 'Combined'"),
       condition: z.string().optional().describe("e.g. 'pre-GLM', 'post-GLM', 'pos-1'"),
       id: z.string().optional().describe("Optional custom ID (auto-assigned if omitted)"),
+      replace: z
+        .boolean()
+        .default(false)
+        .describe("Overwrite an existing offline measurement with the same custom `id` instead of failing"),
     },
     handler: async ({ store }, args) => {
       const parsed = parseRewTextExport(args.text);
@@ -532,7 +540,7 @@ export const acousticsTools = [
         frequency_response: parsed.frequency_response,
         impulse_response: parsed.impulse_response,
         metadata: parsed.metadata,
-      });
+      }, { replace: args.replace });
 
       if (parsed.format === "impulse_response" && parsed.impulse_response) {
         return {
