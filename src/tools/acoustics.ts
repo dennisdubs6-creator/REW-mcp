@@ -26,7 +26,7 @@ import {
   resolveFrequencyResponse,
   resolveImpulseResponse,
 } from "../store/measurement-store.js";
-import { defineTool, measurementIdInput } from "../runtime/registry.js";
+import { defineTool, measurementIdInput, ADDITIVE, DESTRUCTIVE, READ_ONLY } from "../runtime/registry.js";
 
 const roomDimsSchema = z.object({
   length_m: z.number().positive().describe("Room length in metres"),
@@ -37,6 +37,7 @@ const roomDimsSchema = z.object({
 export const acousticsTools = [
   defineTool({
     name: "analyze_decay",
+    annotations: READ_ONLY,
     description:
       "Local ISO 3382-1:2009 decay analysis from an impulse response (works on live REW UUIDs or offline IR exports): broadband & per-band EDT/T20/T30/Topt using reverse-filtered 4th-order Butterworth bands and Lundeby noise-floor truncation. Reports unmeasurable bands honestly under not_measured_frequencies_hz and flags modal ringing.",
     inputSchema: {
@@ -68,6 +69,7 @@ export const acousticsTools = [
   }),
   defineTool({
     name: "analyze_impulse",
+    annotations: READ_ONLY,
     description:
       "Analyze an impulse response for discrete early reflections (diffuse-tail rejection + exact delay/level), comb-filtering risk, ITD gap, and noise-floor-gated C50/C80/D50 clarity. Works on live REW UUIDs or offline IR exports.",
     inputSchema: {
@@ -93,6 +95,7 @@ export const acousticsTools = [
   }),
   defineTool({
     name: "compare_to_target",
+    annotations: READ_ONLY,
     description:
       "Compare a measurement against a target curve ('flat', 'studio_monitor', 'bk_house', 'harman', or custom points). Grades each band and overall by largest deviation (not canceling averages), with no bogus level/boost advice.",
     inputSchema: {
@@ -137,6 +140,7 @@ export const acousticsTools = [
   }),
   defineTool({
     name: "analyze_room",
+    annotations: READ_ONLY,
     description:
       "Comprehensive plain-language room acoustics diagnosis across Left, Right, Sub, and/or Combined measurements: peaks/nulls, SBIR boundary diagnosis, complete rectangular room modes (metres, Schroeder-gated), offset-separated L/R symmetry, sub crossover/phase analysis, and prioritized physical-vs-EQ fixes.",
     inputSchema: {
@@ -192,6 +196,7 @@ export const acousticsTools = [
   }),
   defineTool({
     name: "interpret_glm",
+    annotations: READ_ONLY,
     description:
       "Compare pre-DSP vs post-DSP (Genelec GLM, Dirac, Sonarworks, etc.) measurements to show what DSP successfully tamed (modal peaks) versus persistent physical nulls (SBIR/modes) that require placement or acoustic treatment.",
     inputSchema: {
@@ -215,6 +220,7 @@ export const acousticsTools = [
   }),
   defineTool({
     name: "optimize_room",
+    annotations: ADDITIVE,
     description:
       "Stateful iterative placement optimization — ONE physical change at a time, measured and validated before/after. Actions: 'start', 'recommend_next', 'validate_adjustment', 'check_progress', 'summary'.",
     inputSchema: {
@@ -405,6 +411,7 @@ export const acousticsTools = [
   }),
   defineTool({
     name: "calibrate_spl",
+    annotations: DESTRUCTIVE,
     description:
       "Safe guided pink-noise SPL calibration workflow: 'start' (plays pink noise at safe level & starts C-Slow meter), 'check' (reads SPL, detects no_test_signal or no_spl_reading, caps advised_step_db at ±10 dB max per step), or 'stop' (silences generator & stops meter).",
     inputSchema: {
@@ -503,6 +510,7 @@ export const acousticsTools = [
   }),
   defineTool({
     name: "ingest_measurement",
+    annotations: ADDITIVE,
     description:
       "Ingest a REW text export (.txt frequency response or impulse response — tab, space, semicolon, or comma delimited) into the local session store so every analysis tool works offline without REW running. Reports quick_stats honestly as not_measured for IR-only files.",
     inputSchema: {

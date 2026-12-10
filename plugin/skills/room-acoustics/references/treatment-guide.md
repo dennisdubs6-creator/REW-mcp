@@ -103,7 +103,7 @@ Follow this sequence when treating a project studio, home studio, or small mixin
 
 1. **Bass trapping** -- Tri-corners, wall-wall corners, front wall behind speakers. This is the foundation. Without bass trapping, all other treatment decisions are compromised because the bass response is unreliable. Use `room_mode_analysis` and `analyze_decay` to evaluate bass performance after treatment.
 
-2. **First reflection points** -- Side walls, ceiling, desk. Absorptive panels (4"+ thick). Use `analyze_impulse` to verify reduction in early reflection levels. C80 should improve; ITD gap should increase.
+2. **First reflection points** -- Side walls, ceiling, desk. Absorptive panels (4"+ thick). Use `analyze_impulse` to verify the reduction: the treated reflection's `level_relative_db` in `early_reflections` should fall. `itd_gap_ms` is the delay of the earliest reflection above `thresholdDb` (default -20 dB), so it increases only once the treated early reflection drops below that threshold.
 
 3. **Rear wall** -- Absorption, diffusion, or combination depending on distance from listener. Use `analyze_impulse` to verify the rear wall reflection is controlled.
 
@@ -134,7 +134,7 @@ Follow this sequence when treating a project studio, home studio, or small mixin
 Standard DIY absorber construction:
 - **Frame** -- 1x4 or 2x4 lumber, or metal channel. Depth determines low-frequency effectiveness.
 - **Fill** -- Rigid mineral wool or fiberglass. Standard products:
-  - **Rockwool Safe'n'Sound** -- Readily available, NRC ~0.95 at 4" depth. Effective for mid/high absorption and moderate bass trapping.
+  - **Rockwool Safe'n'Sound** -- Sold in 3" (76 mm) and 6" (152 mm) batts, nominal density 2.5 pcf (40 kg/m^3). NRC 1.10 at 3" and 1.25 at 6" (ASTM C423). At 125 Hz the absorption coefficient is 0.44 for 3" but 1.38 for 6", so use the 6" batt where bass absorption matters.
   - **Rockwool ComfortBoard 80** -- Higher density (8 pcf / 128 kg/m^3). Better low-frequency performance.
   - **Owens Corning 703** -- Industry standard. 3 pcf (48 kg/m^3) density. NRC 1.0 at 4" depth. Excellent broadband absorber. More expensive than Rockwool alternatives.
   - **Owens Corning 705** -- Higher density (6 pcf / 96 kg/m^3). Better low-frequency performance than 703. Use for bass traps.

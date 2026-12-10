@@ -7,9 +7,14 @@
 import { z } from "zod";
 import { averageFrequencyResponses } from "../analysis/averaging.js";
 import type { RewClient } from "../rew/client.js";
-import { awaitMeasurementsCreatedBy, newestMeasurement, summarize } from "../rew/shared.js";
+import {
+  awaitMeasurementsCreatedBy,
+  measurementsCreatedBy,
+  readMergeWriteSettings,
+  summarize,
+} from "../rew/shared.js";
 import { SMOOTHING_VALUES } from "../rew/types.js";
-import { defineTool, measurementIdInput, rewMeasurementIdInput } from "../runtime/registry.js";
+import { defineTool, measurementIdInput, rewMeasurementIdInput, ADDITIVE, DESTRUCTIVE } from "../runtime/registry.js";
 
 async function runProcess(
   client: RewClient,
@@ -17,22 +22,25 @@ async function runProcess(
   measurements: string[],
   parameters: Record<string, unknown>,
 ) {
-  const result = await client.command("/measurements/process-measurements", {
-    processName,
-    measurementUUIDs: measurements,
-    parameters,
-  });
-  const created = await newestMeasurement(client);
+  // Identify new measurements by UUID diff: REW indices follow group order, so the highest index is not the newest.
+  const { result, created } = await measurementsCreatedBy(client, () =>
+    client.command("/measurements/process-measurements", {
+      processName,
+      measurementUUIDs: measurements,
+      parameters,
+    }),
+  );
   return {
     processName,
     result: result ?? "completed",
-    newestMeasurement: created !== null ? summarize(created) : null,
+    createdMeasurements: created.map(summarize),
   };
 }
 
 export const processTools = [
   defineTool({
     name: "average_measurements",
+    annotations: ADDITIVE,
     description:
       "Average 2+ measurements into a new measurement. Uses REW's native averaging for live REW measurements (default: 'Vector average'), or computes an offline average stored locally when all IDs are offline ingested.",
     inputSchema: {
@@ -87,8 +95,9 @@ export const processTools = [
   }),
   defineTool({
     name: "process_measurement",
+    annotations: DESTRUCTIVE,
     description:
-      "Run REW measurement processing: 'align_spl' (level-match in place), 'arithmetic' (A+B, A-B, A/B, 1/A...), 'smooth' (mutates measurement in place — prefer smoothing param on analyze_response instead), 'add_spl_offset' (mutates in place), 'align_ir' (Time align / Cross corr align / Remove IR delays — mutates timing), or 'generate_phase_version' (creates new minimum/excess phase measurement).",
+      "Run REW measurement processing: 'align_spl' (level-match in place), 'arithmetic' (A+B, A-B, A/B, 1/A...), 'smooth' (mutates measurement in place — prefer smoothing param on analyze_response instead), 'add_spl_offset' (mutates in place), 'align_ir' (Time align / Cross corr align / Remove IR delays — mutates timing), 'generate_phase_version' (creates new minimum/excess phase measurement), or 'set_ir_windows' (merge-update IR window & FDW settings from irWindowSettings; read them with measurement_data(action='ir_windows')).",
     inputSchema: {
       action: z.enum([
         "align_spl",
@@ -97,6 +106,7 @@ export const processTools = [
         "add_spl_offset",
         "align_ir",
         "generate_phase_version",
+        "set_ir_windows",
       ]),
       measurement: rewMeasurementIdInput.optional().describe("Single target measurement"),
       measurements: z.array(rewMeasurementIdInput).optional().describe("Multiple measurements for align_spl/align_ir"),
@@ -129,6 +139,10 @@ export const processTools = [
       hfTailSlopeDbPerOctave: z.number().max(0).optional(),
       frequencyWarping: z.boolean().default(false),
       replicateData: z.boolean().default(false),
+      irWindowSettings: z
+        .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+        .optional()
+        .describe("IR window fields to merge-update for action='set_ir_windows'"),
     },
     handler: async ({ client }, args) => {
       switch (args.action) {
@@ -217,6 +231,17 @@ export const processTools = [
             `${command} produced no measurement — source needs a valid impulse response`,
           );
           return { command, measurement: summarize(created[created.length - 1]) };
+        }
+        case "set_ir_windows": {
+          if (!args.measurement || !args.irWindowSettings) {
+            throw new Error("set_ir_windows requires 'measurement' and 'irWindowSettings'");
+          }
+          return readMergeWriteSettings(
+            client,
+            `/measurements/${encodeURIComponent(args.measurement)}/ir-windows`,
+            args.irWindowSettings,
+            "put",
+          );
         }
       }
     },

@@ -39,7 +39,7 @@ export function installFetchStub(routes: Record<string, RouteHandler>): {
     calls.push(call);
 
     const key = `${method} ${url.pathname}`;
-    const handler = routes[key] ?? routes[url.pathname];
+    const handler = routes[key] ?? routes[url.pathname] ?? routes["*"];
     if (!handler) {
       return new Response(`No stub for ${key}`, { status: 404, statusText: "Not Found" });
     }

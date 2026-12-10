@@ -4,9 +4,9 @@
 
 import { z } from "zod";
 import type { RewClient } from "../rew/client.js";
-import { newestMeasurement, resolveIndex, summarize } from "../rew/shared.js";
+import { measurementsCreatedBy, resolveIndex, summarize } from "../rew/shared.js";
 import { unknownSchema, wireNumberSchema } from "../rew/types.js";
-import { defineTool, rewMeasurementIdInput } from "../runtime/registry.js";
+import { defineTool, rewMeasurementIdInput, ADDITIVE, DESTRUCTIVE } from "../runtime/registry.js";
 
 const ALIGNMENT_ENDPOINTS = [
   "mode",
@@ -38,6 +38,7 @@ async function readState(client: RewClient): Promise<Record<string, unknown>> {
 export const alignmentTools = [
   defineTool({
     name: "align_measurements",
+    annotations: DESTRUCTIVE,
     description:
       "Phase-align measurement B (e.g. sub) to measurement A (e.g. mains) at crossover frequencyHz using REW's native alignment tool. Returns computed delayBMs (and equivalent phase degrees). Follow with create_aligned_sum.",
     inputSchema: {
@@ -78,20 +79,23 @@ export const alignmentTools = [
   }),
   defineTool({
     name: "create_aligned_sum",
+    annotations: ADDITIVE,
     description:
       "Create a new REW measurement containing the aligned sum of slots A and B with the current alignment tool settings.",
     inputSchema: {},
     handler: async ({ client }) => {
-      const result = await client.command("/alignment-tool/command", { command: "Aligned sum" });
-      const created = await newestMeasurement(client);
+      const { result, created } = await measurementsCreatedBy(client, () =>
+        client.command("/alignment-tool/command", { command: "Aligned sum" }),
+      );
       return {
         result: result ?? "completed",
-        newestMeasurement: created !== null ? summarize(created) : null,
+        createdMeasurements: created.map(summarize),
       };
     },
   }),
   defineTool({
     name: "alignment_tool",
+    annotations: DESTRUCTIVE,
     description:
       "Inspect, manually configure, or run a raw command on REW's alignment tool ('get_state', 'configure', or 'run_command').",
     inputSchema: {

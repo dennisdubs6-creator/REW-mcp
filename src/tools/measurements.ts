@@ -5,11 +5,12 @@
 import { z } from "zod";
 import { listMeasurements, measurementsCreatedBy, summarize } from "../rew/shared.js";
 import { measurementSummarySchema, unknownSchema } from "../rew/types.js";
-import { defineTool, measurementIdInput, rewMeasurementIdInput } from "../runtime/registry.js";
+import { defineTool, measurementIdInput, rewMeasurementIdInput, ADDITIVE, DESTRUCTIVE, READ_ONLY } from "../runtime/registry.js";
 
 export const measurementTools = [
   defineTool({
     name: "list_measurements",
+    annotations: READ_ONLY,
     description:
       "List all measurements currently loaded in REW (UUID, index, title, notes, date, range) plus any offline ingested measurements in this session.",
     inputSchema: {},
@@ -39,6 +40,7 @@ export const measurementTools = [
   }),
   defineTool({
     name: "get_measurement",
+    annotations: READ_ONLY,
     description:
       "Get full metadata summary for a REW measurement (or an offline ingested measurement).",
     inputSchema: { measurement: measurementIdInput },
@@ -66,6 +68,7 @@ export const measurementTools = [
   }),
   defineTool({
     name: "save_all_measurements",
+    annotations: DESTRUCTIVE,
     description:
       "Save every loaded REW measurement to a single .mdat file (overwrites existing file). Use forward slashes in path.",
     inputSchema: {
@@ -82,6 +85,7 @@ export const measurementTools = [
   }),
   defineTool({
     name: "load_measurement_files",
+    annotations: ADDITIVE,
     description:
       "Load one or more .mdat files into REW and return the measurements that appeared.",
     inputSchema: {
@@ -96,6 +100,7 @@ export const measurementTools = [
   }),
   defineTool({
     name: "manage_measurement",
+    annotations: DESTRUCTIVE,
     description:
       "Manage a single REW measurement: 'rename' (update title/notes), 'delete' (permanent, no undo), or 'get_commands' (list available REW commands for it).",
     inputSchema: {

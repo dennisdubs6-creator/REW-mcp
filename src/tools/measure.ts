@@ -7,7 +7,7 @@ import type { RewClient } from "../rew/client.js";
 import { awaitMeasurementsCreatedBy, summarize } from "../rew/shared.js";
 import { unknownSchema } from "../rew/types.js";
 import { whilePlaying } from "../runtime/in-flight.js";
-import { defineTool } from "../runtime/registry.js";
+import { defineTool, DESTRUCTIVE, READ_ONLY } from "../runtime/registry.js";
 
 async function readMeasureConfig(client: RewClient): Promise<Record<string, unknown>> {
   const read = (path: string) => client.get(path, unknownSchema);
@@ -70,6 +70,7 @@ const IMPEDANCE_COMMANDS = {
 export const measureTools = [
   defineTool({
     name: "run_sweep",
+    annotations: DESTRUCTIVE,
     description:
       "Configure and run a swept-sine SPL measurement (requires REW Pro license). Waits until a new measurement actually appears (handles REW's async 202 Accepted). In Sequential/Repeated mode, returns as soon as the first new measurement lands — call list_measurements if you need all channels.",
     inputSchema: {
@@ -126,6 +127,7 @@ export const measureTools = [
   }),
   defineTool({
     name: "get_measure_config",
+    annotations: READ_ONLY,
     description:
       "Read REW's measurement-session settings in one call: mode, repetitions, timing reference, playback mode, noise-floor capture, start delay, dither, sequential channels, ramp levels, and protection options.",
     inputSchema: {},
@@ -133,6 +135,7 @@ export const measureTools = [
   }),
   defineTool({
     name: "configure_measurement",
+    annotations: DESTRUCTIVE,
     description:
       "Configure REW measurement session settings (mode, repetitions, timing reference, playback, start delay, dither, sequential channels, ramp levels). Returns updated config. Requires REW Pro.",
     inputSchema: {
@@ -181,6 +184,7 @@ export const measureTools = [
   }),
   defineTool({
     name: "set_measurement_protection",
+    annotations: DESTRUCTIVE,
     description:
       "Update REW measurement protection options (clippingAbort, splLimitAbort, dBSPLLimit, warnings). Merges over current options. Requires REW Pro.",
     inputSchema: {
@@ -208,6 +212,7 @@ export const measureTools = [
   }),
   defineTool({
     name: "measure_impedance",
+    annotations: DESTRUCTIVE,
     description:
       "Run an impedance sweep ('measure') or jig calibration step ('open-cal', 'short-cal', 'ref-cal'). Requires REW Pro.",
     inputSchema: {

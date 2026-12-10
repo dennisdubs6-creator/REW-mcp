@@ -205,7 +205,7 @@ export function diagnoseRoom(input: {
         q_factor: f.q_factor,
         eq_correctable: false,
         diagnosis: `${f.deviation_db} dB null at ${f.frequency_hz} Hz${f.q_factor ? ` (Q ${f.q_factor})` : ""} is consistent with Speaker Boundary Interference (SBIR) from a boundary ~${quarterWaveM} m from the speaker's acoustic centre.`,
-        recommended_fix: `Move monitors closer to the front wall (pushes cancellation higher where absorption works) or further away (>1.5 m), or place thick broadband absorption directly behind the speaker. EQ cannot fix SBIR cancellation.`,
+        recommended_fix: `Move the speaker much closer to the boundary (raises the null frequency) or flush-mount it. Moving it farther lowers the null frequency (≈57 Hz at 1.5 m, still in band) but makes it shallower because the reflection travels farther. Thick broadband absorption on the boundary also weakens the reflection. EQ cannot fix SBIR cancellation.`,
       });
     } else {
       issues.push({

@@ -17,8 +17,15 @@ export class MeasurementStore {
   private readonly items = new Map<string, StoredMeasurement>();
   private counter = 0;
 
+  /** Stores a new measurement. Never replaces one: a taken custom ID is rejected, auto IDs skip taken ones. */
   save(measurement: Omit<StoredMeasurement, "id"> & { id?: string }): StoredMeasurement {
-    const id = measurement.id ?? `local_${++this.counter}`;
+    if (measurement.id !== undefined && this.items.has(measurement.id)) {
+      throw new Error(
+        `Offline measurement ID '${measurement.id}' already exists. Choose another ID or omit it to auto-assign one.`,
+      );
+    }
+    let id = measurement.id;
+    while (id === undefined || this.items.has(id)) id = `local_${++this.counter}`;
     const stored: StoredMeasurement = { ...measurement, id };
     this.items.set(id, stored);
     return stored;

@@ -6,7 +6,6 @@
 import { z } from "zod";
 import { decimateLog, summarizeSpectrum } from "../analysis/spectrum.js";
 import { decodeFloats } from "../rew/codec.js";
-import { readMergeWriteSettings } from "../rew/shared.js";
 import {
   distortionSchema,
   impulseResponseOrMessageSchema,
@@ -14,9 +13,10 @@ import {
   rt60Schema,
   SMOOTHING_VALUES,
   spectrumSchema,
+  unknownSchema,
 } from "../rew/types.js";
 import { resolveFrequencyResponse } from "../store/measurement-store.js";
-import { defineTool, measurementIdInput, rewMeasurementIdInput } from "../runtime/registry.js";
+import { defineTool, measurementIdInput, rewMeasurementIdInput, ADDITIVE, READ_ONLY } from "../runtime/registry.js";
 
 const groupDelayOrMessageSchema = z.union([spectrumSchema, noDataMessageSchema]);
 
@@ -30,6 +30,7 @@ const smoothingInput = z
 export const dataTools = [
   defineTool({
     name: "get_frequency_response",
+    annotations: READ_ONLY,
     description:
       "Get a measurement's frequency response as a log-spaced decimated curve plus summary statistics (works on live REW UUIDs or offline ingested IDs). For peak/null detection and diagnosis prefer analyze_response or analyze_room.",
     inputSchema: {
@@ -56,6 +57,7 @@ export const dataTools = [
   }),
   defineTool({
     name: "get_rt60",
+    annotations: ADDITIVE,
     description:
       "Generate and read REW's native ISO 3382 RT60 parameters (EDT, T20, T30, Topt) per octave ('1') or one-third-octave ('3') band. Preferred over waterfall estimation.",
     inputSchema: {
@@ -83,6 +85,7 @@ export const dataTools = [
   }),
   defineTool({
     name: "get_impulse_response",
+    annotations: READ_ONLY,
     description:
       "Read a REW measurement's impulse response metadata and peak sample. For reflections and clarity analysis use analyze_impulse; for local ISO 3382 decay use analyze_decay.",
     inputSchema: {
@@ -118,18 +121,19 @@ export const dataTools = [
   }),
   defineTool({
     name: "measurement_data",
+    annotations: READ_ONLY,
     description:
-      "Read or configure additional native REW measurement data: 'distortion' (THD/harmonics table), 'group_delay' (log-decimated seconds vs Hz), or 'ir_windows' (read or merge-update IR window & FDW settings).",
+      "Read additional native REW measurement data: 'distortion' (THD/harmonics table), 'group_delay' (log-decimated seconds vs Hz), or 'ir_windows' (current IR window & FDW settings). Read-only; change IR windows with process_measurement(action='set_ir_windows').",
     inputSchema: {
       action: z.enum(["distortion", "group_delay", "ir_windows"]),
       measurement: rewMeasurementIdInput,
       ppo: z.number().int().min(1).max(48).default(3).describe("Points per octave for distortion"),
       unit: z.string().optional().describe("Distortion unit, e.g. 'percent' or 'dBr'"),
       maxPoints: z.number().int().min(10).max(500).default(120).describe("Max points for group_delay"),
-      settings: z
-        .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-        .optional()
-        .describe("Window fields to update for action='ir_windows' (omit to read)"),
+    },
+    removedArgs: {
+      settings:
+        "measurement_data no longer writes IR windows, so 'settings' was not applied. Use process_measurement(action='set_ir_windows', measurement, irWindowSettings).",
     },
     handler: async ({ client }, args) => {
       const id = encodeURIComponent(args.measurement);
@@ -156,7 +160,7 @@ export const dataTools = [
           points: decimateLog(gd.freqsHz, gd.magDb, args.maxPoints),
         };
       }
-      return readMergeWriteSettings(client, `/measurements/${id}/ir-windows`, args.settings, "put");
+      return client.get(`/measurements/${id}/ir-windows`, unknownSchema);
     },
   }),
 ];

@@ -1,6 +1,6 @@
 {
   "name": "dubs-rew-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Unified Room EQ Wizard (REW) MCP server combining live-verified REW 5.40+ HTTP API control with ISO 3382 acoustic analysis, plain-language room diagnosis, and iterative placement optimization.",
   "type": "module",
   "bin": {
