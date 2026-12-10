@@ -29,6 +29,13 @@ export interface GlmComparisonResult {
     likely_mechanism: string;
     physical_fix: string;
   }>;
+  /** Nulls found only after DSP: no pre-DSP baseline exists to compare against. */
+  new_nulls_after_dsp: Array<{
+    frequency_hz: number;
+    post_deviation_db: number;
+    q_factor: number | null;
+    likely_cause: string;
+  }>;
   remaining_peaks: Array<{
     frequency_hz: number;
     deviation_db: number;
@@ -75,25 +82,37 @@ export function interpretGlmComparison(
   }
   peaksTamed.sort((a, b) => b.reduction_db - a.reduction_db);
 
-  // Nulls present both pre and post (DSP cannot fill acoustic cancellation nulls)
+  // Nulls present both pre and post (DSP cannot fill acoustic cancellation nulls).
+  // A post-only null has no baseline, so it is reported separately, never as persistent.
   const persistentNulls: GlmComparisonResult["persistent_nulls_unfixable_by_dsp"] = [];
+  const newNulls: GlmComparisonResult["new_nulls_after_dsp"] = [];
   for (const postNull of postFeatures.nulls) {
     if (Math.abs(postNull.deviation_db) < 4.5) continue;
     const matchedPre = preFeatures.nulls.find(
       (n) => Math.abs(Math.log2(n.frequency_hz / postNull.frequency_hz)) <= 1 / 10,
     );
+    if (!matchedPre) {
+      newNulls.push({
+        frequency_hz: postNull.frequency_hz,
+        post_deviation_db: postNull.deviation_db,
+        q_factor: postNull.q_factor,
+        likely_cause:
+          "Not present before DSP: check that both measurements used the same mic position, then check whether a DSP filter (e.g. a crossover or notch) created it.",
+      });
+      continue;
+    }
     const quarterWaveM = round(SPEED_OF_SOUND / (4 * postNull.frequency_hz), 2);
     const isSbirBand = postNull.frequency_hz >= 60 && postNull.frequency_hz <= 350;
     persistentNulls.push({
       frequency_hz: postNull.frequency_hz,
-      pre_deviation_db: matchedPre ? matchedPre.deviation_db : postNull.deviation_db,
+      pre_deviation_db: matchedPre.deviation_db,
       post_deviation_db: postNull.deviation_db,
       q_factor: postNull.q_factor,
       likely_mechanism: isSbirBand
         ? `SBIR boundary cancellation (quarter-wavelength ≈ ${quarterWaveM} m) or room-mode pressure null`
         : "Room-mode null or acoustic cancellation",
       physical_fix: isSbirBand
-        ? `Move speaker closer to (flush) or further from the boundary at ~${quarterWaveM} m, or add thick porous absorption behind the monitor. ${dspSystem} correctly refuses to boost into this null.`
+        ? `Move speaker closer to (flush) or further from the boundary at ~${quarterWaveM} m, or add thick porous absorption behind the monitor. Do not boost this null with EQ: filling it costs as much headroom as it is deep and fails at nearby seats.`
         : `Reposition listening position or subwoofer / add broadband bass trapping. Do not attempt to boost this null with EQ.`,
     });
   }
@@ -119,6 +138,12 @@ export function interpretGlmComparison(
       `Top physical problem DSP cannot fix: ${worst.post_deviation_db} dB null at ${worst.frequency_hz} Hz. ${worst.physical_fix}`,
     );
   }
+  if (newNulls.length > 0) {
+    newNulls.sort((a, b) => a.post_deviation_db - b.post_deviation_db);
+    recommendations.push(
+      `${newNulls.length} null(s) appear only after ${dspSystem} (deepest: ${newNulls[0].post_deviation_db} dB at ${newNulls[0].frequency_hz} Hz). ${newNulls[0].likely_cause}`,
+    );
+  }
   if (remainingPeaks.length > 0) {
     recommendations.push(
       `${remainingPeaks.length} peak(s) ≥ 4 dB remain after ${dspSystem} (largest: +${remainingPeaks[0].deviation_db} dB at ${remainingPeaks[0].frequency_hz} Hz) — check filter headroom or room placement before re-calibrating.`,
@@ -126,7 +151,7 @@ export function interpretGlmComparison(
   }
   if (recommendations.length === 0) {
     recommendations.push(
-      `Post-${dspSystem} response has no major remaining peaks or persistent nulls above threshold.`,
+      `Post-${dspSystem} response has no major remaining peaks, persistent nulls or new nulls above threshold.`,
     );
   }
 
@@ -140,6 +165,7 @@ export function interpretGlmComparison(
     },
     peaks_tamed: peaksTamed,
     persistent_nulls_unfixable_by_dsp: persistentNulls,
+    new_nulls_after_dsp: newNulls,
     remaining_peaks: remainingPeaks,
     recommendations,
   };

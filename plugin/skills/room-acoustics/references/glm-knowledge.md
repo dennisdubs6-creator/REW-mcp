@@ -6,7 +6,14 @@ Genelec GLM (Genelec Loudspeaker Manager) is a room calibration system for Genel
 
 GLM addresses four domains:
 
-- **Magnitude (frequency response)** -- Applies parametric cut filters to reduce peaks caused by room modes, boundary reinforcement, and speaker-room interaction. GLM uses cut-only correction; it never boosts. This is a deliberate design choice: boosting at null frequencies wastes headroom and increases distortion without producing useful output at the listening position.
+- **Magnitude (frequency response)** -- Sets shelving and notch filters in each monitor's DSP to correct the in-room response. Whether it can boost depends on the GLM version and the monitor model:
+  - **GLM 4.1 and later (AutoCal 2)** can boost. Three filters accept positive gain: Low Shelf 1+, High Shelf 1+ and Notch 1+. AutoCal 2 uses them, typically for a broad, low-Q dip between 100 and 300 Hz.
+  - Positive Low Shelf 1+ and Notch 1+ gain works only on compatible SAM models (8320A, 8330A, 8340A, 8350A, 8331A, 8341A, 8351B, 8361A, 1032C, S360A, 8430A and later). It never works on subwoofers or on older models such as the 8351A, 8240A--8260A and 1237A/1238A.
+  - Genelec does not publish the maximum boost, only that it is limited per model.
+  - **Before 4.1**, High Shelf 1 could already take positive gain. No Genelec document says whether AutoCal 1 ever set a positive gain.
+  - Genelec still advises against boosting narrow dips: they cost headroom, depend on the listening position, and cause ringing.
+  
+  So a post-GLM curve may be higher than the pre-GLM curve at some frequencies. Check both with `get_frequency_response` before calling a change a cut.
 - **Phase alignment** -- Aligns phase between speakers in a multi-speaker system, particularly at subwoofer crossover frequencies. Ensures coherent summation at the crossover point.
 - **Delay compensation** -- Compensates for differences in speaker-to-listener distance. Aligns the arrival time of all speakers so the acoustic image is centered at the listening position.
 - **Level matching** -- Normalizes output levels across all speakers in the system. Accounts for distance differences and individual speaker sensitivity variations.
@@ -17,9 +24,9 @@ GLM addresses four domains:
 
 Understand these fundamental limitations before interpreting GLM results. The `interpret_glm` and `analyze_room` tools separate DSP-addressable peaks (`eq_correctable: true` / `peaks_tamed`) from physical cancellations (`eq_correctable: false` / `persistent_nulls_unfixable_by_dsp`) based on these physics:
 
-**Room modes below the Schroeder frequency** -- GLM can reduce the peaks of room modes (cut the resonance), but the underlying standing wave pattern remains. The null points of room modes are completely beyond GLM's reach. At frequencies where the room naturally cancels the sound, no amount of electronic correction can produce output. GLM's cut-only approach means it can tame the peaks but the modal pattern (peaks AND nulls) persists.
+**Room modes below the Schroeder frequency** -- GLM can reduce the peaks of room modes (cut the resonance), but the underlying standing wave pattern remains. The null points of room modes are completely beyond GLM's reach. At frequencies where the room naturally cancels the sound, no amount of electronic correction can produce output. Cutting a modal peak tames it, but the modal pattern (peaks AND nulls) persists.
 
-**SBIR nulls** -- Quarter-wavelength cancellation from boundary reflections creates nulls that are acoustic in nature. The direct sound and reflected sound destructively interfere at the listening position. GLM cannot boost to fill these nulls, and even if it could, the cancellation would simply consume the additional output. Both `analyze_room` (`category: "sbir_null"`, `eq_correctable: false`) and `interpret_glm` (`persistent_nulls_unfixable_by_dsp`) flag these as physical-only fixes.
+**SBIR nulls** -- Quarter-wavelength cancellation from boundary reflections creates nulls that are acoustic in nature. The direct sound and reflected sound destructively interfere at the listening position. Even where GLM 4.1+ can boost, an EQ boost raises the direct and the reflected sound equally, so the cancellation stays as deep relative to the input. Filling it takes as much extra output as the null is deep, the loudspeaker may not have that headroom without heavy distortion, and the correction is position-sensitive, so it will probably fail at a neighbouring seat. Do not expect calibration to fill an SBIR null. Both `analyze_room` (`category: "sbir_null"`, `eq_correctable: false`) and `interpret_glm` (`persistent_nulls_unfixable_by_dsp`) flag these as physical-only fixes.
 
 **Reflections** -- GLM operates on the steady-state frequency response. It cannot selectively remove individual reflections from the impulse response. Early reflections that cause comb filtering, imaging degradation, and coloration remain unchanged after GLM calibration. The reflection pattern is determined by room geometry and surface properties -- only physical treatment (absorption, diffusion) addresses reflections.
 
@@ -62,26 +69,27 @@ After GLM calibration, verify the result with REW:
 
 ### What `interpret_glm` Reports
 
-The `interpret_glm` tool compares pre- and post-calibration curves and groups findings into:
+The `interpret_glm` tool compares pre- and post-calibration curves (live REW curves are requested at 1/12-octave smoothing). It detects peaks and nulls at 3 dB or more from the ±1-octave median baseline, then applies stricter thresholds per group:
 
-- **`peaks_tamed`** -- Pre-existing peaks (>=4 dB) that GLM cut by at least 2 dB, reporting `pre_deviation_db`, `post_deviation_db`, and `reduction_db`. Typical for moderate modal peaks where GLM's parametric cut filters work as designed.
-- **`remaining_peaks`** -- Peaks still present post-calibration that may be outside GLM's correction range, wider than available filters, or caused by boundary reinforcement.
-- **`persistent_nulls_unfixable_by_dsp`** -- Nulls present both pre- and post-calibration (with `q_factor`, `likely_mechanism`, and `physical_fix`).
+- **`peaks_tamed`** -- Pre-calibration peaks of 4 dB or more that shrank by at least 2 dB, matched within 1/12 octave, reporting `pre_deviation_db`, `post_deviation_db`, and `reduction_db`. If no post-calibration peak of 3 dB or more remains at that frequency, `post_deviation_db` is reported as 0, so `reduction_db` can overstate the cut by up to 3 dB.
+- **`remaining_peaks`** -- Post-calibration peaks of 4 dB or more, whether or not they existed before. Peaks between 3 and 4 dB are never listed, here or in `peaks_tamed`.
+- **`persistent_nulls_unfixable_by_dsp`** -- Post-calibration nulls of 4.5 dB or more that also appear before calibration within 1/10 octave (with `pre_deviation_db`, `post_deviation_db`, `q_factor`, `likely_mechanism`, and `physical_fix`).
+- **`new_nulls_after_dsp`** -- Post-calibration nulls of 4.5 dB or more with no pre-calibration null within 1/10 octave. They carry no pre value. First confirm both measurements used the same mic position; if they did, check whether a calibration filter (crossover or notch) created the null.
 
 ### What "Physics Limitation" Means
 
 Issues reported under `persistent_nulls_unfixable_by_dsp` (and `eq_correctable: false` in `analyze_room`):
 
-- **Deep nulls (>10 dB)** -- These are acoustic cancellations. GLM correctly leaves them alone rather than wasting headroom trying to boost into a null. The recommended action is repositioning (move the speaker or the listening position to shift the null frequency away from critical content).
+- **Deep nulls (>10 dB)** -- These are acoustic cancellations. A deep null still present after calibration was not filled by DSP, and boosting it with EQ costs headroom and fails at neighbouring seats. The recommended action is repositioning (move the speaker or the listening position to shift the null frequency away from critical content).
 - **SBIR nulls** -- Identified by narrow Q factor and frequency consistent with a quarter-wavelength boundary distance. Moving the speaker relative to the boundary is the only real solution. See the treatment guide for placement strategies.
 - **Persistent room modes** -- The peak may be reduced, but the null side of the mode pattern remains. Bass trapping reduces mode energy overall; repositioning changes which modes are excited at the listening position.
 
-### Overcorrection Indicators
+### Overcorrection Checks (manual)
 
-The analysis engine detects two overcorrection patterns:
+No tool detects overcorrection. Run these two checks by hand after `interpret_glm`:
 
-- **Unnaturally flat sub-bass** (<2 dB variance below 40 Hz) -- May indicate GLM has over-corrected, producing a response that sounds thin or lifeless in the deep bass. Some natural variation below 40 Hz is expected and even preferred.
-- **Null revelation** -- When GLM cuts surrounding peaks, pre-existing nulls appear relatively deeper because the surrounding level has been reduced. This is expected behavior, not a GLM error, but it can make the response look worse in narrow bands even though the overall response is improved.
+- **Whole-band bass cut** -- Run `compare_measurements(measurementA=<pre>, measurementB=<post>)` and read the `sub-bass` (20--60 Hz) and `bass` (60--250 Hz) entries in `band_comparisons`. If `mean_shape_diff_db` is more than about +3 dB (A louder) but `peaks_tamed` lists no peak in that band, the calibration lowered the whole band rather than a resonance. Report it and ask the user how the bass sounds; do not call it an error from the curve alone.
+- **Null that only looks deeper** -- Peak and null depths are measured against the ±1-octave median of the same curve. When calibration cuts a nearby peak, that median drops, so a `persistent_nulls_unfixable_by_dsp` entry can show a larger `post_deviation_db` than `pre_deviation_db` without the null itself changing. If a `peaks_tamed` entry lies within one octave, compare the absolute level at the null frequency in both curves (`get_frequency_response`) before reporting that the null got worse.
 
 ## When to Re-Run GLM
 
@@ -95,7 +103,7 @@ Re-run GLM calibration after:
 Do **not** re-run GLM:
 - Before making physical changes (measure first, change, then recalibrate)
 - To "fix" a problem identified in measurements without first addressing the physical cause
-- Repeatedly without changing anything -- GLM is deterministic; running it twice on the same physical setup produces the same result
+- Repeatedly without changing anything, hoping for a better result -- Genelec documents no run-to-run tolerance. Small level and time-of-flight differences between runs come from microphone placement; for a symmetric stereo pair Genelec suggests zeroing very small corrections. To check that a calibration is still valid, rerun AutoCal on a copy of the setup file and compare the two (GLM 3, 4 and 5 manuals). GLM 4/5 Cloud AutoCal 2 always runs Genelec's newest algorithm, so a rerun is not guaranteed to use the same algorithm as the original calibration.
 
 ## Common GLM Mistakes
 

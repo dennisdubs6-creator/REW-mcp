@@ -2,11 +2,12 @@
  * REW status, diagnostics, application lifecycle, and universal command escape hatch.
  */
 
+import { SERVER_VERSION } from "../version.js";
 import { z } from "zod";
 import type { RewClient } from "../rew/client.js";
 import { listMeasurements } from "../rew/shared.js";
 import { unknownSchema } from "../rew/types.js";
-import { defineTool, rewMeasurementIdInput } from "../runtime/registry.js";
+import { defineTool, rewMeasurementIdInput, DESTRUCTIVE, READ_ONLY } from "../runtime/registry.js";
 
 async function readDiagnostics(client: RewClient) {
   const read = (path: string) => client.get(path, unknownSchema);
@@ -34,6 +35,7 @@ const COMMAND_AREAS = {
 export const statusTools = [
   defineTool({
     name: "status",
+    annotations: READ_ONLY,
     description:
       "Check the REW API connection and report application state: reachability, measurement count, offline ingested count, and any logged REW errors or warnings. Run this first if other tools fail.",
     inputSchema: {},
@@ -46,6 +48,7 @@ export const statusTools = [
       ]);
       return {
         connected: true,
+        serverVersion: SERVER_VERSION,
         apiUrl: client.baseUrl,
         measurementCount: measurements.length,
         offlineMeasurementCount: store.list().length,
@@ -56,6 +59,7 @@ export const statusTools = [
   }),
   defineTool({
     name: "get_diagnostics",
+    annotations: READ_ONLY,
     description:
       "Read REW's diagnostics: last error/warning, full logs, inhibitGraphUpdates, and apiLogging flags.",
     inputSchema: {},
@@ -63,6 +67,7 @@ export const statusTools = [
   }),
   defineTool({
     name: "clear_command_in_progress",
+    annotations: DESTRUCTIVE,
     description:
       "Clear REW's internal 'command in progress' lock — recovery for a wedged REW command.",
     inputSchema: {},
@@ -75,6 +80,7 @@ export const statusTools = [
   }),
   defineTool({
     name: "application",
+    annotations: DESTRUCTIVE,
     description:
       "Application-level utilities: list_commands (discover raw REW commands for an area), configure (set inhibitGraphUpdates and/or apiLogging), or shutdown (close REW; requires confirm=true).",
     inputSchema: {
@@ -135,6 +141,7 @@ export const statusTools = [
   }),
   defineTool({
     name: "run_rew_command",
+    annotations: DESTRUCTIVE,
     description:
       "Universal escape hatch to run any REW command on an endpoint area (application, measurements, measure, generator, measurement, eq). Discover command names with application(action='list_commands') or manage_measurement(action='get_commands').",
     inputSchema: {

@@ -1,6 +1,6 @@
 ---
 name: room-acoustics
-description: This skill should be used when the user asks about "room acoustics", "room modes", "standing waves", "bass traps", "acoustic treatment", "speaker placement", "listening position", "SBIR", "speaker boundary interference", "reflection points", "RT60", "decay time", "frequency response problems", "frequency null", "bass peak", "room correction", "GLM calibration", "Genelec GLM", "speaker calibration", "target curve", "Schroeder frequency", or when the user describes problems like "my bass sounds boomy", "there is a dip in my frequency response", "how should I treat my room", or discusses REW measurement data showing acoustic anomalies. Provides room acoustics domain knowledge for interpreting REW measurements and making treatment and placement decisions.
+description: Room acoustics knowledge for reading REW measurements and deciding fixes. Covers room modes, SBIR and boundary nulls, early reflections, decay and RT60, Schroeder frequency, target and house curves, room EQ with REW Auto-EQ, Genelec GLM calibration results, and acoustic treatment (bass traps, absorbers, diffusers). Use when the user asks why a measured or heard response has peaks, nulls, boomy bass or long decay; where to put speakers, the listening position or treatment; how to EQ a room; or how to judge a calibration. Not for soundproofing or noise isolation, mixing or mastering, gear buying advice, or installing and operating REW without an acoustics question.
 ---
 
 # Room Acoustics Domain Knowledge
@@ -63,7 +63,12 @@ SBIR nulls are particularly problematic because:
 
 ### Resolution
 
-Move the speaker closer to or farther from the boundary. Flush-mounting (soffit mounting) eliminates the rear wall SBIR entirely by removing the path length difference. When flush mounting is not possible, place speakers either very close (<0.15 m) to push the null above the crossover frequency, or far enough away (>1.5 m) to push it below the subwoofer's operating range.
+Flush-mounting (soffit mounting) removes the rear-wall reflection path, so the rear-wall SBIR null goes away. Otherwise, moving the speaker changes two things:
+
+- **Null frequency** follows `f_null = c / (4 * d)`. Very close placement (d = 0.15 m) moves it up to ~570 Hz. Moving out to 1.5 m only lowers it to ~57 Hz, which is still inside the working range of both full-range monitors and subwoofers. Distance does not move the null out of band.
+- **Null depth** depends on how close in level the reflection is to the direct sound. For a listener `r` metres in front of the speaker, the reflection travels about `r + 2d`, so with a rigid wall and an omnidirectional source the null depth is about `20 * log10(1 - r / (r + 2d))`. At r = 1.5 m: d = 0.3 m gives about -11 dB, d = 0.6 m about -7 dB, d = 1.5 m about -3.5 dB. The benefit of a large distance is a shallower null, not a lower one. Absorption on the boundary weakens the reflection further.
+
+Verify any move with `analyze_room` before and after: the `sbir_null` entry in `prioritized_issues` should move closer to 0 dB. `magnitude_db` is negative for nulls, so a shallower null has a larger value (for example −12 dB becomes −5 dB), or the entry disappears.
 
 ## Reflection Points
 
@@ -134,6 +139,19 @@ The high-frequency rolloff accounts for:
 - Listener preference (research consistently shows slight HF rolloff is preferred)
 
 When evaluating measurements against a target, use `compare_to_target` with `target: "studio_monitor"`, `"bk_house"`, or `"harman"` (or `"custom"` with `customPoints`). Deviations exceeding 6 dB from the chosen target in any frequency band warrant investigation.
+
+## EQ Workflow (REW Auto-EQ)
+
+Use EQ for peaks, not nulls. Each step names the tool.
+
+1. **Snapshot first.** `auto_eq`, `eq_match_target_settings`, `eq_room_curve_settings`, `house_curve` and `set_eq_filters` overwrite REW state: the global match, room-curve and house-curve settings, plus the measurement's equaliser, target settings, target level and filters. Save all of it with `eq_state(action='get')` before changing anything.
+2. **Find the nulls.** Run `analyze_response` with `maxFeatures: 0` (the default keeps only the 24 largest peaks and nulls) and note every `nulls` `frequency_hz`. These are the frequencies that must never get boost.
+3. **Choose the target.** `house_curve(action='get')` shows whether a global house curve file is loaded (an empty `path` means none). `eq_room_curve_settings` reads the LF rise and HF fall REW adds to the target when `addRoomCurve` is true. The target shape is set through `auto_eq` `shape`. Use Full range for full-range speakers, Bass limited for speakers with a high-pass, and Subwoofer for subwoofers.
+4. **Set boost limits.** Call `eq_match_target_settings` and set `startFrequency` and `endFrequency` to the range you want to correct (modal region, e.g. 20 to 250 Hz). For cut-only EQ set both `individualMaxBoostdB` and `overallMaxBoostdB` to 0: the overall limit only caps the combined response, so on its own it still allows single filters to boost. If the user wants boost, keep `individualMaxBoostdB` at 3 dB or less.
+5. **Run `auto_eq` with an explicit `targetLevelDb`.** If you omit it, REW calculates the target level over the whole match range. That level can sit above the bass. With cut-only EQ the result is then zero filters, and REW warns "No filters required". Set the target level to the mean level of the band you are correcting, taken from the `bands` `mean_db` of `analyze_response`.
+6. **Check the predicted response.** `get_predicted_response` summarises the response with the current filters. Peaks inside the match range should be smaller. Nulls stay where they were, because EQ does not fill them.
+7. **Read the filters back.** `get_eq_filters` returns each filter's `type`, `frequency`, `gaindB` and `q`. For every filter with positive `gaindB`, compute its band as `frequency` ± `frequency`/(2·`q`). If that band covers a null from step 2, set the filter's `gaindB` to 0 or its `type` to None with `set_eq_filters`.
+8. **Restore or keep.** Unless the user wants to keep the EQ, pass the step 1 snapshot to `eq_state(action='restore', state=...)`. It writes everything back, reads it again, and reports `restored` and any `mismatches`. Tell the user if `mismatches` is not empty.
 
 ## Quick Reference: Common Problem Frequencies and Likely Causes
 

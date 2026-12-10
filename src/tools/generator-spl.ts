@@ -9,7 +9,7 @@ import { z } from "zod";
 import { readMergeWriteSettings } from "../rew/shared.js";
 import { splValuesSchema, unknownSchema } from "../rew/types.js";
 import { registerSoundStop, unregisterSoundStop } from "../runtime/in-flight.js";
-import { defineTool } from "../runtime/registry.js";
+import { defineTool, DESTRUCTIVE } from "../runtime/registry.js";
 
 const meterNumber = z
   .number()
@@ -22,6 +22,7 @@ const meterNumber = z
 export const generatorSplTools = [
   defineTool({
     name: "generator",
+    annotations: DESTRUCTIVE,
     description:
       "Control REW's signal generator: configure signal/level/frequency/polarity, start or stop playback, list available signals ('listSignals: true'), or read/update playback protection ('protection'). Active playback is automatically stopped on MCP server shutdown.",
     inputSchema: {
@@ -91,6 +92,7 @@ export const generatorSplTools = [
   }),
   defineTool({
     name: "read_spl",
+    annotations: DESTRUCTIVE,
     description:
       "Read sound pressure level from a REW SPL meter (SPL, Leq, SEL). Verifies REW accepted the requested weighting and reports no_spl_reading honestly when the meter returns null or REW's -180 dB stopped sentinel.",
     inputSchema: {
@@ -153,6 +155,7 @@ export const generatorSplTools = [
   }),
   defineTool({
     name: "spl_meter_config",
+    annotations: DESTRUCTIVE,
     description:
       "Read or update a REW SPL meter's configuration (showSPL, showLeq, showSEL, weightings, filter, highPassActive, rollingLeq).",
     inputSchema: {

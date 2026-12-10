@@ -6,7 +6,7 @@
 import { z } from "zod";
 import type { RewClient } from "../rew/client.js";
 import { unknownSchema, wireNumberSchema } from "../rew/types.js";
-import { defineTool } from "../runtime/registry.js";
+import { defineTool, ADDITIVE, DESTRUCTIVE, READ_ONLY } from "../runtime/registry.js";
 
 const inputCalSchema = z.looseObject({
   calDataAllInputs: z.looseObject({}).optional(),
@@ -45,6 +45,7 @@ async function readAudioConfig(client: RewClient): Promise<Record<string, unknow
 export const audioTools = [
   defineTool({
     name: "get_audio_config",
+    annotations: READ_ONLY,
     description:
       "Read REW's audio setup in one preflight call: driver, sample rate, input/output device and channel, and input/output calibration files. An empty inputCal.calDataAllInputs.calFilePath means no mic calibration is loaded.",
     inputSchema: {},
@@ -52,6 +53,7 @@ export const audioTools = [
   }),
   defineTool({
     name: "configure_audio",
+    annotations: DESTRUCTIVE,
     description:
       "Set REW's audio driver, sample rate, and (under Java driver) input/output device and channel. Returns the resulting audio config.",
     inputSchema: {
@@ -105,6 +107,7 @@ export const audioTools = [
   }),
   defineTool({
     name: "set_input_calibration",
+    annotations: DESTRUCTIVE,
     description:
       "Load or clear the microphone calibration file for the current input. Omit dBFSAt94dBSPL for USB mics (UMIK etc.) where REW derives sensitivity from the cal file.",
     inputSchema: {
@@ -135,6 +138,7 @@ export const audioTools = [
   }),
   defineTool({
     name: "input_levels",
+    annotations: ADDITIVE,
     description:
       "Monitor live microphone input levels (dBFS RMS & peak per channel). Use 'start', then 'read', then 'stop'. Peak near 0 dBFS means clipping.",
     inputSchema: {

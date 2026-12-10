@@ -173,13 +173,6 @@ export async function awaitMeasurementsCreatedBy<T>(
   }
 }
 
-export async function newestMeasurement(
-  client: RewClient,
-): Promise<IndexedMeasurement | null> {
-  const all = await listMeasurements(client);
-  return all.length > 0 ? all[all.length - 1] : null;
-}
-
 export function summarize(m: IndexedMeasurement): Record<string, unknown> {
   return {
     uuid: m.uuid,

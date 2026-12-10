@@ -14,7 +14,7 @@ import {
 } from "../analysis/room-modes.js";
 import { SMOOTHING_VALUES } from "../rew/types.js";
 import { resolveFrequencyResponse } from "../store/measurement-store.js";
-import { defineTool, measurementIdInput } from "../runtime/registry.js";
+import { defineTool, measurementIdInput, READ_ONLY } from "../runtime/registry.js";
 
 const smoothingInput = z
   .enum(SMOOTHING_VALUES)
@@ -32,6 +32,7 @@ function parseSmoothingFraction(smoothing: string | undefined): number {
 export const analyzeTools = [
   defineTool({
     name: "analyze_response",
+    annotations: READ_ONLY,
     description:
       "Analyze a measurement's frequency response: per-band statistics, median-baseline peaks & nulls with real Q factors (no 20–24 Hz low-edge artifact, no 1/3-oct axial merging, explicit truncation reporting). Works on live REW UUIDs/indices or offline ingested IDs.",
     inputSchema: {
@@ -74,6 +75,7 @@ export const analyzeTools = [
   }),
   defineTool({
     name: "compare_measurements",
+    annotations: READ_ONLY,
     description:
       "Compare two measurements as a difference curve (A − B; positive means A is louder). Separates broadband level offset from frequency-dependent shape changes, locates every distinct changed feature, handles mismatched frequency ranges cleanly, and gives a repeatability-aware verdict. Works on live REW UUIDs or offline IDs.",
     inputSchema: {
@@ -109,6 +111,7 @@ export const analyzeTools = [
   }),
   defineTool({
     name: "room_mode_analysis",
+    annotations: READ_ONLY,
     description:
       "Predict ALL rectangular room modes (axial, tangential, oblique — strictly in metres), compute the Schroeder frequency from measured RT60 (never guesses 0.3 s), and optionally correlate measured low-frequency features strictly below the Schroeder frequency.",
     inputSchema: {

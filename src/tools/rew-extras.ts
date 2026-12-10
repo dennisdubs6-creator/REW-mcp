@@ -22,7 +22,7 @@ import {
   unknownSchema,
   type Spectrum,
 } from "../rew/types.js";
-import { defineTool } from "../runtime/registry.js";
+import { defineTool, ADDITIVE, DESTRUCTIVE } from "../runtime/registry.js";
 
 const settingsRecord = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]));
 
@@ -83,6 +83,7 @@ async function readSteppedConfig(client: RewClient) {
 export const rewExtrasTools = [
   defineTool({
     name: "import_measurement",
+    annotations: DESTRUCTIVE,
     description:
       "Import external measurement files or raw arrays into REW: 'frequency_response_file', 'impulse_response_file', 'frequency_response_data', 'impulse_response_data', 'rta_file', or 'sweep_recordings'. For native .mdat files use load_measurement_files; for offline analysis without REW use ingest_measurement.",
     inputSchema: {
@@ -195,6 +196,7 @@ export const rewExtrasTools = [
   }),
   defineTool({
     name: "rta",
+    annotations: DESTRUCTIVE,
     description:
       "Control REW's Real Time Analyzer (no-sweep live spectrum capture): 'get_state', 'get_levels', 'get_capture' (0 Hz bin stripped), 'configure', 'control' (start/stop/reset), 'save_capture' (current/peak/both), or 'run_command'.",
     inputSchema: {
@@ -285,6 +287,7 @@ export const rewExtrasTools = [
   }),
   defineTool({
     name: "room_simulator",
+    annotations: DESTRUCTIVE,
     description:
       "Drive REW's Room Simulator for measurement-free placement what-if analysis: 'get_config', 'configure' (room dims in metres, absorptions, mic offsets, options), 'set_source' (position/config of Left/Right/Sub1...), or 'get_response' (predicted peaks/nulls & decimated curve).",
     inputSchema: {
@@ -376,6 +379,7 @@ export const rewExtrasTools = [
   }),
   defineTool({
     name: "stepped_measurement",
+    annotations: DESTRUCTIVE,
     description:
       "Drive REW's stepped distortion measurements (THD/IMD vs frequency or level): 'get_config', 'configure', 'start', 'control' (stop/cancel/pause/resume/back), or 'get_progress'.",
     inputSchema: {

@@ -33,10 +33,10 @@ describe("MCP tool surface & wire contracts", () => {
     restore = undefined;
   });
 
-  it("registers 60 unique tools including all 34 skill-referenced names verbatim", () => {
+  it("registers 61 unique tools including all 34 skill-referenced names verbatim", () => {
     const names = allTools.map((t) => t.name);
     expect(new Set(names).size).toBe(names.length);
-    expect(names.length).toBe(60);
+    expect(names.length).toBe(61);
 
     for (const required of [
       "status",
@@ -276,5 +276,40 @@ describe("MCP tool surface & wire contracts", () => {
     })) as { quick_stats: { status: string }; frequency_range_hz: null };
     expect(irIngested.quick_stats.status).toBe("not_measured");
     expect(irIngested.frequency_range_hz).toBeNull();
+  });
+
+  it("processing returns the measurement it created by UUID, even when REW lists it before older ones", async () => {
+    const old = { uuid: "aaaaaaaa-0000-4000-8000-000000000001", title: "old" };
+    const made = { uuid: "aaaaaaaa-0000-4000-8000-000000000002", title: "average" };
+    let created = false;
+    const stub = installFetchStub({
+      "GET /measurements": () => (created ? { "1": made, "2": old } : { "1": old }),
+      "POST /application/blocking": () => ({}),
+      "POST /measurements/process-measurements": () => {
+        created = true;
+        return {};
+      },
+    });
+    restore = stub.restore;
+    const ctx = makeCtx();
+    const result = (await findTool("average_measurements").handler(ctx, {
+      measurements: [old.uuid, "aaaaaaaa-0000-4000-8000-000000000003"],
+      method: "Vector average",
+    })) as { createdMeasurements: Array<{ uuid: string }> };
+    expect(result.createdMeasurements.map((m) => m.uuid)).toEqual([made.uuid]);
+  });
+});
+
+describe("offline measurement store", () => {
+  it("never replaces a stored measurement", () => {
+    const store = new MeasurementStore();
+    const fr = { frequencies_hz: [], spl_db: [], phase_degrees: [] };
+    const base = { title: "x", source: "offline_ingest", frequency_response: fr } as never;
+    store.save({ ...(base as object), id: "local_1" } as never);
+    const auto = store.save(base);
+    expect(auto.id).not.toBe("local_1");
+    expect(store.get("local_1")).toBeDefined();
+    expect(() => store.save({ ...(base as object), id: "local_1" } as never)).toThrow(/already exists/);
+    expect(store.list()).toHaveLength(2);
   });
 });

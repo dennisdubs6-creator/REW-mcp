@@ -4,7 +4,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createServer } from "./index.js";
 
 describe("MCP server integration (in-memory transport)", () => {
-  it("lists all 60 tools, 4 guided prompts, and 2 resources and executes offline ingest + analyze_room end-to-end", async () => {
+  it("lists all 61 tools, 4 guided prompts, and 2 resources and executes offline ingest + analyze_room end-to-end", async () => {
     const { server } = createServer({ baseUrl: "http://127.0.0.1:4735" });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "test-client", version: "1.0.0" });
@@ -13,7 +13,7 @@ describe("MCP server integration (in-memory transport)", () => {
 
     try {
       const tools = await client.listTools();
-      expect(tools.tools.length).toBe(60);
+      expect(tools.tools.length).toBe(61);
 
       const prompts = await client.listPrompts();
       expect(prompts.prompts.map((p) => p.name).sort()).toEqual([

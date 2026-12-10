@@ -6,6 +6,7 @@
  * optimization (from rew-mcp).
  */
 
+import { SERVER_VERSION } from "./version.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { RewClient } from "./rew/client.js";
@@ -17,6 +18,17 @@ import { allTools } from "./tools/index.js";
 import { registerPrompts } from "./prompts/index.js";
 import { registerResources } from "./resources/index.js";
 
+const SERVER_INSTRUCTIONS = [
+  "Rules for working with REW via dubs-rew-mcp:",
+  "- Prefer measurement UUIDs (or offline IDs) over 1-based REW indices, which shift when measurements are added, deleted, or reordered.",
+  "- Identify the latest measurement by `date`, never by highest REW `index` (REW orders measurements by group, not chronologically).",
+  "- Match `get_diagnostics` warnings/errors by their `time` against the measurement's `date` (from `get_measurement` or `list_measurements`) — diagnostics are session-wide.",
+  "- Never boost acoustic cancellation nulls (SBIR or modal nulls) with EQ; snapshot with `eq_state(action='get')`, set conservative boost limits via `eq_match_target_settings` before `auto_eq`, and restore with `eq_state(action='restore')` unless the user keeps the EQ.",
+  "- Pass measured midband `rt60Seconds` (from `get_rt60` or `analyze_decay`) to `room_mode_analysis` / `analyze_room` for exact Schroeder frequency.",
+  "- Always stop any signal or live capture you start (`calibrate_spl(action='stop')`, `generator(play=false)`, `rta(action='control', controlAction='stop')`, `input_levels(action='stop')`).",
+  "- Confirm with the user before destructive actions (`manage_measurement(action='delete')`, overwriting `.mdat` via `save_all_measurements`, `application(action='shutdown')`).",
+].join("\n");
+
 export function createServer(options?: { baseUrl?: string }) {
   const client = new RewClient({
     baseUrl: options?.baseUrl ?? process.env.REW_API_URL ?? "http://127.0.0.1:4735",
@@ -24,10 +36,15 @@ export function createServer(options?: { baseUrl?: string }) {
   const store = new MeasurementStore();
   const sessions = new SessionStore();
 
-  const server = new McpServer({
-    name: "dubs-rew-mcp",
-    version: "1.0.0",
-  });
+  const server = new McpServer(
+    {
+      name: "dubs-rew-mcp",
+      version: SERVER_VERSION,
+    },
+    {
+      instructions: SERVER_INSTRUCTIONS,
+    },
+  );
 
   registerTools(server, { client, store, sessions }, allTools);
   registerPrompts(server);

@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { RewClient } from "../rew/client.js";
 import { resolveUuid } from "../rew/shared.js";
 import { groupInfoSchema, groupListSchema, groupMeasurementsSchema } from "../rew/types.js";
-import { defineTool, rewMeasurementIdInput } from "../runtime/registry.js";
+import { defineTool, rewMeasurementIdInput, ADDITIVE, DESTRUCTIVE } from "../runtime/registry.js";
 
 const groupUuidInput = z.string().describe("Group UUID");
 
@@ -27,6 +27,7 @@ async function addToGroup(
 export const groupTools = [
   defineTool({
     name: "create_group",
+    annotations: ADDITIVE,
     description:
       "Create a new REW measurement group, optionally placing measurements in it immediately. Returns the group including its UUID.",
     inputSchema: {
@@ -50,6 +51,7 @@ export const groupTools = [
   }),
   defineTool({
     name: "add_measurements_to_group",
+    annotations: ADDITIVE,
     description: "Add one or more REW measurements to an existing group.",
     inputSchema: {
       group: groupUuidInput,
@@ -62,6 +64,7 @@ export const groupTools = [
   }),
   defineTool({
     name: "manage_groups",
+    annotations: DESTRUCTIVE,
     description:
       "List groups ('list'), update a group's name/notes ('update'), delete a group ('delete', measurements stay intact), or list a group's measurements ('get_measurements').",
     inputSchema: {
