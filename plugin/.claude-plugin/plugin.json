@@ -1,0 +1,7 @@
+{
+  "name": "dubs-rew-mcp-toolkit",
+  "version": "1.0.0",
+  "description": "Room acoustics domain knowledge, GLM calibration reference, treatment guide, and measurement review workflows for dubs-rew-mcp.",
+  "license": "MIT",
+  "keywords": ["rew", "room-acoustics", "audio", "calibration", "glm", "mcp"]
+}
