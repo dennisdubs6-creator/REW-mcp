@@ -14,7 +14,8 @@ import {
   estimateNoiseFloor,
   getTargetRT60,
   assessRT60Quality,
-  calculateRT60Bands
+  calculateRT60Bands,
+  estimateT60AtFrequency
 } from './decay.js';
 import type { ImpulseResponseData } from '../types/index.js';
 
@@ -248,6 +249,74 @@ describe('Decay Analysis', () => {
 
     it('should rate severe when very far from target', () => {
       expect(assessRT60Quality(0.8, 0.3)).toBe('severe');
+    });
+  });
+
+  describe('estimateT60AtFrequency', () => {
+    // A tone that decays 60 dB in t60_s
+    const decayingTone = (
+      frequency_hz: number,
+      t60_s: number,
+      duration_s: number,
+      sampleRate: number
+    ): number[] =>
+      Array.from({ length: Math.floor(duration_s * sampleRate) }, (_, i) => {
+        const t = i / sampleRate;
+        return Math.sin(2 * Math.PI * frequency_hz * t) * Math.pow(10, (-3 * t) / t60_s);
+      });
+    const toIR = (samples: number[], sampleRate: number, peak_index = 0): ImpulseResponseData => ({
+      samples,
+      sample_rate_hz: sampleRate,
+      peak_index,
+      start_time_s: 0,
+      duration_s: samples.length / sampleRate
+    });
+    const sum = (a: number[], b: number[]): number[] => a.map((v, i) => v + b[i]);
+    const relativeError = (measured: number | null, expected: number): number =>
+      measured === null ? Infinity : Math.abs(measured - expected) / expected;
+
+    const louder = (samples: number[]): number[] => samples.map(v => v * 10);
+
+    it.each([48000, 96000])('should measure the band it is asked for at %i Hz', sampleRate => {
+      // Slow decay at 63 Hz. An octave above the band, a much louder tone that dies quickly.
+      const ir = toIR(
+        sum(decayingTone(63, 0.8, 2, sampleRate), louder(decayingTone(141, 0.2, 2, sampleRate))),
+        sampleRate
+      );
+
+      expect(relativeError(estimateT60AtFrequency(ir, 63), 0.8)).toBeLessThan(0.1);
+    });
+
+    it('should measure the lowest bands separately from the bass above them', () => {
+      const ir = toIR(
+        sum(decayingTone(31.5, 0.6, 2, 48000), louder(decayingTone(80, 0.15, 2, 48000))),
+        48000
+      );
+
+      expect(relativeError(estimateT60AtFrequency(ir, 31.5), 0.6)).toBeLessThan(0.1);
+    });
+
+    it('should read a single click as far shorter than a room decays', () => {
+      // Nothing decays after a click; what is left is the filter's own ringing,
+      // about 0.065 s at 63 Hz if the filter ran forwards in time
+      const samples = new Array<number>(48000).fill(0);
+      samples[4800] = 1;
+
+      const t60 = estimateT60AtFrequency(toIR(samples, 48000, 4800), 63);
+
+      expect(t60 ?? 0).toBeLessThan(0.03);
+    });
+
+    it('should return null for a band the sample rate cannot hold', () => {
+      const ir = toIR(decayingTone(500, 0.3, 1, 8000), 8000);
+
+      expect(estimateT60AtFrequency(ir, 4000)).toBeNull();
+    });
+
+    it('should return null when the response is too short for the band', () => {
+      const ir = toIR(decayingTone(500, 0.3, 0.1, 48000), 48000);
+
+      expect(estimateT60AtFrequency(ir, 20)).toBeNull();
     });
   });
 

@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `rew_analyze_room` now treats `room_dimensions` as feet, as documented; it previously computed room modes and the Schroeder frequency as if they were metres.
 - Peak and null detection smooths the response over 1/12 octave first, so the fine structure of an unsmoothed sweep is no longer reported as dozens of narrow peaks and nulls. This applies to every tool that detects peaks and nulls.
 - Crossover detection reads speaker and sub rolloff from a smoothed response in the bass instead of from the loudest point of the whole curve. `rew_analyze_room` compares the sub against a left or right measurement taken without it when one is given, and reports low confidence when the mains measurement does not roll off.
+- Peak and null detection measures a feature against the median level within an octave either side of it. The level was previously compared with a narrow average that the feature itself raised, so a 10 dB peak read as about 4 dB and was not reported.
+- A peak or null is reported once. A flat top, or a ripple of less than 1 dB on a feature, was reported as two features or not at all.
+- A peak or null within a third of an octave of the first or last data point is not reported; there is nothing to measure it against, and a speaker's rolloff read as a null.
+- The Q of a null is the Q of its width. It was computed as if the null were a peak and came out near zero, so a narrow null above 200 Hz was never attributed to boundary interference.
+- `rew_analyze_decay` measures the decay of the octave around each frequency it reports. The band filter sat about 2.2 times too high, and at 48 kHz nothing below about 57 Hz was measured.
+- The decay band filter runs backwards in time, so its own ringing is not added to short decays.
+- `rew_analyze_decay` lists frequencies it could not measure under `not_measured_frequencies_hz` instead of reporting 0.3 s for them, and leaves a band with no measured frequency out of `frequency_band_summary`.
+- Decay analysis no longer fails on impulse responses longer than about 125,000 samples after the direct sound.
 
 ### Changed
 

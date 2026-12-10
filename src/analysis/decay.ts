@@ -88,7 +88,8 @@ export function generateETC(ir: ImpulseResponseData): {
   }
   
   // Convert to dB
-  const maxEnergy = Math.max(...schroeder);
+  // The backward integral only grows towards the start, so it peaks there
+  const maxEnergy = schroeder[0];
   const energy_db = schroeder.map(e => 10 * Math.log10((e / maxEnergy) + 1e-10));
   
   // Generate time axis in ms
@@ -429,15 +430,59 @@ export function assessRT60Quality(
   return 'severe';
 }
 
+/** Order of the Butterworth high-pass and low-pass that make up the band filter */
+const BAND_FILTER_ORDER = 4;
+
+/** Q of each second-order section of a Butterworth filter of even order */
+const BAND_FILTER_SECTION_Q = Array.from(
+  { length: BAND_FILTER_ORDER / 2 },
+  (_, k) => 1 / (2 * Math.cos((Math.PI * (2 * k + 1)) / (2 * BAND_FILTER_ORDER)))
+);
+
 /**
- * Apply a 2nd-order Butterworth bandpass filter to the samples
- * 
- * This is a simplified IIR filter implementation for octave-band filtering
- * per ISO 3382 requirements for frequency-specific RT60 analysis.
- * 
+ * Run samples through one second-order high-pass or low-pass section, in place
+ */
+function applySecondOrderSection(
+  samples: number[],
+  type: 'highpass' | 'lowpass',
+  cutoffHz: number,
+  sampleRate: number,
+  q: number
+): void {
+  // Bilinear transform with the cutoff prewarped
+  const k = Math.tan((Math.PI * cutoffHz) / sampleRate);
+  const norm = 1 / (1 + k / q + k * k);
+  const gain = type === 'lowpass' ? k * k * norm : norm;
+  const b0 = gain;
+  const b1 = type === 'lowpass' ? 2 * gain : -2 * gain;
+  const b2 = gain;
+  const a1 = 2 * (k * k - 1) * norm;
+  const a2 = (1 - k / q + k * k) * norm;
+
+  // Direct form II transposed
+  let z1 = 0;
+  let z2 = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const x = samples[i];
+    const y = b0 * x + z1;
+    z1 = b1 * x - a1 * y + z2;
+    z2 = b2 * x - a2 * y;
+    samples[i] = y;
+  }
+}
+
+/**
+ * Band-pass the samples: 4th-order Butterworth high-pass at the lower band
+ * edge and low-pass at the upper, 3 dB down at each edge.
+ *
+ * The samples are filtered backwards in time. A filter rings after each
+ * sound, and a narrow band rings for as long as a dry room decays; run
+ * forwards, that ringing is added to the decay being measured. Run backwards
+ * it falls before the sound instead, where the decay is not read.
+ *
  * @param samples - Input samples to filter
  * @param sampleRate - Sample rate in Hz
- * @param centerFreq - Center frequency of the bandpass filter
+ * @param centerFreq - Center frequency of the band
  * @param bandwidth - Bandwidth in octaves (default: 1 for octave bands)
  */
 function applyBandpassFilter(
@@ -446,65 +491,30 @@ function applyBandpassFilter(
   centerFreq: number,
   bandwidth: number = 1
 ): number[] {
-  // Calculate lower and upper cutoff frequencies for the bandpass
   const ratio = Math.pow(2, bandwidth / 2);
-  const lowCutoff = centerFreq / ratio;
-  const highCutoff = centerFreq * ratio;
-  
-  // Normalize frequencies to Nyquist
-  const nyquist = sampleRate / 2;
-  const lowNorm = lowCutoff / nyquist;
-  const highNorm = highCutoff / nyquist;
-  
-  // Clamp to valid range
-  const lowNormClamped = Math.max(0.001, Math.min(0.999, lowNorm));
-  const highNormClamped = Math.max(lowNormClamped + 0.001, Math.min(0.999, highNorm));
-  
-  // Design 2nd-order Butterworth bandpass filter coefficients
-  // Using bilinear transform approximation
-  const w0Low = Math.tan(Math.PI * lowNormClamped);
-  const w0High = Math.tan(Math.PI * highNormClamped);
-  const bw = w0High - w0Low;
-  const w02 = w0Low * w0High;
-  
-  // Filter coefficients for bandpass
-  const sqrt2 = Math.SQRT2;
-  const K = bw;
-  const K2 = K * K;
-  const norm = 1 / (1 + sqrt2 * K + K2 + w02 * (1 + sqrt2 * K + K2));
-  
-  // Simplified 2nd-order bandpass coefficients
-  const b0 = K * norm;
-  const b1 = 0;
-  const b2 = -K * norm;
-  const a1 = 2 * (w02 * (1 + sqrt2 * K + K2) - 1) * norm;
-  const a2 = (1 - sqrt2 * K + K2 + w02 * (1 - sqrt2 * K + K2)) * norm;
-  
-  // Apply filter (direct form II transposed)
-  const output = new Array(samples.length).fill(0);
-  let z1 = 0, z2 = 0;
-  
-  for (let i = 0; i < samples.length; i++) {
-    const x = samples[i];
-    const y = b0 * x + z1;
-    z1 = b1 * x - a1 * y + z2;
-    z2 = b2 * x - a2 * y;
-    output[i] = y;
+  const output = samples.slice().reverse();
+
+  for (const q of BAND_FILTER_SECTION_Q) {
+    applySecondOrderSection(output, 'highpass', centerFreq / ratio, sampleRate, q);
   }
-  
-  // Apply filter again in reverse for zero-phase filtering
-  z1 = 0;
-  z2 = 0;
-  for (let i = samples.length - 1; i >= 0; i--) {
-    const x = output[i];
-    const y = b0 * x + z1;
-    z1 = b1 * x - a1 * y + z2;
-    z2 = b2 * x - a2 * y;
-    output[i] = y;
+  for (const q of BAND_FILTER_SECTION_Q) {
+    applySecondOrderSection(output, 'lowpass', centerFreq * ratio, sampleRate, q);
   }
-  
-  return output;
+
+  return output.reverse();
 }
+
+/** The upper band edge has to stay this far below half the sample rate */
+const MAX_BAND_EDGE_OF_NYQUIST = 0.9;
+
+/** Periods of the band's center frequency needed after the direct sound */
+const MIN_PERIODS_AFTER_PEAK = 5;
+
+/**
+ * How long before its peak the filtered direct sound is taken to begin, in
+ * periods of the band's lower edge
+ */
+const DIRECT_SOUND_LEAD_IN_PERIODS = 4;
 
 /**
  * Estimate T60 for specific frequency band using bandpass filtering
@@ -514,6 +524,10 @@ function applyBandpassFilter(
  * 2. Build Schroeder curve from filtered impulse response
  * 3. Calculate T30 from the filtered decay
  * 
+ * Returns null when the band cannot be measured: it does not fit below half
+ * the sample rate, the response after the direct sound is too short for it,
+ * or the decay does not fall far enough to read a decay time from.
+ * 
  * @param ir - Impulse response data
  * @param frequency_hz - Center frequency for analysis
  * @param bandwidth - Filter bandwidth in octaves (default: 1)
@@ -522,72 +536,40 @@ export function estimateT60AtFrequency(
   ir: ImpulseResponseData,
   frequency_hz: number,
   bandwidth: number = 1
-): number {
+): number | null {
   const { samples, sample_rate_hz, peak_index } = ir;
-  
-  // Validate frequency is within analyzable range
-  const nyquist = sample_rate_hz / 2;
-  if (frequency_hz < 20 || frequency_hz > nyquist * 0.9) {
-    // Outside analyzable range, return default
-    return 0.3;
-  }
-  
-  // Apply bandpass filter to the samples
-  const filteredSamples = applyBandpassFilter(
-    samples,
-    sample_rate_hz,
-    frequency_hz,
-    bandwidth
-  );
-  
-  // Find new peak in filtered data (may shift slightly)
-  let filteredPeakIndex = peak_index;
-  let maxVal = 0;
-  const searchWindow = Math.floor(sample_rate_hz * 0.01); // 10ms search window
-  const searchStart = Math.max(0, peak_index - searchWindow);
-  const searchEnd = Math.min(filteredSamples.length - 1, peak_index + searchWindow);
-  
-  for (let i = searchStart; i <= searchEnd; i++) {
-    const absVal = Math.abs(filteredSamples[i]);
-    if (absVal > maxVal) {
-      maxVal = absVal;
-      filteredPeakIndex = i;
-    }
-  }
-  
-  // Create filtered IR data structure
+
+  if (!(frequency_hz > 0)) return null;
+
+  const upperEdge = frequency_hz * Math.pow(2, bandwidth / 2);
+  if (upperEdge > (sample_rate_hz / 2) * MAX_BAND_EDGE_OF_NYQUIST) return null;
+
+  const secondsAfterPeak = (samples.length - peak_index) / sample_rate_hz;
+  if (secondsAfterPeak < MIN_PERIODS_AFTER_PEAK / frequency_hz) return null;
+
+  // Filtering backwards in time spreads the direct sound over the time before
+  // its peak. The decay is read from where that begins, so the direct sound
+  // counts towards it as it does in an unfiltered response.
+  const lowerEdge = frequency_hz / Math.pow(2, bandwidth / 2);
+  const leadIn = Math.ceil((DIRECT_SOUND_LEAD_IN_PERIODS / lowerEdge) * sample_rate_hz);
   const filteredIR: ImpulseResponseData = {
-    samples: filteredSamples,
+    samples: applyBandpassFilter(samples, sample_rate_hz, frequency_hz, bandwidth),
     sample_rate_hz: sample_rate_hz,
-    peak_index: filteredPeakIndex,
+    peak_index: Math.max(0, peak_index - leadIn),
     start_time_s: 0,
-    duration_s: filteredSamples.length / sample_rate_hz
+    duration_s: samples.length / sample_rate_hz
   };
-  
+
   // Build Schroeder curve from filtered data
   const schroeder = buildSchroederCurve(filteredIR);
-  
-  // Calculate T30 from filtered decay
-  const t30 = calculateT30(schroeder);
-  
-  if (t30 !== null && t30 > 0.01 && t30 < 10) {
-    return t30;
+
+  // T30 where the decay falls far enough, then T20, then EDT
+  for (const estimate of [calculateT30, calculateT20, calculateEDT]) {
+    const t60 = estimate(schroeder);
+    if (t60 !== null && t60 > 0.01 && t60 < 10) return t60;
   }
-  
-  // Try T20 if T30 fails
-  const t20 = calculateT20(schroeder);
-  if (t20 !== null && t20 > 0.01 && t20 < 10) {
-    return t20;
-  }
-  
-  // Fall back to EDT if both fail
-  const edt = calculateEDT(schroeder);
-  if (edt !== null && edt > 0.01 && edt < 10) {
-    return edt;
-  }
-  
-  // Last resort: return a reasonable default
-  return 0.3;
+
+  return null;
 }
 
 /**
@@ -617,6 +599,10 @@ export function calculateRT60Bands(
   while (freq <= frequencyRange[1]) {
     // Calculate RT60 at this frequency (simplified - uses scaling)
     const measured = estimateT60AtFrequency(ir, freq);
+    if (measured === null) {
+      freq = freq * Math.pow(2, octaveFraction);
+      continue;
+    }
     const assessment = assessRT60Quality(measured, target);
     
     results.push({

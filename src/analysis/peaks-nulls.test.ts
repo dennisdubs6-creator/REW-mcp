@@ -87,6 +87,73 @@ describe('Peak and Null Detection', () => {
     });
   });
 
+  describe('features of known size', () => {
+    // Magnitude of a peaking filter: gain_db at centre_hz, bandwidth set by q
+    const bell = (f: number, centre_hz: number, gain_db: number, q: number): number => {
+      const a = Math.pow(10, gain_db / 40);
+      const w = f / centre_hz;
+      const num = Math.pow(1 - w * w, 2) + Math.pow((a * w) / q, 2);
+      const den = Math.pow(1 - w * w, 2) + Math.pow(w / (a * q), 2);
+      return 10 * Math.log10(num / den);
+    };
+    const curve = (
+      frequencies_hz: number[],
+      features: Array<[centre_hz: number, gain_db: number, q: number]>
+    ): FrequencyResponseData => ({
+      frequencies_hz,
+      spl_db: frequencies_hz.map(f => 75 + features.reduce((sum, [c, g, q]) => sum + bell(f, c, g, q), 0)),
+      phase_degrees: frequencies_hz.map(() => 0)
+    });
+    // What REW returns for a smoothed curve: 96 points per octave
+    const logGrid = Array.from({ length: 96 * 10 + 1 }, (_, i) => 20 * Math.pow(2, i / 96));
+    // What REW returns for an unsmoothed curve: 0.366 Hz steps
+    const linearGrid = Array.from({ length: 54559 }, (_, i) => 20.1416 + i * 0.3662);
+    const near = (hz: number, target: number): boolean => Math.abs(Math.log2(hz / target)) < 1 / 12;
+
+    it.each([
+      ['96 points per octave', logGrid],
+      ['a linear grid', linearGrid]
+    ])('should read a 10 dB peak as close to 10 dB on %s', (_name, grid) => {
+      const peaks = detectPeaks(curve(grid, [[60, 10, 5]]));
+
+      expect(peaks).toHaveLength(1);
+      expect(near(peaks[0].frequency_hz, 60)).toBe(true);
+      expect(peaks[0].deviation_db).toBeGreaterThan(8);
+      expect(peaks[0].deviation_db).toBeLessThan(11);
+    });
+
+    it('should detect a deep narrow null on 96 points per octave', () => {
+      const nulls = detectNulls(curve(logGrid, [[120, -20, 8]]));
+
+      expect(nulls).toHaveLength(1);
+      expect(near(nulls[0].frequency_hz, 120)).toBe(true);
+      expect(nulls[0].depth_db).toBeGreaterThan(12);
+    });
+
+    it('should report each feature once', () => {
+      const fr = curve(logGrid, [[48, 12, 14], [131, 10, 8], [180, 8, 5], [63, -9, 6], [233, -15, 20]]);
+
+      expect(detectPeaks(fr).map(p => Math.round(p.frequency_hz))).toEqual([48, 131, 180]);
+      expect(detectNulls(fr).map(n => Math.round(n.frequency_hz))).toEqual([63, 233]);
+    });
+
+    it('should give a null the Q of its width', () => {
+      const [found] = detectNulls(curve(logGrid, [[120, -10, 8]]));
+
+      expect(found.q_factor).toBeGreaterThan(4);
+      expect(found.q_factor).toBeLessThan(25);
+    });
+
+    it('should not report a null within a third of an octave of the first point', () => {
+      // 24 dB/octave rolloff below 45 Hz with a dip at 22 Hz: too close to the
+      // first point at 20 Hz to tell a null from the rolloff
+      const fr = curve(logGrid, [[22, -15, 10]]);
+      fr.spl_db = fr.spl_db.map((spl, i) => spl - 10 * Math.log10(1 + Math.pow(45 / logGrid[i], 8)));
+
+      expect(detectNulls(fr).filter(n => n.frequency_hz < 25)).toEqual([]);
+    });
+  });
+
   describe('detectNulls', () => {
     it('should detect a clear null', () => {
       const fr: FrequencyResponseData = {

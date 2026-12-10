@@ -121,6 +121,11 @@ Analyzes waterfall/spectrogram data to identify frequencies with problematic dec
           }
         }
       },
+      "not_measured_frequencies_hz": {
+        "type": "array",
+        "items": { "type": "number" },
+        "description": "Analysed frequencies whose decay could not be measured from this impulse response. Present only when there are any."
+      },
       "overall_assessment": {
         "type": "object",
         "properties": {

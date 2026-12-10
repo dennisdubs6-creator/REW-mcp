@@ -49,6 +49,8 @@ export interface DecayResult {
     assessment: string;
     target_t60_seconds: number;
   }>;
+  /** Analysed frequencies whose decay could not be measured from this impulse response */
+  not_measured_frequencies_hz?: number[];
   overall_assessment: {
     quality: 'good' | 'acceptable' | 'needs_improvement' | 'poor';
     primary_issue_hz?: number;
@@ -103,9 +105,16 @@ async function executeDecay(input: DecayInput): Promise<ToolResponse<DecayResult
   
   const problematic: ProblematicDecay[] = [];
   const acceptable: Array<{ frequency_hz: number; t60_seconds: number; assessment: string }> = [];
+  const t60ByFrequency = new Map<number, number>();
+  const notMeasured: number[] = [];
   
   for (const freq of testFrequencies) {
     const t60 = estimateT60AtFrequency(measurement.impulse_response, freq);
+    if (t60 === null) {
+      if (!notMeasured.includes(freq)) notMeasured.push(freq);
+      continue;
+    }
+    t60ByFrequency.set(freq, t60);
     const severity = classifyDecaySeverity(t60, threshold);
     
     if (t60 > threshold && severity !== 'negligible') {
@@ -139,23 +148,28 @@ async function executeDecay(input: DecayInput): Promise<ToolResponse<DecayResult
     { name: 'Low-Mid', range: [200, 500] as [number, number], target: 0.25 }
   ];
   
-  const bandSummary = bands.map(band => {
-    const freqsInBand = testFrequencies.filter(f => f >= band.range[0] && f <= band.range[1]);
-    const t60Values = freqsInBand.map(f => estimateT60AtFrequency(measurement.impulse_response!, f));
+  // A band with no measured frequency in it is left out of the summary
+  const bandSummary = bands.flatMap(band => {
+    const t60Values = [...t60ByFrequency]
+      .filter(([freq]) => freq >= band.range[0] && freq <= band.range[1])
+      .map(([, t60]) => t60);
+    if (t60Values.length === 0) return [];
     const avgT60 = t60Values.reduce((a, b) => a + b, 0) / t60Values.length;
     
-    return {
+    return [{
       band: band.name,
       range_hz: band.range,
       avg_t60_seconds: avgT60,
       assessment: avgT60 > band.target * 1.3 ? 'Needs improvement' : 'Acceptable',
       target_t60_seconds: band.target
-    };
+    }];
   });
   
   // Overall assessment
-  const avgBassT60 = bandSummary.filter(b => b.band.includes('Bass'))
-    .reduce((sum, b) => sum + b.avg_t60_seconds, 0) / 2;
+  const bassBands = bandSummary.filter(b => b.band.includes('Bass'));
+  const avgBassT60 = bassBands.length > 0
+    ? bassBands.reduce((sum, b) => sum + b.avg_t60_seconds, 0) / bassBands.length
+    : 0;
   
   let quality: 'good' | 'acceptable' | 'needs_improvement' | 'poor';
   if (problematic.length === 0) quality = 'good';
@@ -191,6 +205,7 @@ async function executeDecay(input: DecayInput): Promise<ToolResponse<DecayResult
     problematic_frequencies: problematic,
     acceptable_frequencies: acceptable,
     frequency_band_summary: bandSummary,
+    ...(notMeasured.length > 0 ? { not_measured_frequencies_hz: notMeasured } : {}),
     overall_assessment: {
       quality,
       primary_issue_hz: problematic.length > 0 ? problematic[0].frequency_hz : undefined,
