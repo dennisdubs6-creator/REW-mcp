@@ -23,13 +23,13 @@ Three types exist, in decreasing order of energy:
 
 Look for these signatures in REW frequency response data:
 
-- **Narrow peaks** (high Q) in the 20--200 Hz range that correlate with theoretical mode frequencies for the room dimensions. Use `room_mode_analysis` with `room_dimensions_m` to get automatic correlation.
-- **Mode clusters** -- multiple modes within 5 Hz of each other. These reinforce and create exaggerated peaks. The analysis engine flags clusters of three or more modes.
+- **Narrow peaks** (high Q) in the 20--200 Hz range that correlate with theoretical mode frequencies for the room dimensions. Use `room_mode_analysis` with `lengthM`, `widthM`, `heightM`, measured midband `rt60Seconds` (from `get_rt60` or `analyze_decay`), and `measurement` to get Schroeder-gated automatic correlation.
+- **Mode clusters** -- multiple modes within 5 Hz of each other. These reinforce and create exaggerated peaks.
 - **Mode gaps** -- frequency ranges with no modal support (>15 Hz gap). These create thin-sounding regions that no amount of EQ can fix. Gaps exceeding 30 Hz are significant.
 
 ### When to Worry
 
-Focus on modes below 200 Hz. Above the Schroeder frequency, modal density is high enough that the room behaves statistically and individual modes are not a concern. Prioritize peaks exceeding 5 dB deviation and nulls exceeding -6 dB, which are the default thresholds in `room_mode_analysis`.
+Focus on modes below the Schroeder frequency (typically <200 Hz in small rooms). Above the Schroeder frequency, modal density is high enough that the room behaves statistically and individual modes are not a concern. Prioritize peaks exceeding 5 dB deviation and nulls exceeding -6 dB.
 
 Modes with high Q (>10) are more audible and create longer ringing. Cross-reference with `analyze_decay` results -- if a peak at 63 Hz also shows elevated T60, that mode is actively ringing and producing audible coloration.
 
@@ -54,7 +54,7 @@ Common SBIR null frequencies by distance:
 
 ### How Distance Creates Nulls
 
-Each boundary (rear wall, side wall, ceiling, floor, desk surface) creates its own SBIR null at a frequency determined by the driver-to-boundary distance. Multiple boundaries create multiple nulls. The `analyze_room` tool's peaks/nulls section classifies SBIR nulls using Q-factor analysis -- narrow, deep nulls with high Q (>5) at frequencies consistent with boundary distances are flagged as SBIR candidates.
+Each boundary (rear wall, side wall, ceiling, floor, desk surface) creates its own SBIR null at a frequency determined by the driver-to-boundary distance. Multiple boundaries create multiple nulls. `analyze_room` classifies SBIR candidates under `prioritized_issues` (`category: "sbir_null"`) using Q-factor and boundary-distance analysis.
 
 SBIR nulls are particularly problematic because:
 - They **cannot** be corrected by EQ or GLM. Boosting at a null frequency wastes amplifier headroom and heats the voice coil without producing useful output at the listening position.
@@ -95,7 +95,7 @@ The Schroeder frequency marks the boundary between the modal region (where indiv
 f_schroeder = 2000 * sqrt(RT60 / V)
 ```
 
-where `RT60` is the reverberation time in seconds and `V` is the room volume in cubic meters. The `room_mode_analysis` tool computes this automatically when room dimensions are provided.
+where `RT60` is the measured midband reverberation time in seconds and `V` is the room volume in cubic meters. Pass `rt60Seconds` (from `get_rt60` or `analyze_decay`) along with `lengthM`, `widthM`, `heightM` to `room_mode_analysis` (or `roomDimensionsM` + `rt60Seconds` to `analyze_room`) to compute the exact Schroeder frequency -- `dubs-rew-mcp` never guesses a hardcoded 0.3 s RT60.
 
 For a typical small studio room (40 m^3, RT60 = 0.3 s):
 - Schroeder frequency: ~173 Hz
@@ -114,12 +114,12 @@ Below the Schroeder frequency, treat the room as a collection of discrete resona
 
 A measurement microphone captures the direct sound plus all room reflections. In a real room, a truly flat direct-sound response from a speaker produces a measured response that rises in the bass (room gain from boundaries) and falls in the treble (air absorption, increased directivity). A "flat" measured response would actually mean the speaker is deficient in the bass and overly bright.
 
-The `compare_to_target` tool supports several built-in target curves:
+The `compare_to_target` tool supports these built-in targets (plus `custom` via `customPoints`):
 
-- **Flat** -- 0 dB reference. Useful for anechoic comparison only.
-- **REW Room Curve** -- +6 dB at 20 Hz tapering to 0 dB at 200 Hz, then -6 dB at 20 kHz. Represents expected in-room behavior of a well-calibrated system.
-- **Harman** -- +4 dB bass shelf below 60 Hz, gentle HF rolloff. Based on listener preference research.
-- **B&K House Curve** -- classic studio mixing reference with gradual LF rise and HF fall.
+- **`flat`** -- 0 dB reference from 20 Hz to 20 kHz. Useful for anechoic or raw reference comparison.
+- **`studio_monitor`** -- Nearfield studio monitor reference: flat 20 Hz--10 kHz with a gentle -1.5 dB rolloff to 20 kHz.
+- **`bk_house`** -- Brüel & Kjær in-room listening curve (+3 dB bass at 20 Hz tapering to -3 dB treble at 20 kHz).
+- **`harman`** -- Harman in-room preference curve (+5 dB sub-bass shelf tapering down to -3 dB treble at 20 kHz).
 
 ### LF Rise and HF Roll-off
 
@@ -133,22 +133,22 @@ The high-frequency rolloff accounts for:
 - Air absorption at very high frequencies
 - Listener preference (research consistently shows slight HF rolloff is preferred)
 
-When evaluating measurements against a target, use `compare_to_target` with the `rew_room_curve` or `harman` target type. Deviations exceeding 6 dB from the chosen target in any frequency band warrant investigation.
+When evaluating measurements against a target, use `compare_to_target` with `target: "studio_monitor"`, `"bk_house"`, or `"harman"` (or `"custom"` with `customPoints`). Deviations exceeding 6 dB from the chosen target in any frequency band warrant investigation.
 
 ## Quick Reference: Common Problem Frequencies and Likely Causes
 
 | Symptom | Likely Cause | Tool to Investigate |
 |---------|-------------|-------------------|
 | Broad peak 30--80 Hz | Room mode (axial, length dimension) | `room_mode_analysis` |
-| Narrow null 60--150 Hz | SBIR from rear wall | `analyze_room` (peaks_nulls section) |
+| Narrow null 60--150 Hz | SBIR from rear wall | `analyze_room` (`prioritized_issues`) |
 | Null at ~143 Hz | Speaker 0.6 m from wall (SBIR) | `analyze_room` |
 | Comb pattern 100--400 Hz | Desk reflection | `analyze_impulse` |
-| Ringing at specific Hz | Room mode with long decay | `analyze_decay` |
-| L/R imbalance below 200 Hz | Asymmetric speaker placement | `analyze_room` (lr_symmetry section) |
-| Dip at sub crossover | Phase/polarity mismatch | `analyze_room` (sub_integration section) |
+| Ringing at specific Hz | Room mode with long decay | `analyze_decay` / `get_rt60` |
+| L/R imbalance below 200 Hz | Asymmetric speaker placement | `analyze_room` (`lr_symmetry`) |
+| Dip at sub crossover | Phase/polarity mismatch | `analyze_room` (`sub_integration`) & `align_measurements` |
 | Deep null, GLM cannot fix | SBIR or mode cancellation | `interpret_glm` |
 | Response above target >6 dB | Untreated room mode or boundary gain | `compare_to_target` |
-| Excessive decay below 100 Hz | Insufficient bass trapping | `analyze_decay` |
+| Excessive decay below 100 Hz | Insufficient bass trapping | `analyze_decay` / `get_rt60` |
 
 ## References
 

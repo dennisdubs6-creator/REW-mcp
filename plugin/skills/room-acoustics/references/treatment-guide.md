@@ -167,18 +167,18 @@ RT60 (reverberation time -- time for sound to decay by 60 dB) varies with freque
 | 4 kHz | 0.2--0.3 s | 0.2--0.3 s |
 
 Key principles:
-- **Overall target: 0.2--0.4 seconds** for small mixing rooms. Use `analyze_decay` with `decay_threshold_seconds: 0.4` to identify frequencies exceeding this target.
-- **Flat decay curve** -- RT60 should be roughly uniform across frequency bands. A room with 0.2 s RT60 at 2 kHz but 0.8 s at 80 Hz has a severe bass trapping deficiency. The `analyze_decay` tool reports per-band decay and flags uneven decay profiles.
+- **Overall target: 0.2--0.4 seconds** for small mixing rooms. Use `get_rt60` (live REW) or `analyze_decay` (`octaveFraction: "1"` or `"3"`) to identify bands exceeding 0.4 s.
+- **Flat decay curve** -- RT60 should be roughly uniform across frequency bands. A room with 0.2 s RT60 at 2 kHz but 0.8 s at 80 Hz has a severe bass trapping deficiency. Both `get_rt60` and `analyze_decay` report per-band decay (and `analyze_decay` flags modal ringing and reports unmeasurable bands honestly under `not_measured_frequencies_hz`).
 - **Not too dry** -- RT60 below 0.15 s at mid/high frequencies makes the room sound dead and fatiguing. If side wall treatment brings mid-frequency RT60 below 0.2 s, reduce absorptive coverage or replace some absorption with diffusion.
 - **Bass-to-mid ratio** -- Ideally, bass RT60 should be no more than 1.5x the mid-frequency RT60. A ratio above 2x indicates insufficient bass trapping.
 
 ### When to Stop Treating
 
 Stop adding treatment when:
-- RT60 is within the target range across all frequency bands (verify with `analyze_decay`)
+- RT60 is within the target range across all frequency bands (verify with `get_rt60` or `analyze_decay`)
 - The bass-to-mid RT60 ratio is below 1.5x
-- `compare_to_target` shows the response is within 6 dB of the chosen target curve across all bands
-- `optimize_room` with `check_progress` action reports "should_stop" or the smoothness criterion reaches the "good" zone
+- `compare_to_target` shows the response is within 6 dB (`"acceptable"` or better) of the chosen target curve across all bands
+- `optimize_room(action="check_progress")` reports `well_optimized: true` (bass 20--250 Hz range <= 10 dB, mid 250--2000 Hz range <= 6 dB, and supplied L/R symmetry <= 2.0 dB / sub integration passing)
 - Subjective listening confirms the room sounds controlled but not dead -- transients are clean, stereo imaging is stable, and bass notes are defined rather than boomy or ringing
 
 Avoid the temptation to continue adding treatment in pursuit of perfection. Diminishing returns set in quickly once the major problems are addressed. At that point, speaker and listener positioning (guided by `optimize_room`) and GLM calibration provide more return than additional treatment.

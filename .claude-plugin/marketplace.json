@@ -1,0 +1,16 @@
+{
+  "name": "dubs-rew-mcp",
+  "owner": {
+    "name": "Dennis Dubs"
+  },
+  "metadata": {
+    "description": "Claude Code plugin for dubs-rew-mcp (REW 5.40+)."
+  },
+  "plugins": [
+    {
+      "name": "dubs-rew-mcp-toolkit",
+      "source": "./plugin",
+      "description": "Room acoustics domain knowledge, GLM calibration reference, treatment guide, and measurement review agent for dubs-rew-mcp."
+    }
+  ]
+}

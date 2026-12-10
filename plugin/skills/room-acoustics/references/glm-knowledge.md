@@ -15,11 +15,11 @@ GLM addresses four domains:
 
 ### What GLM Cannot Fix
 
-Understand these fundamental limitations before interpreting GLM results. The `interpret_glm` and `analyze_room` tools classify issues into "GLM addressable" and "beyond GLM scope" categories based on these physics:
+Understand these fundamental limitations before interpreting GLM results. The `interpret_glm` and `analyze_room` tools separate DSP-addressable peaks (`eq_correctable: true` / `peaks_tamed`) from physical cancellations (`eq_correctable: false` / `persistent_nulls_unfixable_by_dsp`) based on these physics:
 
 **Room modes below the Schroeder frequency** -- GLM can reduce the peaks of room modes (cut the resonance), but the underlying standing wave pattern remains. The null points of room modes are completely beyond GLM's reach. At frequencies where the room naturally cancels the sound, no amount of electronic correction can produce output. GLM's cut-only approach means it can tame the peaks but the modal pattern (peaks AND nulls) persists.
 
-**SBIR nulls** -- Quarter-wavelength cancellation from boundary reflections creates nulls that are acoustic in nature. The direct sound and reflected sound destructively interfere at the listening position. GLM cannot boost to fill these nulls, and even if it could, the cancellation would simply consume the additional output. The `analyze_room` tool flags deep nulls (>10 dB) as "beyond GLM scope" for this reason.
+**SBIR nulls** -- Quarter-wavelength cancellation from boundary reflections creates nulls that are acoustic in nature. The direct sound and reflected sound destructively interfere at the listening position. GLM cannot boost to fill these nulls, and even if it could, the cancellation would simply consume the additional output. Both `analyze_room` (`category: "sbir_null"`, `eq_correctable: false`) and `interpret_glm` (`persistent_nulls_unfixable_by_dsp`) flag these as physical-only fixes.
 
 **Reflections** -- GLM operates on the steady-state frequency response. It cannot selectively remove individual reflections from the impulse response. Early reflections that cause comb filtering, imaging degradation, and coloration remain unchanged after GLM calibration. The reflection pattern is determined by room geometry and surface properties -- only physical treatment (absorption, diffusion) addresses reflections.
 
@@ -46,31 +46,31 @@ After AutoCal, manual adjustments may be necessary:
 
 - **Bass roll-off** -- If the room has severe low-frequency problems, consider engaging the bass roll-off switch on the speaker to supplement GLM's correction. This is particularly useful when GLM's cut filters reach their maximum depth and the peak is still not fully controlled.
 - **Desktop mode / wall compensation** -- Enable the appropriate acoustic setting on the speaker if it is placed on a desk or near a wall. These settings apply broad shelving cuts that complement GLM's parametric corrections.
-- **Subwoofer level** -- After AutoCal, verify subwoofer integration with `analyze_room` using the `sub_measurement_id` parameter. Adjust subwoofer level if the crossover region shows excess or deficiency.
+- **Subwoofer level** -- After AutoCal, verify subwoofer integration with `analyze_room` passing `sub` (and `mainsWithoutSub` + `crossoverHz` when available), or run `align_measurements` + `create_aligned_sum` to check delay and polarity directly. Adjust subwoofer level if the crossover region shows excess or deficiency.
 - **Target level** -- GLM's target response is approximately flat with a slight room curve. Adjust the system reference level to match the desired monitoring SPL.
 
 ### Verification with REW
 
 After GLM calibration, verify the result with REW:
 
-1. Run `run_sweep` to capture a fresh measurement at the listening position.
-2. Use `ingest_measurement` followed by `analyze_room` to get a full analysis of the post-GLM state.
-3. If pre-GLM measurements exist, use `analyze_room` with both `measurement_id` (post) and `pre_measurement_id` (pre) for full comparison analysis. The tool classifies each issue as "GLM success," "partial improvement," or "beyond GLM scope."
-4. Use `compare_to_target` with `rew_room_curve` target type to evaluate how well the calibrated system matches the expected in-room response.
+1. Capture fresh post-GLM measurements at the listening position via `run_sweep` (REW Pro) or manually in REW, then find their UUIDs with `list_measurements`. (Only use `ingest_measurement` when analyzing offline `.txt` exports without REW running.)
+2. Run `analyze_room` directly on the live measurement UUIDs (`left`, `right`, `sub`, `measurement`) for a full diagnosis of the post-GLM state.
+3. If pre-GLM measurements exist, run `interpret_glm(preCalibration=..., postCalibration=...)` and `compare_measurements` to separate peaks GLM successfully tamed from persistent physical nulls that DSP cannot fix.
+4. Run `compare_to_target` with `target: "studio_monitor"` (or `"bk_house"` / `"harman"`) to evaluate how well the calibrated system matches the target response.
 
 ## Interpreting GLM Before/After
 
-### What "GLM Addressed" Means
+### What `interpret_glm` Reports
 
-The `analyze_room` tool's GLM comparison section classifies corrections:
+The `interpret_glm` tool compares pre- and post-calibration curves and groups findings into:
 
-- **Success (50%+ reduction)** -- The peak was reduced by at least half. GLM's parametric cut filter is working as designed. The frequency is now within or closer to the target window. Typical for moderate peaks (3--8 dB) at frequencies where the room mode is not too narrow.
-- **Partial improvement** -- Some reduction occurred but less than 50%. This may indicate the peak is wider than GLM's filter can fully address, or the peak is at the edge of GLM's correction range.
-- **Unchanged** -- Less than the context-dependent threshold of change (1--3 dB depending on issue size). The issue may be outside GLM's target frequency range, or the correction filter may have been allocated elsewhere.
+- **`peaks_tamed`** -- Pre-existing peaks (>=4 dB) that GLM cut by at least 2 dB, reporting `pre_deviation_db`, `post_deviation_db`, and `reduction_db`. Typical for moderate modal peaks where GLM's parametric cut filters work as designed.
+- **`remaining_peaks`** -- Peaks still present post-calibration that may be outside GLM's correction range, wider than available filters, or caused by boundary reinforcement.
+- **`persistent_nulls_unfixable_by_dsp`** -- Nulls present both pre- and post-calibration (with `q_factor`, `likely_mechanism`, and `physical_fix`).
 
 ### What "Physics Limitation" Means
 
-Issues classified as "beyond GLM scope" in the analysis output:
+Issues reported under `persistent_nulls_unfixable_by_dsp` (and `eq_correctable: false` in `analyze_room`):
 
 - **Deep nulls (>10 dB)** -- These are acoustic cancellations. GLM correctly leaves them alone rather than wasting headroom trying to boost into a null. The recommended action is repositioning (move the speaker or the listening position to shift the null frequency away from critical content).
 - **SBIR nulls** -- Identified by narrow Q factor and frequency consistent with a quarter-wavelength boundary distance. Moving the speaker relative to the boundary is the only real solution. See the treatment guide for placement strategies.
@@ -103,7 +103,7 @@ Do **not** re-run GLM:
 
 **Wrong listening position** -- The microphone must be at the exact listening position, at ear height. Measuring at a different position calibrates for the wrong point. Even 15 cm difference changes the SBIR pattern and mode excitation significantly.
 
-**Sub phase not verified** -- GLM aligns delay and level but may not fully optimize subwoofer phase. After AutoCal, verify sub integration with `analyze_room` using the `sub_measurement_id` parameter. If the tool detects phase inversion or a crossover dip, manually adjust sub phase (0/180 switch) or sub delay, then re-run GLM.
+**Sub phase not verified** -- GLM aligns delay and level but may not fully optimize subwoofer phase. After AutoCal, verify sub integration with `analyze_room` (passing `sub` and `mainsWithoutSub`) or test both polarities with `align_measurements` + `create_aligned_sum`. If a crossover dip persists, adjust sub phase/polarity or delay, then verify with a combined re-measurement.
 
 **Measuring with noise present** -- Background noise (HVAC, computer fans, external sources) contaminates the measurement. GLM's stimulus-to-noise ratio may be insufficient to accurately characterize the room response. Reduce background noise to at least 10 dB below the measurement level. Check with `read_spl` to verify ambient noise levels before calibrating.
 
